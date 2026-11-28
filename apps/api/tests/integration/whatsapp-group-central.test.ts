@@ -88,7 +88,7 @@ async function central(t:Awaited<ReturnType<typeof fixture>>,unknown=false,inbox
    else if(path.endsWith('/agent_bot'))data={};
    else if(path.endsWith('/conversations')&&method==='POST')data={id:51};
    else if(path.endsWith('/conversations/51'))data=native&&native.humanAssigned
-    ?{id:51,account_id:7,inbox_id:9,status:'open',updated_at:100,meta:{sender:{id:41},assignee:{id:12,type:'User'},assignee_type:'User',team:null}}
+    ?{id:51,account_id:7,inbox_id:9,status:'open',updated_at:100,meta:{sender:{id:41},assignee:{id:12},assignee_type:'User',team:null}}
     :{id:51,account_id:7,inbox_id:9,status:'pending',updated_at:100,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}};
    else if(path.endsWith('/messages')&&method==='GET'&&canonicalMessage)data={payload:[canonicalMessage]};
    else if(path.endsWith('/messages')&&method==='POST'){if(unknown)throw Error('synthetic lost receipt');data={id:++remoteId};}
@@ -241,7 +241,10 @@ it('preserves group human assignment and reconciles one image when the first wor
  const first=c.runNewWorker();
  let jobId:string;
  try{
-  await Promise.race([stored.promise,first.then(()=>{throw Error('First worker exited before saving the native image');})]);
+  await Promise.race([stored.promise,first.then(async()=>{
+   const jobs=await db.database.pool.query("SELECT status,last_error,payload->>'operation' AS operation FROM integration_jobs WHERE organization_id=$1",[t.org]);
+   throw Error('First worker exited before saving the native image: '+JSON.stringify(jobs.rows));
+  })]);
   const job=await db.database.pool.query("UPDATE integration_jobs SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE organization_id=$1 AND kind='MIRROR_MESSAGE' AND status='RUNNING' RETURNING id",[t.org]);
   expect(job.rowCount).toBe(1);jobId=job.rows[0].id;
   await c.runNewWorker();

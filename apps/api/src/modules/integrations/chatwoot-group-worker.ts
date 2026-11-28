@@ -148,7 +148,11 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
     await hooks.progress(job,{conversationId});
     const canonical=await guarded('GROUP_READ_CONVERSATION',false,()=>client.attendanceConversation(current.accountId,conversationId));
     if(canonical.id!==conversationId||canonical.account_id!==current.accountId||canonical.inbox_id!==current.inboxId)throw fail();
-    if(humanAssignment&&(canonical.meta.sender.id!==contactId||canonical.meta.assignee_type==='AgentBot'||canonical.meta.assignee?.type==='AgentBot'))throw fail();
+    if(humanAssignment){
+     const {sender,assignee,assignee_type}=canonical.meta;
+     if(sender.id!==contactId || assignee_type==='AgentBot' ||
+       (assignee && ((assignee.type!==undefined && assignee.type!=='user') || (assignee_type!=='User' && assignee.type!=='user'))))throw fail();
+    }
     await tx(org,async t=>{await checkScope(t);await saveGroupRemoteMap(t,current,{contactId:contactId!,sourceId,conversationId});await initializeChatwootAttendanceMap(t,scope,{conversationId:current.conversationId,remoteConversationId:conversationId,canonical});});
     map={contact_id:String(contactId),source_id:sourceId,remote_conversation_id:String(conversationId)};
    }
