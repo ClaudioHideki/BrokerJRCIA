@@ -38,7 +38,7 @@ export const liveMirrorTargetSchema=z.strictObject({
   origin:z.url().refine(value=>new URL(value).origin===value),accountId:z.number().int().positive(),
   inboxId:z.number().int().positive(),destinationRevision:z.number().int().positive(),credentialRevision:z.number().int().positive(),
 });
-type LiveMirrorTarget=z.infer<typeof liveMirrorTargetSchema>;
+export type LiveMirrorTarget=z.infer<typeof liveMirrorTargetSchema>;
 function pilotBinding(parameter:string){
   const p=`${parameter}::jsonb`;
   return `SELECT 1 FROM chatwoot_connections pc JOIN chatwoot_accounts pa ON pa.organization_id=pc.organization_id

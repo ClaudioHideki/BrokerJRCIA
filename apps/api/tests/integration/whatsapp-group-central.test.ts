@@ -60,7 +60,7 @@ async function drain(t:Awaited<ReturnType<typeof fixture>>) {
   for(let i=0;i<10;i++){const result=await t.runtime.dispatchOnce(t.org);if(!result.processed)break;}
 }
 
-async function central(t:Awaited<ReturnType<typeof fixture>>,unknown=false,inboxPolicy:Record<string,unknown>={},extra:Partial<ChatwootOptions>={},native:false|{lost?:boolean;pending?:boolean;revoke?:boolean;throttleOnce?:boolean}=false){
+async function central(t:Awaited<ReturnType<typeof fixture>>,unknown=false,inboxPolicy:Record<string,unknown>={},extra:Partial<ChatwootOptions>={},native:false|{lost?:boolean;pending?:boolean;revoke?:boolean;throttleOnce?:boolean;humanAssigned?:boolean;afterPersist?:()=>Promise<void>}=false){
  const calls:Array<{path:string;method:string;body:any}>=[];let remoteId=100,canonicalMessage:Record<string,unknown>|undefined;const nativeReceipts=new Map<string,Record<string,unknown>>();let nativeRejected=false;
  const options:ChatwootOptions={baseUrl:'https://'+t.org+'.example.test',publicOrigin:'https://broker.example.test',encryptionKey:key,transact:db.transact,groupPolicy:t.options,
   ...extra,resolveIntegration:async id=>id===t.integration?t.org:undefined,fetch:async(input,init)=>{
@@ -76,6 +76,7 @@ async function central(t:Awaited<ReturnType<typeof fixture>>,unknown=false,inbox
      broker_message_id:envelope.broker_message_id,conversation_id:envelope.conversation_id,request_hash:envelope.request_hash,receipt_id:randomUUID(),account_id:7,inbox_id:9,
      state:native&&native.pending?'MEDIA_PENDING':'PERSISTED',message_id:native&&native.pending?null:901};
     nativeReceipts.set(envelope.broker_message_id,receipt);
+    if(native && native.afterPersist)await native.afterPersist();
     if(native&&native.revoke)await db.database.pool.query("UPDATE chatwoot_destinations SET approval_status='REVOKED' WHERE organization_id=$1",[t.org]);
     if(native&&native.lost)throw Error('synthetic native group ACK lost');return Response.json(receipt);
    }
@@ -86,7 +87,9 @@ async function central(t:Awaited<ReturnType<typeof fixture>>,unknown=false,inbox
    else if(path.endsWith('/inboxes/9'))data={id:9,name:'Group central',channel_type:'Channel::Api',greeting_enabled:false,enable_auto_assignment:false,...inboxPolicy};
    else if(path.endsWith('/agent_bot'))data={};
    else if(path.endsWith('/conversations')&&method==='POST')data={id:51};
-   else if(path.endsWith('/conversations/51'))data={id:51,account_id:7,inbox_id:9,status:'pending',updated_at:100,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}};
+   else if(path.endsWith('/conversations/51'))data=native&&native.humanAssigned
+    ?{id:51,account_id:7,inbox_id:9,status:'open',updated_at:100,meta:{sender:{id:41},assignee:{id:12,type:'User'},assignee_type:'User',team:null}}
+    :{id:51,account_id:7,inbox_id:9,status:'pending',updated_at:100,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}};
    else if(path.endsWith('/messages')&&method==='GET'&&canonicalMessage)data={payload:[canonicalMessage]};
    else if(path.endsWith('/messages')&&method==='POST'){if(unknown)throw Error('synthetic lost receipt');data={id:++remoteId};}
    else if(method==='PATCH')data={};
@@ -101,7 +104,7 @@ async function central(t:Awaited<ReturnType<typeof fixture>>,unknown=false,inbox
  const run=async()=>{for(let i=0;i<20;i++){if(!(await db.database.pool.query("SELECT 1 FROM integration_jobs WHERE organization_id=$1 AND status='PENDING' AND available_at<=now()",[t.org])).rowCount)break;await worker.runOnce(t.org);}
   return(await db.database.pool.query('SELECT kind,status,last_error FROM integration_jobs WHERE organization_id=$1 ORDER BY created_at,id',[t.org])).rows;};
  const restart=async()=>{worker=createChatwootWorker(options);await worker.runOnce(t.org);};
- return{calls,receive,run,restart,nativePersistenceCount:()=>nativeReceipts.size,reconcile:(id:string)=>service.reconcileJob(t.org,id,'Synthetic native group receipt reconciliation'),setNativeReceipt:(patch:Record<string,unknown>)=>{for(const receipt of nativeReceipts.values())Object.assign(receipt,patch);},enableNative:(config:{lost?:boolean;pending?:boolean;revoke?:boolean}={})=>{native=config;},setCanonical:(message:Record<string,unknown>)=>{canonicalMessage=message;}};
+ return{calls,receive,run,restart,runNewWorker:()=>createChatwootWorker(options).runOnce(t.org),nativePersistenceCount:()=>nativeReceipts.size,reconcile:(id:string)=>service.reconcileJob(t.org,id,'Synthetic native group receipt reconciliation'),setNativeReceipt:(patch:Record<string,unknown>)=>{for(const receipt of nativeReceipts.values())Object.assign(receipt,patch);},enableNative:(config:{lost?:boolean;pending?:boolean;revoke?:boolean}={})=>{native=config;},setCanonical:(message:Record<string,unknown>)=>{canonicalMessage=message;}};
 }
 it('mirrors a selected group without an individual contact and returns an authenticated human reply to the same group',async()=>{
  const t=await fixture();await t.runtime.configure(t.principal,t.channel,t.input);const c=await central(t);
@@ -219,6 +222,53 @@ it.each([
 
 
 const groupMediaTypes={image:'image/png',audio:'audio/ogg',video:'video/mp4',document:'application/pdf',sticker:'image/webp'} as const;
+async function humanInboxTarget(t:Awaited<ReturnType<typeof fixture>>){
+ await db.database.pool.query(`INSERT INTO chatwoot_destinations(organization_id,base_url,mode,approval_status)
+  SELECT organization_id,base_url,'MANAGED','APPROVED' FROM chatwoot_accounts WHERE organization_id=$1
+  ON CONFLICT (organization_id) DO NOTHING`,[t.org]);
+ const d=(await db.database.pool.query('SELECT d.revision,a.credential_version FROM chatwoot_accounts a JOIN chatwoot_destinations d ON d.organization_id=a.organization_id AND d.base_url=a.base_url WHERE a.organization_id=$1',[t.org])).rows[0]!;
+ return {organizationId:t.org,channelId:t.channel,integrationId:t.integration,instanceId:t.instance,accountId:7,inboxId:9,
+  destinationRevision:d.revision,credentialRevision:d.credential_version,origin:'https://'+t.org+'.example.test'};
+}
+it('preserves group human assignment and reconciles one image when the first worker loses its lease after remote persistence',async()=>{
+ const t=await fixture(),h=groupMediaStore(t,'image');
+ const targets:Awaited<ReturnType<typeof humanInboxTarget>>[]=[];
+ const stored=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+ const c=await central(t,false,{enable_auto_assignment:true},{media:h.media,groupHumanAssignmentTargets:targets},
+  {humanAssigned:true,lost:true,afterPersist:()=>{stored.resolve();return release.promise;}});
+ targets.push(await humanInboxTarget(t));
+ await ingestGroupMedia(t,'image',randomUUID());await h.media.runOnce(t.org);
+ const first=c.runNewWorker();
+ let jobId:string;
+ try{
+  await Promise.race([stored.promise,first.then(()=>{throw Error('First worker exited before saving the native image');})]);
+  const job=await db.database.pool.query("UPDATE integration_jobs SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE organization_id=$1 AND kind='MIRROR_MESSAGE' AND status='RUNNING' RETURNING id",[t.org]);
+  expect(job.rowCount).toBe(1);jobId=job.rows[0].id;
+  await c.runNewWorker();
+ }finally{release.resolve();await first;}
+ const job=await db.database.pool.query('SELECT status FROM integration_jobs WHERE id=$1',[jobId!]);
+ expect(job.rows[0].status).toBe('UNKNOWN');
+ await c.reconcile(jobId!);
+ expect(await c.run()).toContainEqual(expect.objectContaining({kind:'MIRROR_MESSAGE',status:'SUCCEEDED',last_error:null}));
+ expect(c.calls.filter(x=>x.method==='POST'&&x.path.endsWith('/conversations')).map(x=>x.body.status)).toEqual(['open']);
+ expect(c.calls.filter(x=>x.method==='POST'&&x.path.includes('/live-ingress/v1/messages'))).toHaveLength(1);
+ expect(c.calls.some(x=>x.path.includes('/receipts/'))).toBe(true);
+ expect(c.calls.some(x=>x.path.includes('/assignments')||x.path.includes('/toggle_status'))).toBe(false);
+ expect(c.nativePersistenceCount()).toBe(1);expect(t.sends).toEqual([]);
+ expect((await db.database.pool.query('SELECT state FROM chatwoot_attendance_controls WHERE organization_id=$1',[t.org])).rows).toEqual([{state:'HUMAN'}]);
+ expect((await db.database.pool.query('SELECT remote_message_id FROM chatwoot_messages WHERE organization_id=$1',[t.org])).rows).toHaveLength(1);
+});
+it.each(['other inbox','generic transport','enabled group bot'] as const)('keeps automatic assignment guarded for %s before creating contacts',async scenario=>{
+ const t=await fixture(),targets:Awaited<ReturnType<typeof humanInboxTarget>>[]=[];
+ const c=await central(t,false,{enable_auto_assignment:true},{groupHumanAssignmentTargets:targets},scenario==='generic transport'?false:{});
+ const target=await humanInboxTarget(t);
+ targets.push({...target,inboxId:scenario==='other inbox'?10:target.inboxId});
+ if(scenario==='enabled group bot')await t.runtime.configure(t.principal,t.channel,t.input);
+ await t.ingest('Synthetic inbound');
+ const jobs=await c.run();
+ expect(jobs).toContainEqual(expect.objectContaining({kind:'MIRROR_MESSAGE',status:'FAILED',last_error:scenario==='enabled group bot'?'ATTENDANCE_REMOTE_EXECUTOR_CONFLICT':'CHATWOOT_ATTENDANCE_POLICY_REQUIRES_CONFIGURATION'}));
+ expect(c.calls.filter(x=>x.method==='POST'&&!x.path.endsWith('/capability'))).toEqual([]);expect(t.sends).toEqual([]);
+});
 async function ingestGroupMedia(t:Awaited<ReturnType<typeof fixture>>,kind:keyof typeof groupMediaTypes,id:string,caption='Synthetic full caption',participant='12345@lid'){
  const event=normalizeQrEvent({instance:t.instance,event:'messages.upsert',data:{key:{id,remoteJid:group,fromMe:false,participant},
   message:{[kind+'Message']:{fileName:'synthetic-'+kind,mimetype:groupMediaTypes[kind],caption}},messageTimestamp:Math.floor(Date.now()/1000)}},t.instance)[0]!;

@@ -17,6 +17,13 @@ import {chatwootEnvironment,readChatwootAccount,readChatwootConnection,Integrati
 import {beginChatwootMirrorAttempt,confirmChatwootMirrorAttempt,failChatwootMirrorAttempt,initializeChatwootAttendanceMap,type ChatwootObservationScope} from './chatwoot-attendance-store.js';
 
 export interface GroupIntegrationJob {id:string;organization_id:string;integration_id:string;kind:'CHATWOOT_REPLY'|'MIRROR_MESSAGE';attempts:number;message_id:string|null;lease_token:string;payload:Record<string,unknown>}
+export function groupConversationStatus(inbox:{greeting_enabled?:boolean|undefined;enable_auto_assignment?:boolean|undefined},allowHumanAssignment:boolean):'open'|'pending' {
+ if(inbox.greeting_enabled===false){
+  if(inbox.enable_auto_assignment===false)return 'pending';
+  if(inbox.enable_auto_assignment===true&&allowHumanAssignment)return 'open';
+ }
+ throw new IntegrationError('CHATWOOT_ATTENDANCE_POLICY_REQUIRES_CONFIGURATION',409);
+}
 /** Uses canonical integration jobs, attendance observations and messaging outbox.
  * The remote Contact is a group display envelope, never an individual recipient. */
 export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(job:GroupIntegrationJob,operation:string):Promise<void>;progress(job:GroupIntegrationJob,patch:Record<string,unknown>):Promise<void>;finish(job:GroupIntegrationJob):Promise<void>}){
@@ -92,11 +99,18 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
    }
    const a=await tx(org,t=>readChatwootAccount(t,org));if(!a)throw fail();
    const client=env.client(a),scope=attendance(current);
+   let humanAssignment=false;
+   const checkScope=async(t:TenantTransaction)=>{
+    await assertCurrent(t,job,current,message.provider_scope);
+    if(humanAssignment&&(await t.query(`SELECT 1 FROM whatsapp_group_automation_controls
+      WHERE organization_id=$1 AND channel_id=$2 AND group_jid=$3 AND enabled FOR SHARE`,
+      [org,current.scope.channelId,current.scope.groupJid])).rowCount)throw new IntegrationError('ATTENDANCE_REMOTE_EXECUTOR_CONFLICT',409);
+   };
    const guarded=async<T>(operation:string,mutation:boolean,work:()=>Promise<T>):Promise<T>=>{
-    await tx(org,t=>assertCurrent(t,job,current,message.provider_scope));await hooks.before(job,operation);
-    await tx(org,t=>assertCurrent(t,job,current,message.provider_scope));
+    await tx(org,checkScope);await hooks.before(job,operation);
+    await tx(org,checkScope);
     const value=await work();
-    try{await tx(org,t=>assertCurrent(t,job,current,message.provider_scope));}catch(error){if(mutation)throw new ChatwootError('GROUP_CENTRAL_CONFIRMATION_PENDING',false,true);throw error;}
+    try{await tx(org,checkScope);}catch(error){if(mutation)throw new ChatwootError('GROUP_CENTRAL_CONFIRMATION_PENDING',false,true);throw error;}
     return value;
    };
    const liveScope:LiveIngressScope={organization_id:org,integration_id:job.integration_id,instance_id:current.scope.instanceId,destination_revision:current.scope.destinationRevision};
@@ -108,21 +122,34 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
    if(rejectedRetryProof&&(!map||Number(map.remote_conversation_id)!==rejectedRetryProof.conversation_id))
     throw new IntegrationError('CHATWOOT_LIVE_REQUEST_CONFLICT',409);
    if(!map){
+    const allowed=protocol===LIVE_INGRESS_PROTOCOL && message.direction==='INCOMING' && message.source==='CONTACT' &&
+     options.groupHumanAssignmentTargets?.some(target=>target.organizationId===org&&target.channelId===current.scope.channelId&&
+      target.integrationId===job.integration_id&&target.instanceId===current.scope.instanceId&&target.origin===a.base_url&&
+      target.accountId===current.accountId&&target.inboxId===current.inboxId&&target.destinationRevision===current.scope.destinationRevision&&
+      target.credentialRevision===current.credentialRevision)===true;
+    const readPolicy=async()=>{
+     const inbox=await guarded('GROUP_INBOX_POLICY',false,()=>client.attendanceInbox(current.accountId,current.inboxId));
+     if(inbox.id!==current.inboxId||inbox.channel_type!=='Channel::Api')throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
+     const status=groupConversationStatus(inbox,allowed);
+     if(await guarded('GROUP_EXECUTOR_POLICY',false,()=>client.inboxFlowBot(current.accountId,current.inboxId)))throw new IntegrationError('ATTENDANCE_REMOTE_EXECUTOR_CONFLICT',409);
+     return status;
+    };
+    const status=await readPolicy();
+    humanAssignment=status==='open';
     let contactId=typeof job.payload.contactId==='number'?job.payload.contactId:await guarded('GROUP_FIND_CONTACT',false,()=>client.findGroupContact(current.accountId,current.envelope.contact.identifier,current.envelope.scopeKey));
     if(!contactId)contactId=await guarded('GROUP_CREATE_CONTACT',true,()=>client.createGroupContact(current.accountId,current.envelope.contact));
     await hooks.progress(job,{contactId});
     const sourceId=typeof job.payload.sourceId==='string'?job.payload.sourceId:await guarded('GROUP_LINK_CONTACT',true,()=>client.linkContactInbox(current.accountId,contactId!,current.inboxId,current.envelope.sourceId));
     if(sourceId!==current.envelope.sourceId)throw new ChatwootError('GROUP_CENTRAL_SOURCE_MISMATCH',false,true);
     await hooks.progress(job,{sourceId});
-    const inbox=await guarded('GROUP_INBOX_POLICY',false,()=>client.attendanceInbox(current.accountId,current.inboxId));
-    if(inbox.id!==current.inboxId||inbox.channel_type!=='Channel::Api')throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
-    if(inbox.greeting_enabled!==false||inbox.enable_auto_assignment!==false)throw new IntegrationError('CHATWOOT_ATTENDANCE_POLICY_REQUIRES_CONFIGURATION',409);
-    if(await guarded('GROUP_EXECUTOR_POLICY',false,()=>client.inboxFlowBot(current.accountId,current.inboxId)))throw new IntegrationError('ATTENDANCE_REMOTE_EXECUTOR_CONFLICT',409);
-    const conversationId=typeof job.payload.conversationId==='number'?job.payload.conversationId:await guarded('GROUP_CREATE_CONVERSATION',true,()=>client.createConversation(current.accountId,{inboxId:current.inboxId,contactId:contactId!,sourceId,status:'pending'}));
+    if(humanAssignment && typeof job.payload.conversationId!=='number' && await readPolicy()!==status)
+     throw new IntegrationError('ATTENDANCE_REMOTE_EXECUTOR_CONFLICT',409);
+    const conversationId=typeof job.payload.conversationId==='number'?job.payload.conversationId:await guarded('GROUP_CREATE_CONVERSATION',true,()=>client.createConversation(current.accountId,{inboxId:current.inboxId,contactId:contactId!,sourceId,status}));
     await hooks.progress(job,{conversationId});
     const canonical=await guarded('GROUP_READ_CONVERSATION',false,()=>client.attendanceConversation(current.accountId,conversationId));
     if(canonical.id!==conversationId||canonical.account_id!==current.accountId||canonical.inbox_id!==current.inboxId)throw fail();
-    await tx(org,async t=>{await assertCurrent(t,job,current,message.provider_scope);await saveGroupRemoteMap(t,current,{contactId:contactId!,sourceId,conversationId});await initializeChatwootAttendanceMap(t,scope,{conversationId:current.conversationId,remoteConversationId:conversationId,canonical});});
+    if(humanAssignment&&(canonical.meta.sender.id!==contactId||canonical.meta.assignee_type==='AgentBot'||canonical.meta.assignee?.type==='AgentBot'))throw fail();
+    await tx(org,async t=>{await checkScope(t);await saveGroupRemoteMap(t,current,{contactId:contactId!,sourceId,conversationId});await initializeChatwootAttendanceMap(t,scope,{conversationId:current.conversationId,remoteConversationId:conversationId,canonical});});
     map={contact_id:String(contactId),source_id:sourceId,remote_conversation_id:String(conversationId)};
    }
    const remote=Number(map.remote_conversation_id);
