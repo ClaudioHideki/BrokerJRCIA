@@ -7,7 +7,7 @@ import {
 } from '../automations/conversation-effect-protocol.js';
 import { createChatwootSafeFetch } from './chatwoot-safe-http.js';
 import { createHistoryConsumer } from '../history-sync/consumer.js';
-import { createLiveIngressConsumer } from './chatwoot-live-ingress.js';
+import { createLiveIngressConsumer, liveIngressLookup, type LiveIngressLookup } from './chatwoot-live-ingress.js';
 import {
   MediaError,
   canonicalMediaMime,
@@ -19,6 +19,7 @@ import {
 } from "@jrc/providers";
 
 const integer = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const missingScopedReceipt = Symbol('missing scoped receipt');
 const canonicalInteger = z.union([integer, z.string().regex(/^[1-9]\d{0,15}$/).transform(Number).pipe(integer)]);
 type MirrorContactBinding = {contact_id:string; source_id:string; phone:string};
 const snapshotContact = z.object({id:integer,phone_number:z.string()});
@@ -67,6 +68,14 @@ const inbox = z.object({
   secret: z.string().optional(),
 });
 export type ChatwootInbox = z.infer<typeof inbox>;
+const inboxResponse = inbox.extend({ account_id: canonicalInteger.optional() });
+
+function readScopedInbox(value: unknown, accountId: number, inboxId: number | undefined, mutation: boolean): ChatwootInbox {
+  const { account_id, ...remote } = parseEffect(inboxResponse, value, mutation);
+  if ((account_id !== undefined && account_id !== accountId) || (inboxId !== undefined && remote.id !== inboxId))
+    throw new ChatwootError('CHATWOOT_BINDING_MISMATCH', false, mutation);
+  return remote;
+}
 const flowBot = z.object({ id: integer, name: z.string(), outgoing_url: z.string().nullable().optional(),
   secret: z.string().optional(), access_token: z.union([z.string(), z.object({ token: z.string() })]).optional(),
 }).transform(({ access_token, ...bot }) => ({ ...bot, token: typeof access_token === 'string' ? access_token : access_token?.token }));
@@ -125,6 +134,14 @@ export class ChatwootClient {
   historySyncV2() { return createHistoryConsumer((method,path,body)=>this.request(method,path,body)); }
   liveIngress() { return createLiveIngressConsumer((method,path,body)=>this.request(method,path,body,false,!path.endsWith('/messages')),
     (code,uncertain=false)=>new ChatwootError(code,false,uncertain)); }
+
+  /** An operator repairing a pre-dispatch failure requires the receiver's explicit negative answer. */
+  async requireMissingLiveReceipt(accountId:number,inboxId:number,lookup:LiveIngressLookup):Promise<void>{
+    const {broker_message_id,conversation_id:_,...body}=liveIngressLookup(lookup);
+    const path=`/api/v1/accounts/${integer.parse(accountId)}/jrc_broker/inboxes/${integer.parse(inboxId)}/live-ingress/v1/receipts/${broker_message_id}`;
+    const result=await this.request('POST',path,body,false,true,false,true);
+    if(result!==missingScopedReceipt)throw new ChatwootError('CHATWOOT_RECEIPT_ABSENCE_UNPROVEN');
+  }
   constructor(private readonly options: Options) {
     const url = new URL(options.baseUrl);
     const local =
@@ -154,6 +171,7 @@ export class ChatwootClient {
     allowEmpty = false,
     readOnly = false,
     requireFullResponse = false,
+    requireMissingReceipt = false,
   ): Promise<unknown> {
     const safe = method !== "POST" || readOnly;
     let response: Response;
@@ -181,6 +199,19 @@ export class ChatwootClient {
         undefined,
         { phase: 'TRANSPORT', method },
       );
+    }
+    if(requireMissingReceipt&&response.status===404){
+      try{
+        if(!response.headers.has('content-range')&&response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()==='application/json'){
+          const bytes=await readMediaBytes(response,1024);
+          const declared=response.headers.get('content-length');
+          if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)!==bytes.byteLength))throw new Error('partial receipt response');
+          const parsed=z.strictObject({error:z.literal('JRC_LIVE_RECEIPT_NOT_FOUND')}).safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+          if(parsed.success)return missingScopedReceipt;
+        }
+      }catch{ /* A partial, oversized or malformed response cannot establish absence. */ }
+      finally{try{await response.body?.cancel();}catch{ /* Reader may have closed. */ }}
+      throw new ChatwootError('CHATWOOT_RECEIPT_ABSENCE_UNPROVEN');
     }
     if (!response.ok || (requireFullResponse && (response.status!==200||response.headers.has('content-range')))) {
       // Releasing an unread rejected body must not replace the observed status
@@ -348,7 +379,7 @@ export class ChatwootClient {
     const data = record(
       await this.request("GET", this.account(accountId) + "/inboxes"),
     );
-    return z.array(inbox).max(10000).parse(data.payload);
+    return z.array(z.unknown()).max(10000).parse(data.payload).map(value => readScopedInbox(value, accountId, undefined, false));
   }
   async listDashboardApps(accountId: number): Promise<DashboardApp[]> {
     return z.array(dashboardApp).max(1000).parse(await this.request('GET', this.account(accountId) + '/dashboard_apps'));
@@ -426,11 +457,12 @@ export class ChatwootClient {
   }
 
   async getInbox(accountId: number, inboxId: number): Promise<ChatwootInbox> {
-    return inbox.parse(
+    return readScopedInbox(
       await this.request(
         "GET",
         this.account(accountId) + `/inboxes/${integer.parse(inboxId)}`,
       ),
+      accountId, inboxId, false,
     );
   }
   async createInbox(
@@ -438,13 +470,14 @@ export class ChatwootClient {
     name: string,
     webhookUrl: string,
   ): Promise<ChatwootInbox> {
-    return inbox.parse(
+    return readScopedInbox(
       await this.request("POST", this.account(accountId) + "/inboxes", {
         name,
         greeting_enabled: false,
         enable_auto_assignment: false,
         channel: { type: "api", webhook_url: webhookUrl },
       }),
+      accountId, undefined, true,
     );
   }
   async configureInbox(
@@ -452,12 +485,13 @@ export class ChatwootClient {
     inboxId: number,
     webhookUrl: string,
   ): Promise<ChatwootInbox> {
-    return inbox.parse(
+    return readScopedInbox(
       await this.request(
         "PATCH",
         this.account(accountId) + `/inboxes/${integer.parse(inboxId)}`,
         { channel: { webhook_url: webhookUrl } },
       ),
+      accountId, inboxId, true,
     );
   }
   async assignAgents(
