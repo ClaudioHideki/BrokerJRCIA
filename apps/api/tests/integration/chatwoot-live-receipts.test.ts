@@ -9,6 +9,7 @@ import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
 import {chatwootEnvironment,createChatwootService,type ChatwootOptions} from '../../src/modules/integrations/chatwoot-service.js';
 import {createChatwootWorker} from '../../src/modules/integrations/chatwoot-worker.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
+import {lockAttendanceChannel} from '../../src/modules/attendance/repository.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {createQrMessagingService} from '../../src/modules/messaging/qr-service.js';
 import {MAX_MEDIA_BYTES,MediaError} from '@jrc/providers';
@@ -584,6 +585,75 @@ it('keeps an earlier reply at the head and recovers a dropped POST across two mi
  expect(Date.parse(timing.claimedAt)).toBeGreaterThanOrEqual(Date.parse(timing.eligibleObservedAt));
 });
 
+it.each(['channel','account','destination','head job','receipt'] as const)('defers a contended pilot (%s) across two workers without losing receipt evidence',async held=>{
+ const receipt=held==='receipt', t=await fixture({admitted:true,uniqueRemoteIds:true,lostAck:receipt,expireAfterPost:receipt});
+ const target=pilot(t);
+ const options:ChatwootOptions={...t.options,transact:(org,work)=>t.options.transact(org,async tx=>{
+  await tx.query("SET LOCAL lock_timeout='500ms'");
+  return work(tx);
+ })};
+ const workers=[createChatwootWorker(options),createChatwootWorker(options)];
+ if(receipt){
+   await workers[0]!.runLiveMirrors(target);
+   expect(await t.read()).toMatchObject({status:'UNKNOWN'});
+   await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
+ }
+ const before=await t.read(),calls=t.calls.length,secondMessage=randomUUID();
+ await db.transact(t.org,async producer=>{
+  if(held==='account')await producer.query('SELECT 1 FROM chatwoot_accounts WHERE organization_id=$1 FOR NO KEY UPDATE',[t.org]);
+  else if(held==='destination')await producer.query('SELECT 1 FROM chatwoot_destinations WHERE organization_id=$1 FOR NO KEY UPDATE',[t.org]);
+  else if(held==='head job')await producer.query('SELECT 1 FROM integration_jobs WHERE id=$1 FOR NO KEY UPDATE',[t.job]);
+  else await lockAttendanceChannel(producer,t.org,t.channel);
+  const polls=await Promise.allSettled(workers.map(worker=>worker.runLiveMirrors(target)));
+  expect(polls).toEqual([{status:'fulfilled',value:0},{status:'fulfilled',value:0}]);
+  expect(await workers[0]!.liveMirrorQueue(target)).toMatchObject({uncertain:receipt?1:0});
+  expect(await t.read()).toEqual(before);expect(t.calls).toHaveLength(calls);
+  if(held==='channel')await createPostgresMessagingRepository().recordIncoming(producer,{id:secondMessage,organizationId:t.org,
+    channelId:t.channel,conversationId:t.conversation,webhookEventKey:randomUUID(),upstreamMessageId:randomUUID(),content:{type:'TEXT',text:'Synthetic concurrent inbound'},scheduleBot:false});
+ });
+ await Promise.all(workers.map(worker=>worker.runLiveMirrors(target)));
+ expect(await t.read()).toMatchObject({status:'SUCCEEDED'});
+ const originals=t.nativeBodies.map(body=>body.broker_message_id);
+ expect(originals.sort()).toEqual((held==='channel'?[t.message,secondMessage]:[t.message]).sort());
+ if(receipt)expect(t.calls.filter(path=>path.includes('/receipts/'))).toHaveLength(1);
+ expect((await db.database.pool.query('SELECT count(*)::int AS n FROM messaging_outbox WHERE organization_id=$1',[t.org])).rows[0].n).toBe(0);
+},30000);
+it('defers a contended pilot after a pristine claim without classifying an unsent message as unknown',async()=>{
+ const t=await fixture({admitted:true}),target=pilot(t),claimed=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+ let intercepted=false;
+ const worker=createChatwootWorker({...t.options,transact:async(org,work)=>{
+   const result=await t.options.transact(org,async tx=>{await tx.query("SET LOCAL lock_timeout='300ms'");return work(tx);});
+   if(!intercepted&&result&&typeof result==='object'&&'lease_token' in result){
+     intercepted=true;claimed.resolve();await resume.promise;
+   }
+   return result;
+ }});
+ const first=worker.runLiveMirrors(target),second=createChatwootWorker(t.options);
+ try{
+  await Promise.race([claimed.promise,first.then(()=>{throw Error('Expected a committed pilot claim');})]);
+  await db.transact(t.org,async producer=>{
+   await lockAttendanceChannel(producer,t.org,t.channel);
+   resume.resolve();
+   await Promise.all([first,second.runLiveMirrors(target)]);
+   expect(await t.read()).toMatchObject({status:'PENDING',last_error:'CHATWOOT_LIVE_PILOT_BUSY'});
+   expect(t.calls).toEqual([]);
+  });
+ }finally{resume.resolve();await first;}
+ await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
+ await second.runLiveMirrors(target);
+ expect(await t.read()).toMatchObject({status:'SUCCEEDED'});
+ expect(t.nativeBodies.map(body=>body.broker_message_id)).toEqual([t.message]);
+},30000);
+it('defers a contended pilot claim for another worker while a producer can hold its mirror foreign key',async()=>{
+ const t=await fixture({admitted:true}),target=pilot(t);
+ await db.transact(t.org,async producer=>{
+  await producer.query('SELECT 1 FROM chatwoot_connections WHERE organization_id=$1 AND id=$2 FOR KEY SHARE',[t.org,t.integration]);
+  const workers=[createChatwootWorker(t.options),createChatwootWorker(t.options)];
+  await Promise.all(workers.map(worker=>worker.runLiveMirrors(target)));
+  expect(await t.read()).toMatchObject({status:'SUCCEEDED'});
+ });
+ expect(t.nativeBodies.map(body=>body.broker_message_id)).toEqual([t.message]);
+},30000);
 it('measures synthetic polling latency with matching live text and preserves the other tenant',async()=>{
  const total=12,other=await fixture({admitted:true}),repo=createPostgresMessagingRepository();
  async function sample(dedicated:boolean){
@@ -699,7 +769,7 @@ it('profiles idle and active claim plans with completed history and a separate u
  const plans:Record<string,unknown>={};let mode='',profiling=true;
  const observed:ChatwootOptions={...t.options,transact:(org,operation)=>t.options.transact(org,tx=>operation({
    query:async(sql:string,values:unknown[])=>{
-     const kind=sql.includes('AS pending,')?'hint':sql.includes('FOR UPDATE OF pc SKIP LOCKED')?'pilot_lock':sql.includes('SELECT c.id FROM chatwoot_connections c')?'connection':
+     const kind=sql.includes('AS pending,')?'hint':sql.includes('FOR NO KEY UPDATE OF pc SKIP LOCKED')?'pilot_lock':sql.includes('SELECT c.id FROM chatwoot_connections c')?'connection':
        sql.includes('AS live_text,')?'job':sql.includes("SET available_at=now()+interval '15 seconds'")?'receipt':null;
      const key=mode+'_'+kind;
      if(profiling&&kind&&!plans[key]){

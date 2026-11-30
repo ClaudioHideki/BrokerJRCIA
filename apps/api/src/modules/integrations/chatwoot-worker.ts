@@ -22,6 +22,7 @@ import { registerPendingMedia } from "../messaging/media-store.js";
 import type { MessageContent } from "../messaging/types.js";
 import { MessagingRepositoryError } from "../messaging/repository.js";
 import { lockAttendanceChannel } from '../attendance/repository.js';
+import {AttendanceError} from '../attendance/types.js';
 import { beginChatwootMirrorAttempt,confirmChatwootMirrorAttempt,failChatwootMirrorAttempt,initializeChatwootAttendanceMap,mayForwardChatwootAttendanceReply,
   type ChatwootObservationScope } from './chatwoot-attendance-store.js';
 import type { ChatwootAttendanceEvent } from './chatwoot-attendance-events.js';
@@ -52,8 +53,31 @@ function pilotBinding(parameter:string){
       AND pc.status='READY' AND pa.status='READY' AND pd.approval_status='APPROVED'`;
 }
 async function assertPilotBinding(t:TenantTransaction,target:LiveMirrorTarget){
-  const result=await t.query(pilotBinding('$1')+' FOR SHARE OF pc,pa,pd,ch',[JSON.stringify(target)]);
+  // Match assertChatwootMirrorContext, including the final channel lock mode.
+  // Receipt reconciliation may enter that guard again in the same transaction.
+  await lockChatwootDestination(t,target.organizationId);
+  try{await lockAttendanceChannel(t,target.organizationId,target.channelId);}
+  catch(error){
+    if(error instanceof AttendanceError && error.code==='CHANNEL_NOT_FOUND')throw new IntegrationError('CHATWOOT_LIVE_PILOT_SCOPE_CHANGED',409);
+    throw error;
+  }
+  await verifyPilotConnection(t,target);
+}
+async function verifyPilotConnection(t:TenantTransaction,target:LiveMirrorTarget){
+  // The destination, instance and channel are already locked in canonical order.
+  const result=await t.query(pilotBinding('$1')+' FOR SHARE OF pc,pa,pd',[JSON.stringify(target)]);
   if(!result.rowCount)throw new IntegrationError('CHATWOOT_LIVE_PILOT_SCOPE_CHANGED',409);
+}
+async function tryLockPilotBinding(t:TenantTransaction,target:LiveMirrorTarget){
+  // The inbound producer holds the channel before inserting the message and its
+  // mirror job. Yield before taking the connection when that producer is active.
+  const channel=await t.query(`SELECT 1 FROM messaging_channels WHERE organization_id=$1
+    AND id=$2 AND instance_id=$3 FOR SHARE SKIP LOCKED`,[target.organizationId,target.channelId,target.instanceId]);
+  if(!channel.rowCount)return false;
+  // Claims only update non-key columns. KEY SHARE taken by the mirror job FK
+  // remains compatible, and other claimants still skip this connection.
+  const binding=await t.query(pilotBinding('$1')+' FOR NO KEY UPDATE OF pc SKIP LOCKED FOR SHARE OF pa,pd SKIP LOCKED',[JSON.stringify(target)]);
+  return Boolean(binding.rowCount);
 }
 interface Job {
   mirrorLane?: LiveMirrorTarget;
@@ -366,10 +390,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
   async function claim(org: string, target?:LiveMirrorTarget): Promise<Job | undefined> {
     const mirrorIntegration=target?.integrationId,mirrorsOnly=target!==undefined;
     return tx(org, async (t) => {
-      if(target){
-        const locked=await t.query(pilotBinding('$1')+' FOR UPDATE OF pc SKIP LOCKED FOR SHARE OF pa,pd,ch',[JSON.stringify(target)]);
-        if(!locked.rowCount)return;
-      }
+      const pilotActive=target?await isOrganizationActive(t,org):undefined;
+      if(target&&!await tryLockPilotBinding(t,target))return;
       // An expired POST might have succeeded remotely. Replies are local, idempotent transactions.
       await t.query(
         `UPDATE integration_jobs j SET status=CASE WHEN payload->>'historical'='true' AND payload->>'operation'='IMPORT_HISTORY' THEN 'HISTORY_PENDING' WHEN kind='CHATWOOT_REPLY' THEN 'PENDING' ELSE 'UNKNOWN' END,
@@ -379,7 +401,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
             AND c.id=j.integration_id AND ${liveText})`:''}`,
         mirrorsOnly?[org,mirrorIntegration]:[org],
       );
-      if (!(await isOrganizationActive(t, org))) return;
+      if (!(pilotActive??await isOrganizationActive(t, org))) return;
       const began=mirrorsOnly?performance.now():0;
       const connection = (
         await t.query<{ id: string }>(
@@ -394,7 +416,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
             AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($2::uuid[]))) AND ${outsideFrozenCohort('$3')}
             ${mirrorsOnly?`ORDER BY ${claimOrder} LIMIT 1`:''})
           AND NOT EXISTS(SELECT 1 FROM integration_jobs j WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND j.status='RUNNING')
-        ORDER BY c.updated_at,c.id FOR UPDATE OF c SKIP LOCKED LIMIT 1`,
+        ORDER BY c.updated_at,c.id FOR NO KEY UPDATE OF c SKIP LOCKED LIMIT 1`,
           mirrorsOnly?[org,heldIntegrations,guardedIntegrations,mirrorIntegration]:[org, heldIntegrations, guardedIntegrations],
         )
       ).rows[0];
@@ -1169,8 +1191,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
         if (!isolated.rowCount) throw new IntegrationError('CHATWOOT_MIRROR_ISOLATION_CHANGED',409);
       };
       const started=await tx(org,async t=>{
-        if(job.mirrorLane)await assertPilotBinding(t,job.mirrorLane);
         await assertChatwootMirrorContext(t,a,c,message.instance_id);
+        if(job.mirrorLane)await verifyPilotConnection(t,job.mirrorLane);
         await assertInboxTarget(t);
         if(previousNativeProof!==undefined){
           const prior=liveIngressProofSchema.safeParse(previousNativeProof);
@@ -1201,8 +1223,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
       });
       const attempt=started.attempt;Object.assign(job.payload,started.patch);
       const assertCurrent=async(t:TenantTransaction,beforePost=false)=>{
-        if(job.mirrorLane)await assertPilotBinding(t,job.mirrorLane);
         await assertChatwootMirrorContext(t,a,c,message.instance_id);
+        if(job.mirrorLane)await verifyPilotConnection(t,job.mirrorLane);
         await assertInboxTarget(t);
         const recordPost=beforePost&&job.mirrorLane;
         const lease=await t.query(`${recordPost?`UPDATE integration_jobs SET payload=CASE WHEN payload->'liveMirrorClaim' ? 'postGuardedAt' THEN payload ELSE
@@ -1316,7 +1338,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
     const mirrorIntegration=target?.integrationId;
     const candidate=await tx(org,async t=>{
       if(!(await isOrganizationActive(t,org)))return undefined;
-      if(target)await assertPilotBinding(t,target);
+      if(target&&!await tryLockPilotBinding(t,target))return undefined;
       return(await t.query<{id:string}>(`UPDATE integration_jobs SET available_at=now()+interval '15 seconds'
         WHERE organization_id=$1 AND id=(SELECT j.id FROM integration_jobs j WHERE organization_id=$1 AND status='UNKNOWN'
           AND kind='MIRROR_MESSAGE' AND payload->>'mirrorProtocol'=$2 AND payload ? 'liveIngressProof'
@@ -1345,6 +1367,21 @@ export function createChatwootWorker(options: ChatwootOptions) {
       if (job.kind === "CHATWOOT_REPLY") await receiveReply(job);
       else await mirror(job);
     } catch (error) {
+      // A database lock timeout/deadlock can also land between claiming and
+      // the first external guard. Release only an untouched first claim. Once
+      // a guard, attempt or receipt exists the existing uncertainty rules apply.
+      if(job.mirrorLane && job.attempts===1 && ['55P03','40P01'].includes((error as {code?:string})?.code??'')){
+        const deferred=await tx(org,t=>t.query(`UPDATE integration_jobs j SET status='PENDING',attempts=attempts-1,
+          lease_token=NULL,lease_expires_at=NULL,last_error='CHATWOOT_LIVE_PILOT_BUSY',
+          available_at=now()+interval '1 second',updated_at=now()
+          WHERE organization_id=$1 AND id=$2 AND integration_id=$3 AND message_id=$4 AND lease_token=$5
+          AND kind='MIRROR_MESSAGE' AND status='RUNNING' AND attempts=1 AND lease_expires_at>clock_timestamp()
+          AND NOT (payload ?| array['operation','mirrorProtocol','liveIngressProof','remoteMessageId'])
+          AND NOT EXISTS(SELECT 1 FROM chatwoot_mirror_attempts a WHERE a.organization_id=j.organization_id AND a.integration_id=j.integration_id AND a.message_id=j.message_id)
+          AND NOT EXISTS(SELECT 1 FROM chatwoot_messages m WHERE m.organization_id=j.organization_id AND m.integration_id=j.integration_id AND m.message_id=j.message_id)`,
+          [org,job.id,job.integration_id,job.message_id,job.lease_token]));
+        if(deferred.rowCount)return;
+      }
       const idempotentHistory=job.payload.historical===true&&job.payload.operation==='IMPORT_HISTORY';
       const uncertain = !idempotentHistory&&
         job.kind === "MIRROR_MESSAGE" &&
@@ -1393,7 +1430,6 @@ export function createChatwootWorker(options: ChatwootOptions) {
         // Compiling the correlated eligibility checks can exhaust the diagnostic's
         // five-second budget on a large inbox before it returns any counters.
         await t.query("SELECT set_config('statement_timeout','5s',true),set_config('jit','off',true)");
-        await assertPilotBinding(t,target);
         const result=await t.query(`WITH scoped AS (
           SELECT j.id,j.created_at,j.status,j.last_error,j.payload->>'groupScopeBlocker' AS group_blocker,
             c.inbox_id,(${liveText}) AS lane,(${eligibleJob}
@@ -1413,9 +1449,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
           count(*) FILTER(WHERE status='RUNNING')::int AS running,count(*) FILTER(WHERE status='UNKNOWN')::int AS uncertain,
           count(*) FILTER(WHERE last_error='GROUP_CENTRAL_SCOPE_CHANGED' AND group_blocker='GROUP_CATALOG_STALE')::int AS catalog_stale,
           (SELECT count(*)::int FROM chatwoot_attendance_observations WHERE organization_id=$1 AND integration_id=$2 AND disposition='WAITING_MAP') AS waiting_map_observations,
-          count(*) FILTER(WHERE last_error='CHATWOOT_CYCLE_WAITING_PREVIOUS_MIRROR')::int AS waiting_previous_mirror
-          FROM scoped`,[org,integrationId,heldIntegrations,guardedIntegrations,await isOrganizationActive(t,org)]);
-        return {organizationId:org,integrationId,inboxId:target.inboxId,...result.rows[0]};
+          count(*) FILTER(WHERE last_error='CHATWOOT_CYCLE_WAITING_PREVIOUS_MIRROR')::int AS waiting_previous_mirror,
+          EXISTS(${pilotBinding('$6')}) AS pilot_bound
+          FROM scoped`,[org,integrationId,heldIntegrations,guardedIntegrations,await isOrganizationActive(t,org),JSON.stringify(target)]);
+        const {pilot_bound,...counts}=result.rows[0]!;
+        if(!pilot_bound)throw new IntegrationError('CHATWOOT_LIVE_PILOT_SCOPE_CHANGED',409);
+        return {organizationId:org,integrationId,inboxId:target.inboxId,...counts};
       });
     },
     async runLiveMirrors(target:LiveMirrorTarget):Promise<number>{
@@ -1441,7 +1480,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
       const deadline=performance.now()+5000;
       let completed=0;
       while(completed<4 && performance.now()<deadline){
-        const job=await claim(org,target);
+        // NOWAIT on the actual queue head protects ordering. Losing that race
+        // rolls back this claim before a job or any external effect exists.
+        const job=await claim(org,target).catch(error=>{
+          if((error as {code?:string})?.code==='55P03')return undefined;
+          throw error;
+        });
         if(!job)break;
         // Require native persistence for this invocation without changing the
         // recorded authority of legacy jobs returned to the ordinary consumer.

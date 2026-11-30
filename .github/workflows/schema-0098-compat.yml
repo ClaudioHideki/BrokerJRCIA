@@ -62,3 +62,10 @@ jobs:
         run: >-
           npm run test:integration -- apps/api/tests/integration/qr-outbound-observation.test.ts
           --maxWorkers=1 -t "two worker processes send one HTTP POST"
+      - name: Exercise live mirror producers and two workers under channel and account contention
+        if: ${{ !cancelled() && matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada' }}
+        env:
+          TEST_DATABASE_ADMIN_URL: postgresql://lab_ci@127.0.0.1:5432/lab_schema_0098
+        run: >-
+          npm run test:integration -- apps/api/tests/integration/chatwoot-live-receipts.test.ts
+          --maxWorkers=1 -t "defers a contended pilot"
