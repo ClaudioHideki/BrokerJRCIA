@@ -11,6 +11,7 @@ import { RUNTIME_SCHEMA_BASELINE } from '../../legacy/apps/api/dist/db/runtime-s
 import { startServer } from '../../legacy/apps/api/dist/server.js';
 import { runMessagingWorker } from '../../legacy/apps/api/dist/commands/messaging-worker.js';
 import { withOrganizationTransaction } from '../../legacy/apps/api/dist/db/tenant-transaction.js';
+import { runInAdminTransaction } from '../../legacy/apps/api/dist/modules/organizations/repository.js';
 import { createPostgresMessagingRepository } from '../../legacy/apps/api/dist/modules/messaging/repository.js';
 import { ensureQrChannel, createQrMessagingService } from '../../legacy/apps/api/dist/modules/messaging/qr-service.js';
 import { createMessagingWorker } from '../../legacy/apps/api/dist/modules/messaging/worker.js';
@@ -37,13 +38,12 @@ for (const key of ['EVOLUTION_API_KEY', 'JWT_SECRET', 'REFRESH_TOKEN_HASH_SECRET
 }
 
 async function createFixtureOrganization(id, slug) {
-  // The deferred tenant constraint requires an active owner in the same transaction.
-  await admin.query(`WITH tenant AS (
-    INSERT INTO organizations(id,name,slug) VALUES($1,'Fixture',$2) RETURNING id
-  ), owner_account AS (
-    INSERT INTO users(email,password_hash) VALUES($3,'synthetic-only') RETURNING id
-  ) INSERT INTO memberships(organization_id,user_id,role) SELECT tenant.id,owner_account.id,'OWNER' FROM tenant,owner_account`,
-  [id, slug, id + '@example.test']);
+  await runInAdminTransaction(admin, async tx => {
+    // The membership trigger reads limits initialized by the preceding tenant statement.
+    await tx.query("INSERT INTO organizations(id,name,slug) VALUES($1,'Fixture',$2)", [id,slug]);
+    const owner = await tx.query("INSERT INTO users(email,password_hash) VALUES($1,'synthetic-only') RETURNING id", [id+'@example.test']);
+    await tx.query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'OWNER')", [id,owner.rows[0].id]);
+  });
 }
 
 async function prepareUpgrade() {
