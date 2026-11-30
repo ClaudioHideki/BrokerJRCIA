@@ -7,7 +7,7 @@ for (const file of ['ci.yml', 'images.yml']) {
   it(`${file} runs integration gates against a disposable exclusive lab service`, () => {
     const workflow = parse(readFileSync(`.github/workflows/${file}`, 'utf8'));
     const jobs = Object.values(workflow.jobs) as any[];
-    const jobsWithIntegration = jobs.filter(job => job.steps.some((step: any) =>
+    const jobsWithIntegration = jobs.filter(job => !job.uses && job.steps.some((step: any) =>
       step.run?.includes('npm run test:integration')));
     expect(jobsWithIntegration.length).toBeGreaterThan(0);
     for (const job of jobsWithIntegration) {

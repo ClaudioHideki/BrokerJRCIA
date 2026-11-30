@@ -173,6 +173,12 @@ describe('dados reproduzíveis da auditoria de segurança', () => {
       if(key==='GET /v1/executions')return {...withoutLocation(route),requestSchemas:['query:automationId','query:channelId','query:cursor','query:from','query:nodeId','query:pageSize','query:search','query:status','query:to']};
       if(key==='GET /v1/channels')return {...withoutLocation(route),requestSchemas:['query:cursor','query:includeArchived','query:pageSize']};
       if(key==='GET /v1/platform/organizations')return {...withoutLocation(route),requestSchemas:['query:cursor']};
+      if (['GET', 'POST'].includes(route.method) && route.path === '/v1/integrations/chatwoot/connections/{id}/agents') {
+        return { ...withoutLocation(route), requestSchemas: [...route.requestSchemas, 'query:expectedInboxId'] };
+      }
+      if (key === 'GET /v1/integrations/chatwoot/control/onboarding') {
+        return { ...withoutLocation(route), requestSchemas: ['query:includeHumanAttendance'] };
+      }
       if(['PUT /v1/channels/{id}/automation','PUT /v1/channels/{id}/destination'].includes(key))return {...withoutLocation(route),permission:'OWNER_ADMIN'};
       if(route.method==='GET'&&route.path.startsWith('/v1/messaging/'))return {...withoutLocation(route),
         authentication:'JWT_CURRENT_MEMBERSHIP_OR_CURRENT_ORGANIZATION_API_KEY',permission:'CURRENT_MEMBER_OR_MESSAGING_READ_SCOPE',

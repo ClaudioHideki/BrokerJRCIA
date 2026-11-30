@@ -55,3 +55,10 @@ jobs:
         working-directory: legacy
       - name: Upgrade a disposable 0096 database and start the legacy runtime over 0098
         run: node labs/schema-0098/rollback-ci.mjs
+      - name: Count QR sends after one of two worker processes dies following provider acceptance
+        if: ${{ !cancelled() && matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada' }}
+        env:
+          TEST_DATABASE_ADMIN_URL: postgresql://lab_ci@127.0.0.1:5432/lab_schema_0098
+        run: >-
+          npm run test:integration -- apps/api/tests/integration/qr-outbound-observation.test.ts
+          --maxWorkers=1 -t "two worker processes send one HTTP POST"
