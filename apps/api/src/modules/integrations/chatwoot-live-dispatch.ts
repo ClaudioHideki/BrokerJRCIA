@@ -4,7 +4,7 @@ import {LIVE_INGRESS_PROTOCOL,liveIngressLookup,liveIngressProofSchema,
 import {IntegrationError} from './integration-error.js';
 import type {BinaryMedia} from '@jrc/providers';
 interface Selection {client:ChatwootClient;scope:LiveIngressScope|undefined;accountId:number;inboxId:number;
- recorded?:unknown;hasPriorAttempt:boolean;operation?:unknown}
+ recorded?:unknown;hasPriorAttempt:boolean;operation?:unknown;requireOriginalTime?:boolean}
 export async function selectLiveMirrorProtocol(input:Selection):Promise<'GENERIC'|typeof LIVE_INGRESS_PROTOCOL>{
  if(input.recorded==='GENERIC')return 'GENERIC';
  if(input.recorded===LIVE_INGRESS_PROTOCOL){
@@ -15,7 +15,7 @@ export async function selectLiveMirrorProtocol(input:Selection):Promise<'GENERIC
  // A capability introduced later cannot retrospectively turn a generic POST
  // into an idempotent native one. Persist this choice with the mirror attempt.
  if(!input.scope||input.hasPriorAttempt||['SEND_MESSAGE','GROUP_SEND_MESSAGE'].includes(String(input.operation)))return 'GENERIC';
- return await input.client.liveIngress().capability(input.accountId,input.inboxId,input.scope)?LIVE_INGRESS_PROTOCOL:'GENERIC';
+ return await input.client.liveIngress().capability(input.accountId,input.inboxId,input.scope,input.requireOriginalTime)?LIVE_INGRESS_PROTOCOL:'GENERIC';
 }
 interface Dispatch {client:ChatwootClient;body:LiveIngressRequest;proof:LiveIngressProof;file?:BinaryMedia;
  accountId?:number;pin(value:LiveIngressProof):Promise<void>;

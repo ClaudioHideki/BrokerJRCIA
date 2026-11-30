@@ -73,7 +73,7 @@ export function createLiveIngressConsumer(request:Request,failure:Failure){
    const envelope=envelopeSchema.parse({...scope,...input,protocol:LIVE_INGRESS_PROTOCOL,media:file?descriptor(file):null});
    return {...envelope,request_hash:fingerprint(envelope)};
   },
-  async capability(accountId:number,inboxId:number,input:LiveIngressScope):Promise<boolean>{
+  async capability(accountId:number,inboxId:number,input:LiveIngressScope,requireOriginalTime=false):Promise<boolean>{
    const scope=scopeSchema.parse(input);
    let result:unknown;
    try{result=await request('POST',`${path(accountId,inboxId)}/capability`,{protocol:LIVE_INGRESS_PROTOCOL,...scope});}
@@ -87,7 +87,7 @@ export function createLiveIngressConsumer(request:Request,failure:Failure){
    if(!parsed.success||parsed.data.account_id!==accountId||parsed.data.inbox_id!==inboxId
     ||Object.keys(scopeSchema.shape).some(key=>parsed.data[key as keyof LiveIngressScope]!==scope[key as keyof LiveIngressScope]))
     throw failure('CHATWOOT_LIVE_CAPABILITY_UNPROVEN');
-   return true;
+   return !requireOriginalTime||parsed.data.supports_occurred_at===true;
   },
   async persist(accountId:number,inboxId:number,input:LiveIngressRequest,file?:BinaryMedia):Promise<LiveIngressReceipt>{
    const envelope=parseRequest(input);

@@ -92,9 +92,11 @@ export async function runMessagingWorker(
   environment: NodeJS.ProcessEnv = process.env,
   watch = false,
   queueSnapshot = false,
+  preDispatch?:'preview'|'apply',
 ): Promise<void> {
   const config = loadWorkerConfig(environment);
   if(queueSnapshot&&(config.lane!=='live-mirrors'||watch))throw new Error('MIRROR_QUEUE_SNAPSHOT_REQUIRES_SCOPED_ONE_SHOT');
+  if(preDispatch&&(config.lane!=='live-mirrors'||watch||queueSnapshot))throw new Error('PRE_DISPATCH_REQUIRES_SCOPED_ONE_SHOT');
   const heartbeatInstanceId=workerInstanceId();
   const controlEnabled = config.lane==='all' && z.enum(['true', 'false']).default('false').parse(environment.CHATWOOT_CONTROL_ENABLED) === 'true';
   const controlConfig = controlEnabled ? {
@@ -152,6 +154,13 @@ export async function runMessagingWorker(
   try {
     if(config.lane==='live-mirrors'){
       if(!integrations.chatwootWorker)throw new Error('LIVE_MIRROR_WORKER_REQUIRES_CHATWOOT');
+      if(preDispatch){
+        const review=JSON.parse(z.string().min(1).parse(environment.MESSAGING_WORKER_PRE_DISPATCH_REVIEW_JSON));
+        const digest=preDispatch==='apply'?z.string().regex(/^[0-9a-f]{64}$/).parse(environment.MESSAGING_WORKER_PRE_DISPATCH_DIGEST):undefined;
+        const result=await integrations.chatwootWorker.recoverPreDispatch(config.mirrorTarget!,review,digest);
+        process.stdout.write(JSON.stringify(result)+'\n');
+        return;
+      }
       if(queueSnapshot){
         const snapshot=await integrations.chatwootWorker.liveMirrorQueue(config.mirrorTarget!);
         process.stdout.write(JSON.stringify(snapshot)+'\n');
@@ -269,7 +278,12 @@ if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
-  runMessagingWorker(process.env,process.argv.includes("--watch"),process.argv.includes("--mirror-queue")).catch(
+  const flags=process.argv.slice(2);
+  const preDispatch=flags.includes('--preview-pre-dispatch')?'preview':flags.includes('--apply-pre-dispatch')?'apply':undefined;
+  const execute=flags.some(f=>!['--watch','--mirror-queue','--preview-pre-dispatch','--apply-pre-dispatch'].includes(f))||(preDispatch&&flags.length!==1)
+    ?Promise.reject(new Error('INVALID_WORKER_FLAGS'))
+    :runMessagingWorker(process.env,flags.includes('--watch'),flags.includes('--mirror-queue'),preDispatch);
+  execute.catch(
     () => {
       process.stderr.write("MESSAGING_WORKER_FAILED\n");
       process.exitCode = 1;
