@@ -974,7 +974,8 @@ export class ChatwootClient {
       this.origin,
       ...(this.options.mediaOrigins ?? []),
     ]);
-    let url = new URL(asset.data_url);
+    const sourceUrl = new URL(asset.data_url);
+    let url = sourceUrl;
     for (let attempt = 0; attempt < 4; attempt++) {
       // Credentials belong only on API calls. Attachment URLs are signed by Active Storage or the configured object store.
       if (
@@ -1031,8 +1032,14 @@ export class ChatwootClient {
         mimeType = "audio/ogg";
       }
       const kind = mediaKind(mimeType);
+      // Active Storage carries the filename in the original URL; after a
+      // redirect the object store may expose only an extensionless key.
+      const sourceName = sourceUrl.pathname.split("/").pop() ?? "";
+      const encodedName = sourceUrl.origin === this.origin && /\.[a-z0-9]{1,16}$/i.test(sourceName)
+        ? sourceName
+        : url.pathname.split("/").pop() ?? "arquivo";
       const fileName = safeMediaName(
-        decodeURIComponent(url.pathname.split("/").pop() ?? "arquivo"),
+        decodeURIComponent(encodedName),
       );
       const file = { bytes, mimeType, kind, fileName };
       validateMedia(file);
