@@ -13,6 +13,7 @@ import { isExpectedResumeControl } from '../attendance/resume-expected-control.j
 import { IntegrationError } from './integration-error.js';
 import { classifyChatwootAttendanceEvent, type ChatwootAttendanceEvent } from './chatwoot-attendance-events.js';
 import { parseChatwootReply } from './chatwoot-events.js';
+import { nativeGreetingEnabled } from './chatwoot-native-greeting.js';
 import {candidateConversationEffect,recordEffectControlStep} from '../automations/conversation-effect-proof.js';
 
 export type ChatwootObservationScope=AttendanceScope & {credentialRevision:number};
@@ -30,7 +31,7 @@ export async function classificationScope(tx:TenantTransaction,s:ChatwootObserva
   WHERE b.organization_id=$1 AND b.channel_id=$2 AND b.integration_id=$3 AND b.destination_revision=$4 AND b.credential_version=$5
    AND b.status='READY' AND b.bot_id IS NOT NULL AND m.deleting_at IS NULL
    AND b.owner_revision=coalesce((SELECT revision FROM attendance_owners own WHERE own.organization_id=b.organization_id AND own.channel_id=b.channel_id),0)`,[s.organizationId,s.channelId,s.integrationId,s.destinationRevision,s.credentialRevision])).rows[0];
- return {...s,...(own?{brokerBotId:Number(own.bot_id)}:{})};
+ return {...s,nativeGreetingEnabled:nativeGreetingEnabled(s.integrationId),...(own?{brokerBotId:Number(own.bot_id)}:{})};
 }
 
 async function lockScope(tx:TenantTransaction,s:ChatwootObservationScope) {
@@ -49,6 +50,8 @@ async function controlForRemote(tx:TenantTransaction,s:ChatwootObservationScope,
 export async function mayForwardChatwootAttendanceReply(tx:TenantTransaction,s:ChatwootObservationScope,event:ChatwootAttendanceEvent) {
   if(!event.mayForwardReply)return false;
   if(event.kind==='NATIVE_CSAT')return !event.interruptsBot&&event.senderId===undefined;
+  if(event.kind==='AUTOMATED_REPLY'&&event.nativeGreeting)
+    return nativeGreetingEnabled(s.integrationId)&&!event.interruptsBot&&event.senderId===undefined;
   if(event.kind==='AUTOMATED_REPLY'&&event.campaignIntentId){
     try{await requireCampaignIntent(tx,s.organizationId,event.campaignIntentId,s.integrationId,event.remoteConversationId,event.remoteMessageId,event.senderId);return true;}
     catch(error){if(error instanceof IntegrationError)return false;throw error;}
@@ -72,6 +75,7 @@ async function queueReply(tx:TenantTransaction,s:ChatwootObservationScope,observ
     VALUES($1,$2,'CHATWOOT_REPLY',$3,$4::jsonb) ON CONFLICT(organization_id,integration_id,dedupe_key) DO NOTHING`,
     [s.organizationId,s.integrationId,`reply:${s.destinationRevision}:${s.accountId}:${s.inboxId}:${observation.event.remoteMessageId}`,JSON.stringify({...observation.reply_payload,
       attendanceObservationId:observation.id,attendanceKind:observation.event.kind,destinationRevision:s.destinationRevision,
+      ...('nativeGreeting' in observation.event&&observation.event.nativeGreeting?{nativeGreeting:true}:{}),
       ...('newCycleAdmission' in observation.event && observation.event.newCycleAdmission===1?{newCycleAdmission:1}:{}),
       ...('campaignIntentId' in observation.event&&observation.event.campaignIntentId?{campaignIntentId:observation.event.campaignIntentId}:{}),
       ...('outboundIntentId' in observation.event&&observation.event.outboundIntentId?{outboundIntentId:observation.event.outboundIntentId}:{})})]);
@@ -176,7 +180,12 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
   if(event.mayForwardReply){
     const attributes={...record(original.content_attributes)};
     if(!guardDirectSource)delete attributes.jrc_broker_message_id;
-    try { reply=parseChatwootReply({...original,content_attributes:attributes},{accountId:s.accountId,inboxId:s.inboxId,guardDirectSource}); }
+    try {
+      reply=parseChatwootReply({...original,content_attributes:attributes},{
+        accountId:s.accountId,inboxId:s.inboxId,guardDirectSource,
+        nativeGreetingEnabled:event.kind==='AUTOMATED_REPLY'&&event.nativeGreeting===true,
+      });
+    }
     catch { /* Unsupported content does not erase authenticated attendance control. */ }
   }
   let control=await controlForRemote(tx,s,event.remoteConversationId);
@@ -207,7 +216,8 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
   } else if(control&&disposition!=='IGNORED')await applyObservation(tx,s,observation,control);
   // Unlike human replies, a survey cannot create a map or a new physical cycle.
   // Mapping initialization may deliver it later, without changing attendance.
-  else if(disposition==='WAITING_MAP'&&!nativeCsat)await queueReply(tx,s,observation);
+  else if(disposition==='WAITING_MAP'&&!nativeCsat&&!(event.kind==='AUTOMATED_REPLY'&&event.nativeGreeting))
+    await queueReply(tx,s,observation);
   return {observationId:observation.id,duplicate:false,disposition};
 }
 

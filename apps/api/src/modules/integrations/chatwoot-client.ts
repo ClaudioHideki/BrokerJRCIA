@@ -413,6 +413,18 @@ export class ChatwootClient {
   async createDashboardApp(accountId: number, input: DashboardAppPayload): Promise<DashboardApp> {
     return dashboardApp.parse(await this.request('POST', this.account(accountId) + '/dashboard_apps', input));
   }
+  async nativeGreeting(accountId: number, inboxId: number): Promise<string | undefined> {
+    const policy = z.object({
+      id: integer,
+      channel_type: z.string(),
+      greeting_enabled: z.boolean().optional(),
+      greeting_message: z.string().nullable().optional(),
+    }).parse(await this.request('GET', this.account(accountId) + `/inboxes/${integer.parse(inboxId)}`));
+    if (policy.id !== inboxId || policy.channel_type !== 'Channel::Api')
+      throw new ChatwootError('CHATWOOT_BINDING_MISMATCH');
+    return policy.greeting_enabled ? policy.greeting_message ?? undefined : undefined;
+  }
+
   async getInbox(accountId: number, inboxId: number): Promise<ChatwootInbox> {
     return inbox.parse(
       await this.request(
