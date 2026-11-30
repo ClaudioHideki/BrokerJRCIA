@@ -72,8 +72,9 @@ async function prepareUpgrade() {
 
 async function seedConversation(instanceKey) {
   const channel = await transact(org, async tx => {
-    const provider = (await tx.query("INSERT INTO provider_accounts(organization_id,provider,name) VALUES($1,'BAILEYS','fixture') RETURNING id", [org])).rows[0].id;
-    const instance = (await tx.query("INSERT INTO instances(organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1,$2,'fixture',$3,'CONNECTED') RETURNING id", [org,provider,instanceKey])).rows[0].id;
+    await tx.query("INSERT INTO provider_accounts(organization_id,provider,name) VALUES($1,'BAILEYS','fixture') ON CONFLICT (organization_id,provider) DO NOTHING", [org]);
+    const provider = (await tx.query("SELECT id FROM provider_accounts WHERE organization_id=$1 AND provider='BAILEYS'", [org])).rows[0].id;
+    const instance = (await tx.query("INSERT INTO instances(organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1,$2,$3,$3,'CONNECTED') RETURNING id", [org,provider,instanceKey])).rows[0].id;
     return ensureQrChannel(tx,org,instance);
   });
   const key = randomBytes(32).toString('hex');
