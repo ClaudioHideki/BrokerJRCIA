@@ -56011,6 +56011,19 @@
     },
     "/v1/integrations/chatwoot/jobs": {
       "get": {
+        "parameters": [
+          {
+            "description": "Exact Broker job or message ID.",
+            "in": "query",
+            "name": "searchId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -71107,6 +71120,17 @@
     "/v1/platform/organizations/{id}/chatwoot/jobs": {
       "get": {
         "parameters": [
+          {
+            "description": "Exact Broker job or message ID.",
+            "in": "query",
+            "name": "searchId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "id",

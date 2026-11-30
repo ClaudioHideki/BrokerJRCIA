@@ -17,6 +17,7 @@ import {lockAttendanceChannel} from '../../src/modules/attendance/repository.js'
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {createQrMessagingService} from '../../src/modules/messaging/qr-service.js';
 import {MAX_MEDIA_BYTES,MediaError} from '@jrc/providers';
+import {IntegrationJobsSchema} from '@jrc/contracts';
 import {inspectMirrorQueue,reviewPendingMirror} from '../../src/modules/integrations/review-pending-mirror.js';
 import {createMediaStore,registerPendingMedia} from '../../src/modules/messaging/media-store.js';
 let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -215,7 +216,9 @@ it('audited pre-dispatch recovery claims one original once with two workers and 
  expect(t.nativeBodies).toHaveLength(1);
  expect(t.stored()).toMatchObject({broker_message_id:t.message,state:'PERSISTED'});
  expect(t.nativeBodies[0]).toMatchObject({message_type:'incoming',conversation_id:51});
- expect(await t.read()).toMatchObject({status:'UNKNOWN',payload:{operation:'RECOVER_PRE_DISPATCH'}});
+ expect(await t.read()).toMatchObject({status:'UNKNOWN',payload:{preDispatchRecovery:{operation:'RECOVER_PRE_DISPATCH'}}});
+ const publicJobs=IntegrationJobsSchema.parse(await createChatwootService(t.options).jobs(t.org));
+ expect(publicJobs.data.find(job=>job.id===t.job)?.operation).toBeNull();
  expect((await db.database.pool.query("SELECT count(*)::int AS n FROM integration_audit WHERE resource_id=$1 AND action='PRE_DISPATCH_RECOVERY_CLAIMED'",[t.job])).rows[0].n).toBe(1);
  await other.recoverPreDispatch(target,request,preview.digest);
  await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
@@ -294,6 +297,7 @@ it('audited pre-dispatch with two worker processes reads the persisted receipt a
 it.runIf(process.env.TEST_PRE_DISPATCH_PREVIOUS_WORKER)('audited pre-dispatch survives a worker rollback after receiver commit and before acknowledgement',async()=>{
  const {t,request,target,worker}=await preDispatchFixture(true);
  const rollback=await import(/* @vite-ignore */ pathToFileURL(process.env.TEST_PRE_DISPATCH_PREVIOUS_WORKER!).href);
+ const oldService=await import(/* @vite-ignore */ new URL('chatwoot-service.js',pathToFileURL(process.env.TEST_PRE_DISPATCH_PREVIOUS_WORKER!)).href);
  const previous=rollback.createChatwootWorker(t.options);
  const {digest}=await worker.recoverPreDispatch(target,request);
  await worker.recoverPreDispatch(target,request,digest);
@@ -306,6 +310,7 @@ it.runIf(process.env.TEST_PRE_DISPATCH_PREVIOUS_WORKER)('audited pre-dispatch su
  await previous.runLiveMirrors(target);
  await previous.runOnce(t.org);
  expect(await t.read()).toMatchObject({status:'UNKNOWN'});
+ expect(IntegrationJobsSchema.parse(await oldService.createChatwootService(t.options).jobs(t.org)).data.find(job=>job.id===t.job)?.operation).toBeNull();
  expect((await db.database.pool.query('SELECT status,attempts FROM integration_jobs WHERE message_id=$1',[next])).rows).toEqual([{status:'PENDING',attempts:0}]);
  expect(t.nativeBodies.map(b=>b.broker_message_id)).toEqual([t.message]);
  await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);

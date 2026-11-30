@@ -748,13 +748,15 @@ export function createChatwootService(options: ChatwootOptions) {
     async jobsSummary(org:string){
       return tx(org,t=>readDeliverySummary(t,org));
     },
-    async jobs(org: string) {
+    async jobs(org: string, searchId?: string) {
       return tx(org, async (t) => ({
         data: (
           await t.query(
             `SELECT id,integration_id AS "integrationId",kind,coalesce(payload->>'historical'='true',false) AS historical,status,attempts,last_error AS "lastError",failure_diagnostic AS "failureDiagnostic",payload->>'operation' AS operation,message_id AS "messageId",created_at AS "createdAt",updated_at AS "updatedAt"
-        FROM integration_jobs WHERE organization_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,
-            [org],
+        FROM integration_jobs WHERE organization_id=$1
+        ${searchId ? 'AND (id=$2::uuid OR message_id=$2::uuid)' : ''}
+        ORDER BY created_at DESC,id DESC LIMIT 100`,
+            searchId ? [org, searchId] : [org],
           )
         ).rows.map((row) => ({
           ...row,
@@ -832,6 +834,12 @@ export function createChatwootService(options: ChatwootOptions) {
         accountId = Number(a.account_id),
         inboxId = Number(c.inbox_id);
       const patch: Record<string, unknown> = {};
+      // Keep the recovery marker private. An older API can still list the job,
+      // and an older worker sees an unresolved operation it cannot dispatch.
+      const marker=job.payload.preDispatchRecovery;
+      const recoveredOriginal=job.payload.operation==null&&job.payload.requiresNativeReceipt===true&&
+        typeof marker==='object'&&marker!==null&&'operation' in marker&&marker.operation==='RECOVER_PRE_DISPATCH';
+      const operation=recoveredOriginal?'RECOVER_PRE_DISPATCH':job.payload.operation;
       let nativeProof:LiveIngressProof|undefined;
       const assertNativeProof=async(t:TenantTransaction,proof:LiveIngressProof)=>{
         await assertChatwootMirrorContext(t,a,c,contact.instance_id);
@@ -859,12 +867,11 @@ export function createChatwootService(options: ChatwootOptions) {
             ||group.credentialRevision!==proof.credential_revision||group.accountId!==accountId||group.inboxId!==inboxId
             ||Number(map.remote_conversation_id)!==proof.conversation_id)
             throw new IntegrationError('GROUP_CENTRAL_SCOPE_CHANGED',409);
-        }else if(job.payload.operation!=='SEND_MESSAGE'&&!(job.payload.operation==='RECOVER_PRE_DISPATCH'&&
-          contact.recipient_kind==='INDIVIDUAL'&&job.payload.preDispatchRecovery&&job.payload.requiresNativeReceipt===true))
+        }else if(operation!=='SEND_MESSAGE'&&!(recoveredOriginal&&contact.recipient_kind==='INDIVIDUAL'))
           throw new IntegrationError('CHATWOOT_LIVE_CONTEXT_CHANGED',409);
         return attempt;
       };
-      switch (job.payload.operation) {
+      switch (operation) {
         case "CREATE_CONTACT": {
           if(!contact.external_id)throw new IntegrationError('CHATWOOT_CONTACT_NOT_CONFIRMED',409);
           const found = await client.findContact(
@@ -937,7 +944,7 @@ export function createChatwootService(options: ChatwootOptions) {
             patch.remoteMessageId=receipt.message_id;patch.liveIngressProof=nativeProof;
             break;
           }
-          if(job.payload.operation==='GROUP_SEND_MESSAGE'||job.payload.operation==='RECOVER_PRE_DISPATCH'||job.payload.liveIngressProof!==undefined)
+          if(operation==='GROUP_SEND_MESSAGE'||operation==='RECOVER_PRE_DISPATCH'||job.payload.liveIngressProof!==undefined)
             throw new IntegrationError('CHATWOOT_MIRROR_EVIDENCE_REQUIRED',409);
           // An editable marker is not proof of a Broker POST. New attempts require its persisted response ID.
           const evidence=await tx(org,async t=>(await t.query<{state:string;remote_message_id:string|null}>(`SELECT state,remote_message_id FROM chatwoot_mirror_attempts

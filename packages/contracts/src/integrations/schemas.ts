@@ -86,6 +86,9 @@ export const IntegrationFailureDiagnosticSchema = z.strictObject({
   settlement:z.enum(['RETRY_SCHEDULED','FAILED','UNKNOWN']),
   failedAt:z.iso.datetime(),
 });
+export const IntegrationJobsQuerySchema = z.strictObject({
+  searchId: z.uuid().describe('Exact Broker job or message ID.').optional(),
+});
 export const IntegrationJobsSchema = z.object({
   data: z.array(
     z.object({

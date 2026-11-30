@@ -12,6 +12,7 @@ import {
   ChatwootStatusSchema,
   BindChatwootAccountSchema,
   ConnectChatwootSchema,
+  IntegrationJobsQuerySchema,
   IntegrationJobsSchema,
   IntegrationDeliverySummarySchema,
   ReconcileIntegrationJobSchema,
@@ -529,10 +530,11 @@ export async function registerPlatformRoutes(
       });
       scoped.get(
         base + "/jobs",
-        { schema: { ...schema, response: { 200: IntegrationJobsSchema } } },
+        { schema: { ...schema, querystring: IntegrationJobsQuerySchema, response: { 200: IntegrationJobsSchema } } },
         async (req) => {
           const { org, service } = await integration(req);
-          return service.jobs(org);
+          const { searchId } = IntegrationJobsQuerySchema.parse(req.query);
+          return searchId ? service.jobs(org, searchId) : service.jobs(org);
         },
       );
       scoped.post(

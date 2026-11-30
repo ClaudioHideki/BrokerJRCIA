@@ -413,6 +413,18 @@ export class ChatwootClient {
   async createDashboardApp(accountId: number, input: DashboardAppPayload): Promise<DashboardApp> {
     return dashboardApp.parse(await this.request('POST', this.account(accountId) + '/dashboard_apps', input));
   }
+  async nativeGreeting(accountId: number, inboxId: number): Promise<string | undefined> {
+    const policy = z.object({
+      id: integer,
+      channel_type: z.string(),
+      greeting_enabled: z.boolean().optional(),
+      greeting_message: z.string().nullable().optional(),
+    }).parse(await this.request('GET', this.account(accountId) + `/inboxes/${integer.parse(inboxId)}`));
+    if (policy.id !== inboxId || policy.channel_type !== 'Channel::Api')
+      throw new ChatwootError('CHATWOOT_BINDING_MISMATCH');
+    return policy.greeting_enabled ? policy.greeting_message ?? undefined : undefined;
+  }
+
   async getInbox(accountId: number, inboxId: number): Promise<ChatwootInbox> {
     return inbox.parse(
       await this.request(
@@ -974,7 +986,8 @@ export class ChatwootClient {
       this.origin,
       ...(this.options.mediaOrigins ?? []),
     ]);
-    let url = new URL(asset.data_url);
+    const sourceUrl = new URL(asset.data_url);
+    let url = sourceUrl;
     for (let attempt = 0; attempt < 4; attempt++) {
       // Credentials belong only on API calls. Attachment URLs are signed by Active Storage or the configured object store.
       if (
@@ -1031,8 +1044,14 @@ export class ChatwootClient {
         mimeType = "audio/ogg";
       }
       const kind = mediaKind(mimeType);
+      // Active Storage carries the filename in the original URL; after a
+      // redirect the object store may expose only an extensionless key.
+      const sourceName = sourceUrl.pathname.split("/").pop() ?? "";
+      const encodedName = sourceUrl.origin === this.origin && /\.[a-z0-9]{1,16}$/i.test(sourceName)
+        ? sourceName
+        : url.pathname.split("/").pop() ?? "arquivo";
       const fileName = safeMediaName(
-        decodeURIComponent(url.pathname.split("/").pop() ?? "arquivo"),
+        decodeURIComponent(encodedName),
       );
       const file = { bytes, mimeType, kind, fileName };
       validateMedia(file);

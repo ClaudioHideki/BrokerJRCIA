@@ -54,6 +54,30 @@ it('bloqueia download de anexo para origem interna e não envia token ao arquivo
  await expect(client.downloadAttachment(1,3,2,5,6)).rejects.toMatchObject({code:'MEDIA_ORIGIN_NOT_ALLOWED'});expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+ ['Relat%C3%B3rio%20de%20teste.pdf', 'opaque-object-key', 'Relatório de teste.pdf'],
+ ['opaque-local-path', 'backup.pdf', 'backup.pdf'],
+])('preserva o nome do PDF ao baixar %s por redirecionamento', async (sourceName, objectKey, expectedName) => {
+ const origin = 'https://central.example.test';
+ const storage = 'https://storage.example.test';
+ const bytes = new TextEncoder().encode('%PDF-1.7\n%%EOF');
+ const transport = vi.fn(async (input: RequestInfo | URL) => {
+  const url = new URL(String(input));
+  if (url.pathname.endsWith('/conversations/51')) return Response.json({id:51, account_id:7, inbox_id:9});
+  if (url.pathname.endsWith('/messages')) return Response.json({payload:[{id:41, attachments:[{
+   id:71, account_id:7, message_id:41, file_type:'file', data_url:`${origin}/rails/active_storage/blobs/redirect/synthetic/${sourceName}`,
+  }]}]});
+  if (url.origin === origin) return Response.redirect(`${storage}/synthetic-bucket/${objectKey}`, 302);
+  return new Response(bytes, {headers:{'Content-Type':'application/pdf'}});
+ });
+ const client = new ChatwootClient({baseUrl:origin, token:'synthetic-only', mediaOrigins:[storage], fetch:transport});
+
+ await expect(client.downloadAttachment(7, 9, 51, 41, 71)).resolves.toEqual({
+  bytes, kind:'document', mimeType:'application/pdf', fileName:expectedName,
+ });
+ expect(transport).toHaveBeenCalledTimes(4);
+});
+
 it('uses internal media presentation text without changing attachment bytes or the legacy caption contract',async()=>{
  const calls:RequestInit[]=[];
  const client=new ChatwootClient({baseUrl:'https://conversas.test',token:'synthetic-only',fetch:async(_url,init)=>{calls.push(init!);return Response.json({id:42});}});

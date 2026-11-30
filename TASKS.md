@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Nome de anexos redirecionados — 30/11/2026
+
+- [x] Reproduzir com PDF sintético a substituição do nome pela chave do objeto S3. O cliente Chatwoot passa a preservar o nome da URL canônica do anexo. A regressão verifica nome, extensão, MIME e bytes em `apps/api/tests/unit/media-integration.test.ts`.
+- [ ] Publicar a correção e homologar com um PDF sintético recebido com extensão `.pdf` no WhatsApp. Acompanhar CI, publicação da imagem e verificação do digest em execução.
+
 ## Incremento de 24/11/2026
 
 - [x] Implementar navegação opcional 0/voltar com histórico do caminho e contexto, sem renumerar opções.

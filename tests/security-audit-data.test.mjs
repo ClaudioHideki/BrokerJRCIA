@@ -173,6 +173,9 @@ describe('dados reproduzíveis da auditoria de segurança', () => {
       if(key==='GET /v1/executions')return {...withoutLocation(route),requestSchemas:['query:automationId','query:channelId','query:cursor','query:from','query:nodeId','query:pageSize','query:search','query:status','query:to']};
       if(key==='GET /v1/channels')return {...withoutLocation(route),requestSchemas:['query:cursor','query:includeArchived','query:pageSize']};
       if(key==='GET /v1/platform/organizations')return {...withoutLocation(route),requestSchemas:['query:cursor']};
+      if (key === 'GET /v1/integrations/chatwoot/jobs' || key === 'GET /v1/platform/organizations/{id}/chatwoot/jobs') {
+        return { ...withoutLocation(route), requestSchemas: [...route.requestSchemas, 'query:searchId'].sort() };
+      }
       if (['GET', 'POST'].includes(route.method) && route.path === '/v1/integrations/chatwoot/connections/{id}/agents') {
         return { ...withoutLocation(route), requestSchemas: [...route.requestSchemas, 'query:expectedInboxId'] };
       }

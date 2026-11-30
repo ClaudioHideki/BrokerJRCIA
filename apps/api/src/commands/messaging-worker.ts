@@ -3,8 +3,8 @@ import {createCentralCatalogMaintenance} from './central-catalog-maintenance.js'
 import { pathToFileURL } from "node:url";
 import { createFlowService } from '../modules/flows/service.js';
 import { createHash } from "node:crypto";
-import { createIntegrationRuntime } from "../modules/integrations/runtime.js";
-import {liveMirrorTargetSchema} from '../modules/integrations/chatwoot-worker.js';
+import { createIntegrationRuntime, loadIntegrationConfig, mirrorTransportReviewRules } from "../modules/integrations/runtime.js";
+import {createChatwootWorker,individualMirrorTargetsSchema,liveMirrorTargetSchema} from '../modules/integrations/chatwoot-worker.js';
 import { recoverPrivateMedia } from "../modules/messaging/private-media-worker.js";
 import { setTimeout } from "node:timers/promises";
 import { Pool } from "pg";
@@ -61,12 +61,15 @@ export function loadWorkerConfig(environment: NodeJS.ProcessEnv) {
               .split(",")
               .map((value) => value.trim()),
           );
-  const lane=z.enum(['all','live-mirrors']).default('all').parse(environment.MESSAGING_WORKER_LANE);
-  if(lane==='live-mirrors' && (mode!=='allowlist'||organizations.length!==1||shards!==1))
+  const lane=z.enum(['all','live-mirrors','individual-mirrors']).default('all').parse(environment.MESSAGING_WORKER_LANE);
+  if(lane!=='all' && (mode!=='allowlist'||organizations.length!==1||shards!==1))
     throw new Error('LIVE_MIRROR_WORKER_REQUIRES_SINGLE_ORGANIZATION');
   const mirrorTarget=lane==='live-mirrors'
     ? liveMirrorTargetSchema.parse(JSON.parse(environment.MESSAGING_WORKER_MIRROR_TARGET_JSON??'null')):undefined;
   if(mirrorTarget&&mirrorTarget.organizationId!==organizations[0])throw new Error('LIVE_MIRROR_WORKER_TENANT_MISMATCH');
+  const mirrorTargets=lane==='individual-mirrors'
+    ? individualMirrorTargetsSchema.parse(JSON.parse(environment.MESSAGING_WORKER_MIRROR_TARGETS_JSON??'null')) : undefined;
+  if(mirrorTargets && mirrorTargets[0]!.organizationId!==organizations[0])throw new Error('LIVE_MIRROR_WORKER_TENANT_MISMATCH');
   return {
     databaseUrl,
     mode,
@@ -75,6 +78,7 @@ export function loadWorkerConfig(environment: NodeJS.ProcessEnv) {
     organizations: [...new Set(organizations)],
     lane,
     mirrorTarget,
+    ...(mirrorTargets ? {mirrorTargets} : {}),
   };
 }
 
@@ -87,6 +91,24 @@ export function belongsToWorkerShard(
     createHash("sha256").update(org).digest().readUInt32BE(0) % shards === shard
   );
 }
+async function pollMirrors(poll:()=>Promise<number>,environment:NodeJS.ProcessEnv,watch:boolean,signal:AbortSignal){
+  let idleDelay=1000;
+  do {
+    let processed=0;
+    try {
+      processed=await poll();
+      if(environment.WORKER_HEARTBEAT_FILE)await writeFile(environment.WORKER_HEARTBEAT_FILE,String(Date.now()),{mode:0o600});
+    }catch(error){
+      if(!watch)throw error;
+      process.stderr.write('LIVE_MIRROR_WORKER_TICK_FAILED\n');
+    }
+    const delay=processed?100:idleDelay;
+    idleDelay=processed?1000:Math.min(8000,idleDelay*2);
+    if(watch&&!signal.aborted)
+      await setTimeout(delay,undefined,{signal:signal}).catch(()=>undefined);
+  }while(watch&&!signal.aborted);
+}
+
 /** The discovery function returns only bounded organization IDs; all work still uses tenant RLS. */
 export async function runMessagingWorker(
   environment: NodeJS.ProcessEnv = process.env,
@@ -97,6 +119,31 @@ export async function runMessagingWorker(
   const config = loadWorkerConfig(environment);
   if(queueSnapshot&&(config.lane!=='live-mirrors'||watch))throw new Error('MIRROR_QUEUE_SNAPSHOT_REQUIRES_SCOPED_ONE_SHOT');
   if(preDispatch&&(config.lane!=='live-mirrors'||watch||queueSnapshot))throw new Error('PRE_DISPATCH_REQUIRES_SCOPED_ONE_SHOT');
+  if(config.lane==='individual-mirrors'){
+    const targets=config.mirrorTargets!;
+    // Only the receiver configuration crosses this boundary. The lane has no provider, bot or outbound dispatcher.
+    const {chatwoot}=loadIntegrationConfig({
+      NODE_ENV:environment.NODE_ENV,CHATWOOT_BASE_URL:environment.CHATWOOT_BASE_URL,
+      CHATWOOT_EXTERNAL_DESTINATIONS_ENABLED:environment.CHATWOOT_EXTERNAL_DESTINATIONS_ENABLED,
+      INTEGRATION_ENCRYPTION_KEY:environment.INTEGRATION_ENCRYPTION_KEY,PUBLIC_ORIGIN:environment.PUBLIC_ORIGIN,
+    });
+    if(!chatwoot)throw new Error('LIVE_MIRROR_WORKER_REQUIRES_CHATWOOT');
+    const pool=new Pool({connectionString:config.databaseUrl,...loadDatabasePoolBudget(environment,'MESSAGING_WORKER'),statement_timeout:30000});
+    const shutdown=new AbortController(),stop=()=>shutdown.abort();
+    process.once('SIGTERM',stop);
+    process.once('SIGINT',stop);
+    try{
+      const worker=createChatwootWorker({...chatwoot,...mirrorTransportReviewRules(environment),
+        transact:(org,work)=>withOrganizationTransaction(pool,org,work),
+        resolveIntegration:async id=>targets.find(target=>target.integrationId===id)?.organizationId});
+      await pollMirrors(worker.individualMirrorLane(targets),environment,watch,shutdown.signal);
+    }finally{
+      process.off('SIGTERM',stop);
+      process.off('SIGINT',stop);
+      await pool.end();
+    }
+    return;
+  }
   const heartbeatInstanceId=workerInstanceId();
   const controlEnabled = config.lane==='all' && z.enum(['true', 'false']).default('false').parse(environment.CHATWOOT_CONTROL_ENABLED) === 'true';
   const controlConfig = controlEnabled ? {
@@ -166,21 +213,7 @@ export async function runMessagingWorker(
         process.stdout.write(JSON.stringify(snapshot)+'\n');
         return;
       }
-      let idleDelay=1000;
-      do {
-        let processed=0;
-        try {
-          processed=await integrations.chatwootWorker.runLiveMirrors(config.mirrorTarget!);
-          if(environment.WORKER_HEARTBEAT_FILE)await writeFile(environment.WORKER_HEARTBEAT_FILE,String(Date.now()),{mode:0o600});
-        }catch(error){
-          if(!watch)throw error;
-          process.stderr.write('LIVE_MIRROR_WORKER_TICK_FAILED\n');
-        }
-        const delay=processed?100:idleDelay;
-        idleDelay=processed?1000:Math.min(8000,idleDelay*2);
-        if(watch&&!shutdown.signal.aborted)
-          await setTimeout(delay,undefined,{signal:shutdown.signal}).catch(()=>undefined);
-      }while(watch&&!shutdown.signal.aborted);
+      await pollMirrors(()=>integrations.chatwootWorker!.runLiveMirrors(config.mirrorTarget!),environment,watch,shutdown.signal);
       return;
     }
     const worker = createMessagingWorker({

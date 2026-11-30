@@ -30,6 +30,37 @@ it('distinguishes historical work from live messages and counts its pending lane
  expect(screen.getByText('Histórico aguardando importação')).toBeVisible();
  expect(screen.getByText('2')).toBeVisible();
 });
+it('finds jobs by exact message UUID even outside the recent list and ignores a stale lookup', async () => {
+  const olderId = 'fcfce556-0964-474b-a477-68fa4fe6d4a2';
+  const recent = {
+    id, integrationId: id, messageId: id, kind: 'MIRROR_MESSAGE', historical: false, status: 'SUCCEEDED',
+    attempts: 1, lastError: null, operation: null, createdAt: '2026-11-30T10:00:00.000Z', updatedAt: '2026-11-30T10:01:00.000Z',
+  };
+  const oldJob = { ...recent, id: olderId, status: 'UNKNOWN' };
+  let finishLookup!: (value: { data: (typeof oldJob)[] }) => void;
+  const lookup = new Promise<{ data: (typeof oldJob)[] }>(resolve => { finishLookup = resolve; });
+  const request = vi.fn(async (path: string) => {
+    if (path === '') return status;
+    if (path === '/jobs') return { data: [recent] };
+    if (path === '/jobs?searchId=' + id) return lookup;
+    return { data: [] };
+  });
+  render(<ChatwootPanel request={request} canManage={false} platform={false} />);
+  const search = await screen.findByRole('searchbox', { name: 'Buscar por ID de mensagem ou tarefa' });
+  expect(await screen.findByText(id, { selector: 'code' })).toBeVisible();
+  fireEvent.change(search, { target: { value: id.slice(0, 6) } });
+  expect(screen.getByText(id, { selector: 'code' })).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path.startsWith('/jobs?'))).toHaveLength(0);
+  fireEvent.change(search, { target: { value: id.toUpperCase() } });
+  await waitFor(() => expect(request).toHaveBeenCalledWith('/jobs?searchId=' + id));
+  fireEvent.change(search, { target: { value: '' } });
+  await act(async () => { finishLookup({ data: [recent, oldJob] }); });
+  expect(screen.queryByText(olderId)).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: id } });
+  expect(await screen.findByText(olderId, { selector: 'code' })).toBeVisible();
+  expect(screen.getAllByText(id, { selector: 'code' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Conferir entrega' })).not.toBeInTheDocument();
+});
 it('describes configured bindings without advertising unverified delivery as ready', async () => {
   const request = vi.fn(async (path: string) => path === '' ? { ...status,
     account: { accountId: 1, status: 'READY', lastError: null, hasCredential: true },

@@ -42,6 +42,15 @@ it('does not accept arbitrary operation names or a forged tenant when reading jo
   expect(h.jobs).not.toHaveBeenCalled();
   expect(IntegrationJobsSchema.shape.data.element.shape.operation.safeParse('UNRECOGNIZED_OPERATION').success).toBe(false);
 });
+it('accepts only an exact UUID filter within the authenticated tenant', async () => {
+  const h = await harness('VIEWER');
+  const jobsPath = '/v1/integrations/chatwoot/jobs';
+  expect((await h.app.inject({ url: jobsPath + '?searchId=' + id, headers: h.headers })).statusCode).toBe(200);
+  expect(h.jobs).toHaveBeenCalledExactlyOnceWith(org, id);
+  expect((await h.app.inject({ url: jobsPath + '?searchId=81555d45', headers: h.headers })).statusCode).toBe(400);
+  expect((await h.app.inject({ url: jobsPath + '?searchId=' + id + '&organizationId=' + id, headers: h.headers })).statusCode).toBe(400);
+  expect(h.jobs).toHaveBeenCalledTimes(1);
+});
 it('reads delivery diagnostics only in the authenticated tenant, including for viewers',async()=>{
  const h=await harness('VIEWER');
  expect((await h.app.inject({url:'/v1/integrations/chatwoot/jobs/summary',headers:h.headers})).statusCode).toBe(200);

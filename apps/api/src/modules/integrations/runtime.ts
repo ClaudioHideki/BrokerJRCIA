@@ -125,6 +125,12 @@ export function loadIntegrationConfig(environment: NodeJS.ProcessEnv): {
   }
   return config;
 }
+export function mirrorTransportReviewRules(environment:NodeJS.ProcessEnv){
+  return {
+    directSourceGuardIntegrations: new Set((environment.CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
+    directTransportReviewIntegrations: new Set((environment.CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
+  };
+}
 export function createIntegrationRuntime(
   environment: NodeJS.ProcessEnv,
   pool: Pool,
@@ -203,8 +209,7 @@ export function createIntegrationRuntime(
         ...config.chatwoot,
         humanGroupIngressOrganizations: ingressOrganizations,
         groupHumanAssignmentTargets: liveMirrorTargetSchema.array().parse(JSON.parse(environment.CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS || '[]')),
-        directSourceGuardIntegrations: new Set((environment.CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
-        directTransportReviewIntegrations: new Set((environment.CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
+        ...mirrorTransportReviewRules(environment),
         firstContactIntegrations: new Set((environment.CHATWOOT_FIRST_CONTACT_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean)),
         transact,
         mediaOrigins: (environment.CHATWOOT_MEDIA_ORIGINS ?? "")

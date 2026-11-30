@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeGreetingText } from './chatwoot-native-greeting.js';
 import { humanOutboundIntent } from './chatwoot-human-intent.js';
 
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -13,6 +14,7 @@ export interface ChatwootEventScope {
   inboxId: number;
   /** Supplied only from the current persisted central binding, never webhook metadata. */
   brokerBotId?: number;
+  nativeGreetingEnabled?: boolean;
 }
 /** Evidence must come from our persisted message map, never content_attributes supplied in a webhook. */
 export interface PersistedBrokerEcho extends ChatwootEventScope {
@@ -29,6 +31,7 @@ export type ChatwootAttendanceEvent = {
   senderId?: number;
   campaignIntentId?: string;
   outboundIntentId?: string;
+  nativeGreeting?: true;
   mayForwardReply: boolean;
   interruptsBot: boolean;
 } | {
@@ -104,6 +107,8 @@ export function classifyChatwootAttendanceEvent(raw: unknown, scope: ChatwootEve
       (message.attachments===undefined||Array.isArray(message.attachments)&&message.attachments.length===0) &&
       !record(message.content_attributes).jrc_broker_message_id)
       return result('NATIVE_CSAT', false, true);
+    if (scope.nativeGreetingEnabled && nativeGreetingText(raw))
+      return { ...result('AUTOMATED_REPLY', false, !echo), nativeGreeting: true };
     if (message.message_type !== 'outgoing' && message.message_type !== 1) return result('SYSTEM_MESSAGE', false);
     if (echo && echo.organizationId === scope.organizationId && echo.integrationId === scope.integrationId &&
       echo.accountId === scope.accountId && echo.inboxId === scope.inboxId &&

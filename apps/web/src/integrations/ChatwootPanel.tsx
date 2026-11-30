@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChatwootStatusSchema,
+  IntegrationJobsQuerySchema,
   IntegrationJobsSchema,
   type ChatwootStatus,
   type IntegrationJob,
@@ -163,6 +164,15 @@ export function ChatwootPanel({
     [reason, setReason] = useState("Correção verificada pelo administrador");
   const [inboxSelectionUnavailable, setInboxSelectionUnavailable] = useState(false);
   const [search, setSearch] = useState("");
+  const [lookupRevision, setLookupRevision] = useState(0);
+  const [lookup, setLookup] = useState<{
+    id: string;
+    revision: number;
+    jobs: IntegrationJob[];
+    failed?: true;
+  } | null>(null);
+  const query = search.trim().toLowerCase();
+  const searchId = IntegrationJobsQuerySchema.shape.searchId.safeParse(query).data;
   const [connectionSearch,setConnectionSearch]=useState('');
   const connectionSearchInput=useRef<HTMLInputElement>(null);
   const blocked = busy || disabled;
@@ -182,8 +192,10 @@ export function ChatwootPanel({
     const results = await Promise.allSettled([
       send("/jobs").then((value) => {
         const result = IntegrationJobsSchema.parse(value);
-        if (live.current && current === generation.current)
+        if (live.current && current === generation.current) {
           setJobs(result.data);
+          setLookupRevision(current);
+        }
       }),
       ...(canManage
         ? [
@@ -221,6 +233,23 @@ export function ChatwootPanel({
       generation.current++;
     };
   }, []);
+  const configured = data?.configured;
+  useEffect(() => {
+    if (!configured || !searchId) {
+      setLookup(null);
+      return;
+    }
+    let current = true;
+    setLookup(null);
+    void api.current('/jobs?searchId=' + encodeURIComponent(searchId))
+      .then(value => {
+        if (current) setLookup({ id: searchId, revision: lookupRevision, jobs: IntegrationJobsSchema.parse(value).data });
+      })
+      .catch(() => {
+        if (current) setLookup({ id: searchId, revision: lookupRevision, jobs: [], failed: true });
+      });
+    return () => { current = false; };
+  }, [configured, searchId, lookupRevision]);
   async function action(
     path: string,
     method = "POST",
@@ -260,13 +289,13 @@ export function ChatwootPanel({
   const selected = inboxes.find((i) => String(i.id) === selectedInbox);
   const destinationUnavailable = inboxSelectionUnavailable || Boolean(selectedInbox && !selected);
   const accountReady = data?.account?.status === "READY";
-  const queue = jobs.filter(
-    (job) =>
-      !search ||
-      [job.id, job.messageId, job.integrationId].some((value) =>
-        value?.includes(search.trim()),
-      ),
-  );
+  const activeLookup = lookup?.id === searchId && lookup?.revision === lookupRevision ? lookup : null;
+  const searching = Boolean(searchId && !activeLookup);
+  const localMatches = jobs.filter(job =>
+    !query || [job.id, job.messageId, job.integrationId].some(value => value?.includes(query)));
+  const queue = activeLookup?.jobs.length
+    ? [...new Map([...localMatches, ...activeLookup.jobs].map(job => [job.id, job])).values()]
+    : localMatches;
   return (
     <div className="jrc-integration">
       <div className="integration-toolbar">
@@ -828,8 +857,7 @@ export function ChatwootPanel({
             <h3>3. Entregas e acompanhamento</h3>
             <DeliveryDiagnostics request={request}/>
             <p>
-              Últimas 100 tarefas. Uma confirmação pendente precisa ser
-              conferida antes de repetir a entrega.
+              A lista mostra as últimas 100 tarefas. Cole um ID completo de mensagem ou tarefa para consultar registros anteriores.
             </p>
             <label>
               Buscar por ID de mensagem ou tarefa
@@ -841,7 +869,7 @@ export function ChatwootPanel({
               />
             </label>
             {canManage &&
-              jobs.some((j) => ["FAILED", "UNKNOWN"].includes(j.status)) && (
+              queue.some((j) => ["FAILED", "UNKNOWN"].includes(j.status)) && (
                 <label>
                   Motivo do reprocessamento
                   <input
@@ -947,7 +975,9 @@ export function ChatwootPanel({
                 </tbody>
               </table>
             </div>
-            {!queue.length && <p>Nenhuma tarefa encontrada.</p>}
+            {searching && <p role="status">Buscando pelo ID informado…</p>}
+            {activeLookup?.failed && <p role="alert">Não foi possível consultar tarefas anteriores.</p>}
+            {!searching && !activeLookup?.failed && !queue.length && <p>Nenhuma tarefa encontrada.</p>}
           </section>
         </>
       )}

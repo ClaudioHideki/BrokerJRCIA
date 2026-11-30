@@ -7,6 +7,7 @@ import {
   BindChatwootAccountSchema,
   ChatwootStatusSchema,
   ConnectChatwootSchema,
+  IntegrationJobsQuerySchema,
   IntegrationJobsSchema,
   IntegrationDeliverySummarySchema,
   ReconcileIntegrationJobSchema,
@@ -362,9 +363,12 @@ export async function registerIntegrationRoutes(
     "/v1/integrations/chatwoot/jobs",
     {
       preHandler: read,
-      schema: { querystring: empty, response: { 200: IntegrationJobsSchema } },
+      schema: { querystring: IntegrationJobsQuerySchema, response: { 200: IntegrationJobsSchema } },
     },
-    (request) => service().jobs(org(request)),
+    (request) => {
+      const { searchId } = request.query;
+      return searchId ? service().jobs(org(request), searchId) : service().jobs(org(request));
+    },
   );
   api.post(
     "/v1/integrations/chatwoot/jobs/:id/retry",
