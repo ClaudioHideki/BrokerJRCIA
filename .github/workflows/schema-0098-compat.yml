@@ -3,7 +3,6 @@ on:
   push:
     branches:
       - codex/whatsapp-delivery-reliability-20261116
-      - codex/ci-callback-contencao-conta
   workflow_dispatch:
   workflow_call:
 
@@ -46,7 +45,7 @@ jobs:
       - run: npm ci
       - run: npx tsc -b --pretty false
       - name: Exercise signed callbacks for concurrent inboxes
-        if: github.ref == 'refs/heads/codex/ci-callback-contencao-conta' && matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada'
+        if: matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada'
         env:
           TEST_DATABASE_ADMIN_URL: postgresql://lab_ci@127.0.0.1:5432/lab_schema_0098
         run: npm run test:integration -- apps/api/tests/integration/chatwoot-callback-account-concurrency.test.ts --maxWorkers=1
