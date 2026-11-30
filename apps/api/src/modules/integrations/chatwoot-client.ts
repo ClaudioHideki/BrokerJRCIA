@@ -280,10 +280,10 @@ export class ChatwootClient {
     if (data.account_id !== accountId || data.inbox_id !== inboxId) throw new ChatwootError('CHATWOOT_BINDING_MISMATCH', true);
     return data;
   }
-  async flowDomainCapabilities(accountId:number,inboxId:number,scope:{organizationId:string;integrationId:string;intakeProtocol?:'1'|'2'}){
+  async flowDomainCapabilities(accountId:number,inboxId:number,scope:{organizationId:string;integrationId:string;intakeProtocol?:'1'|'2'|'3'}){
     const query=new URLSearchParams({inbox_id:String(integer.parse(inboxId)),organization_id:effectIdentity.parse(scope.organizationId),integration_id:effectIdentity.parse(scope.integrationId),intake_protocol:scope.intakeProtocol??'1'});
     const data=parseEffect(z.strictObject({protocol:z.literal('jrc-domain-commands/1'),account_id:integer,inbox_id:integer,
-      organization_id:effectIdentity,integration_id:effectIdentity,commands:z.array(z.enum(['create_lead','create_task','create_meeting','service_desk_intake','service_desk_status','service_desk_handoff'])).max(6),
+      organization_id:effectIdentity,integration_id:effectIdentity,commands:z.array(z.enum(['create_lead','create_task','create_meeting','service_desk_intake','service_desk_status','service_desk_handoff','service_desk_ura_inactivity'])).max(7),
       owners:z.array(z.strictObject({id:integer,name:z.string().min(1).max(160)})).max(200)})
       .refine(value=>new Set(value.commands).size===value.commands.length&&new Set(value.owners.map(owner=>owner.id)).size===value.owners.length),
       await this.request('GET',`${this.account(accountId)}/jrc_domain_commands/capabilities?${query}`));

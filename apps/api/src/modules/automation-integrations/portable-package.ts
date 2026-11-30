@@ -32,7 +32,7 @@ export function clearPortableReferences(graph: AutomationGraphV1, flowKey: strin
     }
     if (node.type === 'domain') {
       clear('CHANNEL', ['channelId']);
-      if (node.data.command === 'service_desk_intake') clear('DOMAIN', ['configurationId', 'configurationRevision']);
+      if (['service_desk_intake','service_desk_ura_inactivity'].includes(String(node.data.command))) clear('DOMAIN', ['configurationId', 'configurationRevision']);
       if (['create_task', 'create_meeting'].includes(String(node.data.command))) clear('DOMAIN', ['ownerId']);
     }
   }
