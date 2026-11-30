@@ -18,13 +18,19 @@ import {centralMediaRuntimeSql} from './central-media-runtime-schema.js';
 import {guidedSetupRuntimeSql} from './guided-setup-runtime-schema.js';
 import {boxRoutingRuntimeSql} from './box-routing-runtime-schema.js';
 import {historySyncRuntimeSql} from './history-sync-runtime-schema.js';
-export const RUNTIME_SCHEMA_BASELINE = '0097_qr_dispatch_trace';
+export const RUNTIME_SCHEMA_BASELINE = '0098_human_group_ingress';
 
 type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean | null }> }>;
 
 // The app role cannot read drizzle.__drizzle_migrations. This is a structural
 // readiness probe, not a migration journal/hash comparison.
 const requiredObjectsSql = `SELECT
+  NOT EXISTS(SELECT 1 FROM (VALUES ('whatsapp_group_ingress_policies'),('whatsapp_group_ingress_exclusions')) v(name)
+    WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_policy p ON p.polrelid=c.oid
+      WHERE c.oid=pg_catalog.to_regclass('public.'||v.name) AND c.relrowsecurity AND c.relforcerowsecurity
+        AND pg_catalog.pg_get_userbyid(c.relowner)='jrc_migrator' AND p.polname='group_ingress_tenant'
+        AND p.polroles=ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='jrc_app')]))
+  AND
   EXISTS(SELECT 1 FROM pg_catalog.pg_class WHERE oid=pg_catalog.to_regclass('public.qr_dispatch_evidence')
     AND relrowsecurity AND relforcerowsecurity AND pg_catalog.pg_get_userbyid(relowner)='jrc_migrator')
   AND EXISTS(SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid=pg_catalog.to_regclass('public.qr_dispatch_evidence_key') AND indisunique AND indisvalid)

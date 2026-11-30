@@ -81,6 +81,24 @@ function harness() {
     ignoreReplacement: () => { ignoreReplacement = true; } };
 }
 
+it('verifies real account members in the intended human inbox and preserves members when adding another', async () => {
+  const h = harness();
+  expect((await h.chatwoot.agents(h.org, h.integration, 31)).data.filter(user => user.assigned).map(user => user.id)).toEqual([1]);
+  await h.chatwoot.addAgents(h.org, h.integration, [2], h.actor, undefined, 31);
+  expect((await h.chatwoot.agents(h.org, h.integration, 31)).data.filter(user => user.assigned).map(user => user.id)).toEqual([1, 2]);
+  expect(h.mutations).toEqual([{ method: 'POST', ids: [2] }]);
+});
+
+it('rejects a changed inbox or disabled integration before supporting a human attendance claim', async () => {
+  const h = harness();
+  await expect(h.chatwoot.agents(h.org, h.integration, 32)).rejects.toMatchObject({ code: 'CHATWOOT_CONTEXT_CHANGED' });
+  await expect(h.chatwoot.addAgents(h.org, h.integration, [2], h.actor, undefined, 32)).rejects.toMatchObject({ code: 'CHATWOOT_CONTEXT_CHANGED' });
+  h.disableBinding();
+  await expect(h.chatwoot.agents(h.org, h.integration, 31)).rejects.toMatchObject({ code: 'CHATWOOT_CONTEXT_CHANGED' });
+  await expect(h.chatwoot.addAgents(h.org, h.integration, [2], h.actor, undefined, 31)).rejects.toMatchObject({ code: 'CHATWOOT_CONTEXT_CHANGED' });
+  expect(h.mutations).toEqual([]);
+});
+
 it.each([{ ids: [] }, { ids: [2] }])('PUT control agents replaces the remote set with $ids, including removal', async ({ ids }) => {
   const h = harness();
   expect(ControlAgentsSchema.parse({ agentIds: ids })).toEqual({ agentIds: ids });

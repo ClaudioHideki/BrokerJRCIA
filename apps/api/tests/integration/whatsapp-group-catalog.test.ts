@@ -125,6 +125,39 @@ it('installs isolated catalog tables for QR metadata without authorizing group a
   const facts = (await db.database.pool.query("SELECT to_regclass('public.whatsapp_group_catalogs')::text AS catalog, to_regclass('public.whatsapp_group_catalog_items')::text AS items")).rows[0];
   expect(facts).toEqual({ catalog: 'whatsapp_group_catalogs', items: 'whatsapp_group_catalog_items' });
 });
+it('keeps future and rejoined groups on a legacy connection separate from selection and dispatch', async () => {
+  const h = await fixture();
+  const sample = groups(2);
+  const original = sample[0]!, future = sample[1]!;
+  h.setGroups([original]);
+  const initial = await h.service.refresh(h.principal, h.channel);
+  await h.service.select(h.principal, h.channel, h.selection(initial));
+
+  h.setGroups([original, future]);
+  const expanded = await h.service.refresh(h.principal, h.channel);
+  expect(expanded.items.map(item => [item.groupJid, item.selected])).toEqual([
+    [original.groupJid, true], [future.groupJid, false],
+  ]);
+
+  h.setGroups([future]);
+  const afterLeave = await h.service.refresh(h.principal, h.channel);
+  expect(afterLeave.items.map(item => item.groupJid)).toEqual([future.groupJid]);
+  const currentProof = await db.transact(h.organizationId, tx => tx.query(
+    `SELECT group_jid FROM whatsapp_group_participation
+     WHERE organization_id=$1 AND channel_id=$2 AND source_snapshot_id=$3 AND own_state='PRESENT_FROM_CATALOG'`,
+    [h.organizationId, h.channel, afterLeave.snapshot.snapshotId]
+  ));
+  expect(currentProof.rows.map(row => row.group_jid)).toEqual([future.groupJid]);
+
+  h.setGroups([original, future]);
+  const rejoined = await h.service.refresh(h.principal, h.channel);
+  expect(rejoined.items.every(item => !item.selected && !item.automationEnabled)).toBe(true);
+  const outbound = await db.transact(h.organizationId, tx => tx.query(
+    "SELECT count(*)::int AS total FROM messaging_messages WHERE organization_id=$1 AND channel_id=$2 AND direction='OUTGOING'",
+    [h.organizationId, h.channel]
+  ));
+  expect(outbound.rows[0]?.total).toBe(0);
+});
 it('publishes an observed number-scoped catalog with both group actions disabled by default', async () => {
   const h = await fixture(), page: any = await h.service.refresh(h.principal, h.channel);
   expect(page).toMatchObject({ snapshot: { schemaVersion: 1, status: 'CURRENT', scope: { provider: 'QR', organizationId: h.organizationId, channelId: h.channel, identityRevision: 1 } }, total: 2 });

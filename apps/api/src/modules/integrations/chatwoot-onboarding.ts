@@ -27,9 +27,10 @@ export interface OnboardingOptions {
 }
 const nextStage = { INSTANCE: 'ACTIVATE_CHANNEL', ACTIVATE_CHANNEL: 'LINK_INBOX', LINK_INBOX: 'ASSIGN_AGENTS', ASSIGN_AGENTS: 'VERIFY', VERIFY: 'DONE', DONE: 'DONE' } as const;
 const uncertain = () => new IntegrationError('ONBOARDING_RECONCILIATION_REQUIRED', 409);
-function view(row: Operation): OnboardingOperation {
+function view(row: Operation, includeHumanAttendance = false): OnboardingOperation {
   return OnboardingOperationSchema.parse({ operationId: row.id, state: row.state, stage: row.stage, instanceId: row.instance_id,
-    integrationId: row.integration_id, inboxId: row.inbox_id ? Number(row.inbox_id) : null, lastError: row.last_error });
+    integrationId: row.integration_id, inboxId: row.inbox_id ? Number(row.inbox_id) : null, lastError: row.last_error,
+    ...(includeHumanAttendance && row.input.humanAttendance === true ? { humanAttendance: true } : {}) });
 }
 function storedPrincipal(row: Operation): ChatwootControlPrincipal {
   // These are identifiers for authoritative revalidation, never a replayed bearer token or role grant.
@@ -144,7 +145,7 @@ export function createOnboardingService(options: OnboardingOptions) {
         const previous = (await t.query<Operation>('SELECT * FROM chatwoot_onboarding_operations WHERE organization_id=$1 AND idempotency_key=$2', [principal.organizationId, idempotency])).rows[0];
         if (previous) {
           if (previous.input_hash !== hash) throw new IntegrationError('IDEMPOTENCY_CONFLICT', 409);
-          return view(previous);
+          return view(previous, input.humanAttendance);
         }
         if (input.source.kind === 'EXISTING') {
           const instance = await t.query(`SELECT i.id FROM instances i JOIN provider_accounts p ON p.organization_id=i.organization_id AND p.id=i.provider_account_id
@@ -162,7 +163,7 @@ export function createOnboardingService(options: OnboardingOptions) {
           principal.accountId, principal.destinationRevision, principal.chatwootOrigin, a.actorId, a.kind === 'API_KEY' ? a.apiKeyId : null,
           principal.externalActorId ?? null, input.source.kind === 'EXISTING' ? input.source.instanceId : null])).rows[0]!;
         await options.auth.audit(t, principal, 'ONBOARDING_STARTED', row.id);
-        return view(row);
+        return view(row, input.humanAttendance);
       });
     },
     async get(principal: ChatwootControlPrincipal, id: string) {
@@ -174,13 +175,13 @@ export function createOnboardingService(options: OnboardingOptions) {
         return view(row);
       });
     },
-    async list(principal: ChatwootControlPrincipal) {
+    async list(principal: ChatwootControlPrincipal, includeHumanAttendance = false) {
       return tx(principal.organizationId, async t => {
         await options.auth.revalidate(t, principal, 'chatwoot:manage');
         const rows = (await t.query<Operation>(`SELECT * FROM chatwoot_onboarding_operations WHERE organization_id=$1
           AND account_id=$2 AND destination_revision=$3 AND chatwoot_origin=$4 ORDER BY created_at DESC,id DESC LIMIT 50`,
         [principal.organizationId, principal.accountId, principal.destinationRevision, principal.chatwootOrigin])).rows;
-        return { data: rows.map(view) };
+        return { data: rows.map(row => view(row, includeHumanAttendance)) };
       });
     },
     async recover(principal: ChatwootControlPrincipal, id: string, action: 'RETRY' | 'RECONCILE' | 'CANCEL', key: string) {

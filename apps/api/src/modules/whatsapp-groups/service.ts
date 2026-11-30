@@ -9,6 +9,7 @@ import { WhatsAppGroupCatalogItemSchema, WhatsAppGroupCatalogPageQuerySchema, Wh
 import { requireActiveOrganization, TenantOperationalError } from '../tenancy/operational-limits.js';
 import { lockAttendanceChannel } from '../attendance/repository.js';
 import { reconcileWhatsAppGroupParticipation } from './events.js';
+import { bindHumanGroupIngress, updateGroupIngressExclusions } from './human-ingress.js';
 
 export interface GroupCatalogPrincipal { organizationId: string; actorId: string }
 const workerAuthority=Symbol('group-catalog-worker');
@@ -206,6 +207,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
             FROM jsonb_to_recordset($3::jsonb) AS x("groupJid" text,subject text,"participantCount" integer,restrict boolean,announce boolean,"isCommunity" boolean,"isCommunityAnnounce" boolean,"linkedParent" text,selected boolean)`,
             [org, channel, JSON.stringify(parsed.data.map(item => ({ ...item, selected: selected.has(item.groupJid) })))]);
           await reconcileWhatsAppGroupParticipation(tx, org, channel);
+          await bindHumanGroupIngress(tx,org,channel,createHmac('sha256',key).update(`chatwoot-identity:v1:${org}:${channel}:${before.phone}`).digest('hex'));
           return pageIn(tx, principal, channel, { limit: 50 }, true);
         });
       } catch (error) {
@@ -277,6 +279,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
         ? await tx.query('UPDATE whatsapp_group_catalog_items SET selected=true WHERE organization_id=$1 AND channel_id=$2 AND NOT selected', [principal.organizationId, channel])
         : await tx.query('UPDATE whatsapp_group_catalog_items SET selected=$4 WHERE organization_id=$1 AND channel_id=$2 AND group_jid=$3', [principal.organizationId, channel, parsed.groupJid, selected]);
       if (!updated.rowCount && !allCurrent) throw new GroupCatalogError('GROUP_NOT_IN_CATALOG', 404);
+      await updateGroupIngressExclusions(tx,principal.organizationId,channel,row.identity_revision,row.identity_fingerprint!,parsed);
       if (updated.rowCount) {
         await tx.query('UPDATE whatsapp_group_catalogs SET catalog_revision=catalog_revision+1,updated_at=now() WHERE organization_id=$1 AND channel_id=$2', [principal.organizationId, channel]);
         await tx.query(`INSERT INTO audit_logs(organization_id,actor_id,event_type,resource_type,resource_id,request_id,outcome,metadata)

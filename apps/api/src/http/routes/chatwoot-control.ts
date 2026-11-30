@@ -48,8 +48,9 @@ export async function registerChatwootControlRoutes(app: FastifyInstance, option
     preHandler: read, schema: { querystring: empty, response: { 200: ControlResourcesSchema } },
   }, req => options.service.resources(req.authentication!));
   app.get('/v1/integrations/chatwoot/control/onboarding', {
-    preHandler: read, schema: { querystring: empty, response: { 200: OnboardingListSchema } },
-  }, async req => onboarding().list(await options.service.authorize(req.authentication!, 'chatwoot:manage')));
+    preHandler: read, schema: { querystring: z.strictObject({ includeHumanAttendance: z.literal('true').optional() }), response: { 200: OnboardingListSchema } },
+  }, async req => onboarding().list(await options.service.authorize(req.authentication!, 'chatwoot:manage'),
+    (req.query as { includeHumanAttendance?: string }).includeHumanAttendance === 'true'));
   const attributedActor = (req: FastifyRequest) => req.headers['x-jrc-external-actor'] === undefined ? undefined : z.string().regex(/^[A-Za-z0-9:_-]{1,80}$/).parse(req.headers['x-jrc-external-actor']);
   const facade = () => { if (!options.facade) throw new IntegrationError('CHATWOOT_CONTROL_NOT_CONFIGURED', 503); return options.facade; };
   app.get('/v1/integrations/chatwoot/control/routing-context', {

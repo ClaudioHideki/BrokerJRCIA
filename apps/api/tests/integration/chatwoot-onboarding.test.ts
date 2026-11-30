@@ -98,6 +98,23 @@ describe('durable Chatwoot onboarding with tenant PostgreSQL', () => {
     expect(JSON.stringify(rows)).not.toMatch(/synthetic-chatwoot-token|synthetic-inbox-secret|QR_CODE/);
     expect((await transact(other, tx => tx.query('SELECT * FROM chatwoot_onboarding_operations'))).rows).toEqual([]);
   });
+  it('persists human attendance intent while retaining the original response for existing clients', async () => {
+    const value = { ...input(), agentIds: [], humanAttendance: true as const };
+    const operation = await service.start(principal, value, randomUUID());
+    expect(operation.humanAttendance).toBe(true);
+    service = restart();
+    expect((await service.list(principal, true)).data.find(row => row.operationId === operation.operationId)?.humanAttendance).toBe(true);
+    expect((await service.list(principal)).data.find(row => row.operationId === operation.operationId)).not.toHaveProperty('humanAttendance');
+    expect(await service.get(principal, operation.operationId)).not.toHaveProperty('humanAttendance');
+    for (let i = 0; i < 5; i++) await service.runOnce(org);
+    const linked = await service.get(principal, operation.operationId);
+    expect(linked.state).toBe('SUCCEEDED');
+    const wrongInbox = linked.inboxId! + 1;
+    const posts = agentPosts;
+    await expect(chatwoot.agents(org, linked.integrationId!, wrongInbox)).rejects.toMatchObject({ code: 'CHATWOOT_CONTEXT_CHANGED' });
+    await expect(chatwoot.addAgents(org, linked.integrationId!, [1], owner, undefined, wrongInbox)).rejects.toMatchObject({ code: 'CHATWOOT_CONTEXT_CHANGED' });
+    expect(agentPosts).toBe(posts);
+  });
   it('reconciles a remote inbox created before a lost response without issuing another POST', async () => {
     const op = await service.start(principal, input(), randomUUID());
     await service.runOnce(org); await service.runOnce(org);

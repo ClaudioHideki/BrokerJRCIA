@@ -33,7 +33,8 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
   if(!options.groupPolicy)throw fail();
   await lockAttendanceChannel(t,job.organization_id,channel);
   const current=await readGroupCentralSnapshot(t,{organizationId:job.organization_id,channelId:channel,conversationId:conversation,
-   expectedWebhookBinding:await currentGroupWebhookBinding(t,job.organization_id,channel,options.groupPolicy),...(providerScope===undefined?{}:{providerScope})});
+   expectedWebhookBinding:await currentGroupWebhookBinding(t,job.organization_id,channel,options.groupPolicy),...(providerScope===undefined?{}:{providerScope}),
+   ...(job.kind==='MIRROR_MESSAGE'&&job.message_id?{incomingMessageId:job.message_id}:{})});
   if(!current||current.scope.integrationId!==job.integration_id)throw fail();
   const lease=(await t.query(`SELECT id FROM integration_jobs WHERE organization_id=$1 AND id=$2 AND lease_token=$3 AND status='RUNNING' AND lease_expires_at>clock_timestamp() FOR UPDATE`,[job.organization_id,job.id,job.lease_token])).rowCount;
   if(!lease)throw new IntegrationError('INTEGRATION_LEASE_LOST',409);
@@ -41,7 +42,7 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
  }
  async function assertCurrent(t:TenantTransaction,job:GroupIntegrationJob,expected:GroupCentralSnapshot,providerScope?:string){
   const current=await snapshot(t,job,expected.scope.channelId,expected.conversationId,providerScope);
-  if(current.envelope.scopeKey!==expected.envelope.scopeKey||current.credentialRevision!==expected.credentialRevision||current.accountId!==expected.accountId||current.inboxId!==expected.inboxId)throw fail();
+  if(current.envelope.scopeKey!==expected.envelope.scopeKey||current.credentialRevision!==expected.credentialRevision||current.accountId!==expected.accountId||current.inboxId!==expected.inboxId||expected.humanIngress&&!current.humanIngress)throw fail();
   return current;
  }
  const attendance=(s:GroupCentralSnapshot):ChatwootObservationScope=>({organizationId:s.scope.organizationId,channelId:s.scope.channelId,integrationId:s.scope.integrationId,destinationRevision:s.scope.destinationRevision,credentialRevision:s.credentialRevision,accountId:s.accountId,inboxId:s.inboxId});
@@ -61,7 +62,7 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
      // A later read explains the observed failure, never replaces the admission
      // guard or asserts that a configuration change made this job safe to replay.
      const blocker=options.groupPolicy?await tx(org,async t=>readGroupCentralScopeBlocker(t,{organizationId:org,channelId:message.channel_id,
-      conversationId:message.conversation_id,integrationId:job.integration_id,expectedWebhookBinding:await currentGroupWebhookBinding(t,org,message.channel_id,options.groupPolicy!)})).catch(()=>null):'GROUP_RUNTIME_POLICY_MISSING';
+      conversationId:message.conversation_id,integrationId:job.integration_id,incomingMessageId:message.id,expectedWebhookBinding:await currentGroupWebhookBinding(t,org,message.channel_id,options.groupPolicy!)})).catch(()=>null):'GROUP_RUNTIME_POLICY_MISSING';
      if(blocker)await hooks.progress(job,{groupScopeBlocker:blocker});
     }
     throw error;
@@ -119,14 +120,15 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
     ?await guarded('GROUP_LIVE_CAPABILITY',false,()=>selectLiveMirrorProtocol({client,scope:liveScope,accountId:current.accountId,inboxId:current.inboxId,
       recorded:job.payload.mirrorProtocol,hasPriorAttempt,operation:originalOperation})):'GENERIC';
    let map=await tx(org,t=>readGroupRemoteMap(t,current));
+   if(current.receptionOnly&&!mapped&&!resumingNative&&protocol!==LIVE_INGRESS_PROTOCOL)throw new IntegrationError('GROUP_NATIVE_INGRESS_REQUIRED',409);
    if(rejectedRetryProof&&(!map||Number(map.remote_conversation_id)!==rejectedRetryProof.conversation_id))
     throw new IntegrationError('CHATWOOT_LIVE_REQUEST_CONFLICT',409);
    if(!map){
     const allowed=protocol===LIVE_INGRESS_PROTOCOL && message.direction==='INCOMING' && message.source==='CONTACT' &&
-     options.groupHumanAssignmentTargets?.some(target=>target.organizationId===org&&target.channelId===current.scope.channelId&&
+     (current.humanIngress===true||options.groupHumanAssignmentTargets?.some(target=>target.organizationId===org&&target.channelId===current.scope.channelId&&
       target.integrationId===job.integration_id&&target.instanceId===current.scope.instanceId&&target.origin===a.base_url&&
       target.accountId===current.accountId&&target.inboxId===current.inboxId&&target.destinationRevision===current.scope.destinationRevision&&
-      target.credentialRevision===current.credentialRevision)===true;
+      target.credentialRevision===current.credentialRevision)===true);
     const readPolicy=async()=>{
      const inbox=await guarded('GROUP_INBOX_POLICY',false,()=>client.attendanceInbox(current.accountId,current.inboxId));
      if(inbox.id!==current.inboxId||inbox.channel_type!=='Channel::Api')throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);

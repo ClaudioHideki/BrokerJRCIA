@@ -51,12 +51,14 @@ export const OnboardingInputSchema = z.strictObject({
   inboxId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   agentIds: ControlAgentIdsSchema,
   replaceExistingWebhook: z.boolean(),
+  humanAttendance: z.literal(true).optional(),
 });
 export const OnboardingOperationSchema = z.strictObject({
   operationId: z.uuid(), state: z.enum(['PENDING', 'RUNNING', 'FAILED', 'UNKNOWN', 'SUCCEEDED']),
   stage: z.enum(['INSTANCE', 'ACTIVATE_CHANNEL', 'LINK_INBOX', 'ASSIGN_AGENTS', 'VERIFY', 'DONE']),
   instanceId: z.uuid().nullable(), integrationId: z.uuid().nullable(), inboxId: z.number().int().positive().nullable(),
   lastError: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/).nullable(),
+  humanAttendance: z.literal(true).optional(),
 });
 export const OnboardingRecoverySchema = z.strictObject({ action: z.enum(['RETRY', 'RECONCILE', 'CANCEL']) });
 export const ControlResourcesSchema = z.strictObject({

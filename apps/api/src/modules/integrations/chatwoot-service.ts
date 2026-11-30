@@ -216,10 +216,12 @@ export function createChatwootService(options: ChatwootOptions) {
     });
   }
   async function mutateAgents(org: string, id: string, userIds: number[], mode: 'ADD' | 'REPLACE',
-    actorId?: string, beforeMutation?: (t: TenantTransaction) => Promise<void>) {
+    actorId?: string, beforeMutation?: (t: TenantTransaction) => Promise<void>, expectedInboxId?: number) {
     const a = await account(org), c = await tx(org, t => readChatwootConnection(t, org, id));
     if (!c?.inbox_id || !['READY', 'DISABLED'].includes(c.status))
       throw new IntegrationError('INTEGRATION_NOT_FOUND', 404);
+    if (expectedInboxId !== undefined && (c.status !== 'READY' || Number(c.inbox_id) !== expectedInboxId))
+      throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED', 409);
     const client = env.client(a), users = await client.agents(Number(a.account_id));
     if ((mode === 'ADD' && !userIds.length) || userIds.some(userId => !users.some(user => user.id === userId)))
       throw new IntegrationError('CHATWOOT_AGENT_NOT_IN_ACCOUNT');
@@ -393,11 +395,13 @@ export function createChatwootService(options: ChatwootOptions) {
           })),
       };
     },
-    async agents(org: string, id: string) {
+    async agents(org: string, id: string, expectedInboxId?: number) {
       const a = await account(org),
         c = await tx(org, (t) => readChatwootConnection(t, org, id));
       if (!c?.inbox_id)
         throw new IntegrationError("INTEGRATION_NOT_FOUND", 404);
+      if (expectedInboxId !== undefined && (c.status !== 'READY' || Number(c.inbox_id) !== expectedInboxId))
+        throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED', 409);
       const client = env.client(a);
       const [available, assigned] = await Promise.all([
         client.agents(Number(a.account_id)),
@@ -416,9 +420,10 @@ export function createChatwootService(options: ChatwootOptions) {
       userIds: number[],
       actorId?: string,
       beforeMutation?: (t: TenantTransaction) => Promise<void>,
+      expectedInboxId?: number,
     ) {
-      await mutateAgents(org, id, userIds, 'ADD', actorId, beforeMutation);
-      return this.agents(org, id);
+      await mutateAgents(org, id, userIds, 'ADD', actorId, beforeMutation, expectedInboxId);
+      return this.agents(org, id, expectedInboxId);
     },
     async replaceAgents(org: string, id: string, userIds: number[], actorId?: string,
       beforeMutation?: (t: TenantTransaction) => Promise<void>) {
@@ -845,6 +850,7 @@ export function createChatwootService(options: ChatwootOptions) {
           if(!options.groupPolicy||job.payload.operation!=='GROUP_SEND_MESSAGE')throw new IntegrationError('GROUP_CENTRAL_SCOPE_CHANGED',409);
           await lockAttendanceChannel(t,org,c.channel_id);
           const group=await readGroupCentralSnapshot(t,{organizationId:org,channelId:c.channel_id,conversationId:contact.conversation_id,
+            incomingMessageId:proof.broker_message_id,
             expectedWebhookBinding:await currentGroupWebhookBinding(t,org,c.channel_id,options.groupPolicy),
             ...(contact.provider_scope?{providerScope:contact.provider_scope}:{})});
           const map=group?await readGroupRemoteMap(t,group):null;

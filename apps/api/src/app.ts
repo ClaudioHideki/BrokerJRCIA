@@ -71,7 +71,8 @@ import { registerWhatsAppGroupsRoutes, type WhatsAppGroupsRouteOptions } from '.
 import { createWhatsAppGroupCatalog } from './modules/whatsapp-groups/service.js';
 import { createWhatsAppGroupWebhookConfiguration } from './modules/whatsapp-groups/webhook-configuration.js';
 import swaggerUi from "@fastify/swagger-ui";
-import Fastify, { LogController } from "fastify";
+import Fastify, { LogController, type FastifyInstance, type RawReplyDefaultExpression, type RawRequestDefaultExpression, type RawServerDefault } from "fastify";
+import type { SafePromiseLike } from "fastify/types/type-provider.js";
 import { Pool } from "pg";
 import {
   registerPlatformRoutes,
@@ -240,7 +241,9 @@ export function resolveContentSecurityPolicy(
     : API_CONTENT_SECURITY_POLICY;
 }
 
-export function buildApp(options: BuildAppOptions = {}) {
+type HttpApi = FastifyInstance<RawServerDefault, RawRequestDefaultExpression<RawServerDefault>, RawReplyDefaultExpression<RawServerDefault>, ReturnType<typeof createRedactedLogger>>;
+
+export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLike<HttpApi> {
   const nodeEnv =
     options.nodeEnv ??
     (process.env.NODE_ENV === "test" || process.env.NODE_ENV === "production"

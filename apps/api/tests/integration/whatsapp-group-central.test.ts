@@ -1,5 +1,5 @@
 import {createHmac,createHash,randomUUID} from 'node:crypto';
-import {afterAll,beforeAll,describe,expect,it} from 'vitest';
+import {afterAll,beforeAll,describe,expect,it,vi} from 'vitest';
 import {ChatwootClient} from '../../src/modules/integrations/chatwoot-client.js';
 import {liveIngressLookup} from '../../src/modules/integrations/chatwoot-live-ingress.js';
 import {createChatwootGroupWorker,type GroupIntegrationJob} from '../../src/modules/integrations/chatwoot-group-worker.js';
@@ -13,6 +13,7 @@ import {createChatwootService,chatwootEnvironment,type ChatwootOptions} from '..
 import {createMediaStore} from '../../src/modules/messaging/media-store.js';
 import {createChatwootWorker} from '../../src/modules/integrations/chatwoot-worker.js';
 import {createWhatsAppGroupCatalog} from '../../src/modules/whatsapp-groups/service.js';
+import {readGroupCentralSnapshot} from '../../src/modules/whatsapp-groups/central-group-store.js';
 import {createPostgresObservabilityRepository} from '../../src/modules/observability/service.js';
 const key=Buffer.alloc(32,13).toString('base64'),configurationScope='synthetic-g3-scope',phone='5511999990999',group='120363999000001@g.us',author='5511999990001@s.whatsapp.net',other='5511999990002@s.whatsapp.net';
 const node=(id:string,type:string,data:Record<string,unknown>={})=>({id,type,label:id,position:{x:0,y:0},data});
@@ -222,6 +223,66 @@ it.each([
 
 
 const groupMediaTypes={image:'image/png',audio:'audio/ogg',video:'video/mp4',document:'application/pdf',sticker:'image/webp'} as const;
+async function prepareNewHumanInbox(t:Awaited<ReturnType<typeof fixture>>){
+ const target=await humanInboxTarget(t);
+ const chatFingerprint=createHmac('sha256',Buffer.from(key,'base64')).update(`chatwoot-identity:v1:${t.org}:${t.channel}:${phone}`).digest('hex');
+ await db.database.pool.query(`INSERT INTO chatwoot_connection_health(organization_id,integration_id,channel_id,identity_enforced,approved_fingerprint,observed_fingerprint,observed_connected)
+    VALUES($1,$2,$3,true,$4,$4,true) ON CONFLICT(organization_id,integration_id) DO UPDATE SET identity_enforced=true,approved_fingerprint=$4,observed_fingerprint=$4,observed_connected=true`,[t.org,t.integration,t.channel,chatFingerprint]);
+ await db.database.pool.query(`INSERT INTO chatwoot_onboarding_operations(organization_id,idempotency_key,input_hash,input,account_id,destination_revision,chatwoot_origin,
+   actor_id,state,stage,instance_id,channel_id,integration_id,inbox_id)
+   VALUES ($1,'new-human-inbox','synthetic','{"humanAttendance":true}',7,$2,$3,$4,'SUCCEEDED','DONE',$5,$6,$7,9)`,
+  [t.org,target.destinationRevision,target.origin,t.actor,t.instance,t.channel,t.integration]);
+ await db.database.pool.query('DELETE FROM whatsapp_group_catalog_items WHERE organization_id=$1 AND channel_id=$2',[t.org,t.channel]);
+ const readGroups=vi.fn(async()=>[{groupJid:group,subject:'Synthetic group',participantCount:2,restrict:false,announce:false,isCommunity:false,isCommunityAnnounce:false,linkedParent:null}]);
+ const catalog=createWhatsAppGroupCatalog({encryptionKey:key,transact:db.transact,readIdentity:async()=>({connected:true,phone}),readGroups});
+ const first=await catalog.refresh(t.principal,t.channel);
+ return {catalog,first,readGroups};
+}
+it('mirrors newly observed group membership for a new human inbox without selecting it for replies or bots',async()=>{
+ const t=await fixture(),c=await central(t,false,{enable_auto_assignment:true},{},{humanAssigned:true});
+ const {catalog,first,readGroups}=await prepareNewHumanInbox(t);
+ expect(first.items[0]?.selected).toBe(false);
+ expect((await db.database.pool.query('SELECT count(*)::int AS n FROM whatsapp_group_ingress_policies WHERE organization_id=$1 AND channel_id=$2',[t.org,t.channel])).rows[0]?.n).toBe(1);
+ await t.ingest('New human group incoming');
+ const result=await c.run();
+ const phases=await db.database.pool.query("SELECT status,last_error,payload->>'groupScopeBlocker' AS blocker,payload->>'operation' AS phase FROM integration_jobs WHERE organization_id=$1",[t.org]);
+ expect(result,JSON.stringify(phases.rows)).toContainEqual(expect.objectContaining({kind:'MIRROR_MESSAGE',status:'SUCCEEDED'}));
+ expect(c.nativePersistenceCount()).toBe(1);
+ await c.receive();await c.run();await drain(t);
+ expect(t.sends).toEqual([]);
+ const future='120363999000002@g.us', base=first.items[0]!;
+ const providerGroup=(groupJid:string)=>({groupJid,subject:'Synthetic group',participantCount:2,restrict:false,announce:false,isCommunity:false,isCommunityAnnounce:false,linkedParent:null});
+ readGroups.mockResolvedValueOnce([providerGroup(group),providerGroup(future)]);
+ await catalog.refresh(t.principal,t.channel);
+ const physicalId=randomUUID();
+ const event=normalizeQrEvent({instance:t.instance,event:'messages.upsert',data:{key:{id:physicalId,remoteJid:future,fromMe:false,participant:author},
+  message:{conversation:'Future synthetic group'},messageTimestamp:Math.floor(Date.now()/1000)}},t.instance)[0]!;
+ await db.transact(t.org,tx=>t.runtime.ingestWithinTransaction(tx,t.org,t.channel,event as never));
+ const futureMessage=(await db.database.pool.query('SELECT id,conversation_id FROM messaging_messages WHERE organization_id=$1 AND channel_id=$2 AND upstream_message_id=$3',[t.org,t.channel,physicalId])).rows[0]!;
+ const webhook=(await db.database.pool.query('SELECT binding_fingerprint FROM whatsapp_group_webhook_operations WHERE organization_id=$1 AND instance_id=$2',[t.org,t.instance])).rows[0].binding_fingerprint;
+ const scope={organizationId:t.org,channelId:t.channel,conversationId:futureMessage.conversation_id,expectedWebhookBinding:webhook};
+ const inspect=(messageId?:string)=>db.transact(t.org,tx=>readGroupCentralSnapshot(tx,{...scope,...(messageId?{incomingMessageId:messageId}:{})}));
+ expect(await inspect(futureMessage.id)).toMatchObject({humanIngress:true,receptionOnly:true});
+ expect(await inspect()).toBeNull();
+ await db.database.pool.query('UPDATE chatwoot_accounts SET credential_version=credential_version+1 WHERE organization_id=$1',[t.org]);
+ expect(await inspect(futureMessage.id)).toBeNull();
+ await db.database.pool.query(`UPDATE chatwoot_connection_health SET callback_verified_at=now(),callback_destination_revision=$2,callback_credential_version=
+   (SELECT credential_version FROM chatwoot_accounts WHERE organization_id=$1) WHERE organization_id=$1 AND channel_id=$3`,[t.org,(await humanInboxTarget(t)).destinationRevision,t.channel]);
+ expect(await inspect(futureMessage.id)).toMatchObject({humanIngress:true,receptionOnly:true});
+ await db.database.pool.query("UPDATE chatwoot_connection_health SET observed_connected=false WHERE organization_id=$1 AND channel_id=$2",[t.org,t.channel]);
+ expect(await inspect(futureMessage.id)).toBeNull();
+ await db.database.pool.query("UPDATE chatwoot_connection_health SET observed_connected=true WHERE organization_id=$1 AND channel_id=$2",[t.org,t.channel]);
+ const remaining=await catalog.refresh(t.principal,t.channel);
+ expect(await inspect(futureMessage.id)).toBeNull();
+ const deselect={groupJid:base.groupJid,enabled:false,expectedSnapshotId:remaining.snapshot.snapshotId,expectedCatalogRevision:remaining.snapshot.catalogRevision,
+   expectedIdentityRevision:remaining.snapshot.scope.identityRevision,expectedIdentityFingerprint:remaining.snapshot.scope.identityFingerprint};
+ await catalog.select(t.principal,t.channel,deselect);
+ readGroups.mockResolvedValueOnce([]); await catalog.refresh(t.principal,t.channel);
+ await catalog.refresh(t.principal,t.channel);
+ await t.ingest('Still excluded after leaving and rejoining');await c.run();
+ expect(c.calls.filter(call=>call.method==='POST'&&call.path.includes('/live-ingress/v1/messages'))).toHaveLength(1);
+ expect(t.sends).toEqual([]);
+});
 async function humanInboxTarget(t:Awaited<ReturnType<typeof fixture>>){
  await db.database.pool.query(`INSERT INTO chatwoot_destinations(organization_id,base_url,mode,approval_status)
   SELECT organization_id,base_url,'MANAGED','APPROVED' FROM chatwoot_accounts WHERE organization_id=$1
@@ -230,13 +291,14 @@ async function humanInboxTarget(t:Awaited<ReturnType<typeof fixture>>){
  return {organizationId:t.org,channelId:t.channel,integrationId:t.integration,instanceId:t.instance,accountId:7,inboxId:9,
   destinationRevision:d.revision,credentialRevision:d.credential_version,origin:'https://'+t.org+'.example.test'};
 }
-it('preserves group human assignment and reconciles one image when the first worker loses its lease after remote persistence',async()=>{
+it.each(['pilot','new human inbox'] as const)('preserves group human assignment and reconciles one image when the first worker loses its lease after remote persistence (%s)',async mode=>{
  const t=await fixture(),h=groupMediaStore(t,'image');
  const targets:Awaited<ReturnType<typeof humanInboxTarget>>[]=[];
  const stored=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
  const c=await central(t,false,{enable_auto_assignment:true},{media:h.media,groupHumanAssignmentTargets:targets},
   {humanAssigned:true,lost:true,afterPersist:()=>{stored.resolve();return release.promise;}});
- targets.push(await humanInboxTarget(t));
+ if(mode==='pilot')targets.push(await humanInboxTarget(t));
+ else await prepareNewHumanInbox(t);
  await ingestGroupMedia(t,'image',randomUUID());await h.media.runOnce(t.org);
  const first=c.runNewWorker();
  let jobId:string;

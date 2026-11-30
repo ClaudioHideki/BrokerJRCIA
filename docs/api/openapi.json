@@ -45522,6 +45522,17 @@
       "get": {
         "parameters": [
           {
+            "in": "query",
+            "name": "expectedInboxId",
+            "required": false,
+            "schema": {
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "in": "path",
             "name": "id",
             "required": true,
@@ -45556,6 +45567,17 @@
       },
       "post": {
         "parameters": [
+          {
+            "in": "query",
+            "name": "expectedInboxId",
+            "required": false,
+            "schema": {
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
           {
             "in": "path",
             "name": "id",
@@ -53404,6 +53426,19 @@
     },
     "/v1/integrations/chatwoot/control/onboarding": {
       "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "includeHumanAttendance",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -53415,6 +53450,12 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
+                          "humanAttendance": {
+                            "enum": [
+                              true
+                            ],
+                            "type": "boolean"
+                          },
                           "inboxId": {
                             "exclusiveMinimum": true,
                             "maximum": 9007199254740991,
@@ -53740,6 +53781,12 @@
                     "maxItems": 100,
                     "type": "array"
                   },
+                  "humanAttendance": {
+                    "enum": [
+                      true
+                    ],
+                    "type": "boolean"
+                  },
                   "inboxId": {
                     "exclusiveMinimum": true,
                     "maximum": 9007199254740991,
@@ -53826,6 +53873,12 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "humanAttendance": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    },
                     "inboxId": {
                       "exclusiveMinimum": true,
                       "maximum": 9007199254740991,
@@ -54124,6 +54177,12 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "humanAttendance": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    },
                     "inboxId": {
                       "exclusiveMinimum": true,
                       "maximum": 9007199254740991,
@@ -54467,6 +54526,12 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "humanAttendance": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    },
                     "inboxId": {
                       "exclusiveMinimum": true,
                       "maximum": 9007199254740991,

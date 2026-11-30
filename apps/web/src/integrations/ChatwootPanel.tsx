@@ -13,6 +13,7 @@ import { DashboardAppSetup } from './DashboardAppSetup.js';
 import { ChatwootControlPanel } from './ChatwootControlPanel.js';
 import { NativeJrcSetup } from './NativeJrcSetup.js';
 import { ChatwootOnboarding } from './ChatwootOnboarding.js';
+import { InboxAgents } from './InboxAgents.js';
 import {DeliveryDiagnostics} from './DeliveryDiagnostics.js';
 import {JobFailureDetails} from './JobFailureDetails.js';
 import {matchesConnectionName} from '../connections/name-search.js';
@@ -325,7 +326,8 @@ export function ChatwootPanel({
           {data.externalDestinationsEnabled && <ChatwootDestinationPanel key={`${data.destination?.baseUrl}:${data.destination?.revision}`}
             data={data} platform={platform} canManage={canManage} blocked={blocked} action={action} />}
           {!platform && accountReady && data.controlEnabled && <ChatwootControlPanel request={request} canManage={canManage} connections={data.connections} />}
-          {!platform && canManage && accountReady && data.controlEnabled && !disabled && <ChatwootOnboarding request={request} />}
+          {!platform && canManage && accountReady && data.controlEnabled && !disabled &&
+            <ChatwootOnboarding key={JSON.stringify([data.account?.accountId, data.destination?.revision, data.baseUrl])} request={request} />}
           {!platform && canManage && accountReady && data.controlEnabled && data.baseUrl && <NativeJrcSetup key={`${data.account!.accountId}:${data.destination?.revision}:${data.baseUrl}`} request={request} accountId={data.account!.accountId!} baseUrl={data.baseUrl} external={data.destination?.mode === 'EXTERNAL'} />}
           {!platform && accountReady && data.controlEnabled && data.embedEnabled && canManage && <DashboardAppSetup request={request} />}
           <div className="metric-grid metric-grid--four">
@@ -815,6 +817,7 @@ export function ChatwootPanel({
                         request={request}
                         connectionId={c.id}
                         disabled={blocked}
+                        describeError={integrationError}
                       />
                     )}
                 </article>
@@ -949,100 +952,5 @@ export function ChatwootPanel({
         </>
       )}
     </div>
-  );
-}
-
-function InboxAgents({
-  request,
-  connectionId,
-  disabled,
-}: {
-  request: IntegrationRequest;
-  connectionId: string;
-  disabled: boolean;
-}) {
-  const [users, setUsers] = useState<
-      { id: number; name: string; email: string; assigned: boolean }[] | null
-    >(null),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  async function load() {
-    setBusy(true);
-    setError("");
-    try {
-      const result = (await request(
-        "/connections/" + connectionId + "/agents",
-      )) as { data: NonNullable<typeof users> };
-      if (live.current) setUsers(result.data);
-    } catch (e) {
-      if (live.current) setError(integrationError(e));
-    } finally {
-      if (live.current) setBusy(false);
-    }
-  }
-  async function assign(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const ids = new FormData(event.currentTarget).getAll("agent").map(Number);
-    if (!ids.length || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const result = (await request(
-        "/connections/" + connectionId + "/agents",
-        "POST",
-        { userIds: ids },
-      )) as { data: NonNullable<typeof users> };
-      if (live.current) setUsers(result.data);
-    } catch (e) {
-      if (live.current) setError(integrationError(e));
-    } finally {
-      if (live.current) setBusy(false);
-    }
-  }
-  return (
-    <details>
-      <summary>Atendentes desta caixa</summary>
-      <p>Vincule os atendentes que devem receber as conversas desta conexão.</p>
-      <button
-        type="button"
-        className="button button--secondary"
-        disabled={disabled || busy}
-        onClick={() => void load()}
-      >
-        Consultar atendentes
-      </button>
-      {error && <p role="alert">{error}</p>}
-      {users && (
-        <form onSubmit={(e) => void assign(e)}>
-          {users.map((user) => (
-            <label className="integration-check" key={user.id}>
-              <input
-                type="checkbox"
-                name="agent"
-                value={user.id}
-                disabled={user.assigned || busy || disabled}
-                checked={user.assigned ? true : undefined}
-              />
-              {user.name} · {user.email}
-              {user.assigned ? " · Vinculado" : ""}
-            </label>
-          ))}
-          {!users.length ? (
-            <p>Nenhum atendente cadastrado nesta conta.</p>
-          ) : (
-            <button className="button" disabled={busy || disabled}>
-              Adicionar selecionados
-            </button>
-          )}
-        </form>
-      )}
-    </details>
   );
 }

@@ -39,6 +39,7 @@ export interface IntegrationRouteOptions extends AuthenticationOptions {
 }
 const params = z.strictObject({ id: z.uuid() }),
   empty = z.strictObject({});
+const agentInboxQuery = z.strictObject({ expectedInboxId: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() });
 const org = (request: FastifyRequest) => request.authentication!.organizationId;
 const actor = (request: FastifyRequest) =>
   request.authentication!.actorId ?? undefined;
@@ -292,8 +293,8 @@ export async function registerIntegrationRoutes(
   );
   api.get(
     "/v1/integrations/chatwoot/connections/:id/agents",
-    { preHandler: write, schema: { params, querystring: empty } },
-    (request) => service().agents(org(request), request.params.id),
+    { preHandler: write, schema: { params, querystring: agentInboxQuery } },
+    (request) => service().agents(org(request), request.params.id, request.query.expectedInboxId),
   );
   api.post(
     "/v1/integrations/chatwoot/connections/:id/agents",
@@ -301,7 +302,7 @@ export async function registerIntegrationRoutes(
       preHandler: write,
       schema: {
         params,
-        querystring: empty,
+        querystring: agentInboxQuery,
         body: z.strictObject({
           userIds: z.array(z.number().int().positive()).min(1).max(100),
         }),
@@ -318,6 +319,7 @@ export async function registerIntegrationRoutes(
           const role = identity?.kind === 'JWT' ? await options.resolveCurrentRole(identity.actorId, identity.organizationId) : null;
           if (!role || !['OWNER', 'ADMIN'].includes(role)) throw new IntegrationError('CHATWOOT_CONTROL_FORBIDDEN', 403);
         },
+        request.query.expectedInboxId,
       ),
   );
   api.post(
