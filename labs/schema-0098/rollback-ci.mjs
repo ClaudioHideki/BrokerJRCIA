@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { upgrade0098 } from '../../apps/api/dist/db/upgrade-0098.js';
 import { runMigrations } from '../../legacy/apps/api/dist/db/migrate.js';
@@ -56,8 +60,7 @@ async function prepareUpgrade() {
   assert.equal((await admin.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations')).rows[0].count, 98);
 }
 
-async function legacyTraffic() {
-  const instanceKey = 'schema-compat-synthetic';
+async function seedConversation(instanceKey) {
   const channel = await transact(org, async tx => {
     const provider = (await tx.query("INSERT INTO provider_accounts(organization_id,provider,name) VALUES($1,'BAILEYS','fixture') RETURNING id", [org])).rows[0].id;
     const instance = (await tx.query("INSERT INTO instances(organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1,$2,'fixture',$3,'CONNECTED') RETURNING id", [org,provider,instanceKey])).rows[0].id;
@@ -72,15 +75,20 @@ async function legacyTraffic() {
     },
   });
   const auth = 'Bearer ' + createHmac('sha256',key).update(['qr-webhook',org,channel.id].join('\0')).digest('base64url');
-  const event = { event:'messages.upsert', instance:instanceKey, data:{key:{id:'ci-0098-in',remoteJid:'15550000001@s.whatsapp.net',fromMe:false},
+  const event = { event:'messages.upsert', instance:instanceKey, data:{key:{id:instanceKey+'-in',remoteJid:'15550000001@s.whatsapp.net',fromMe:false},
     messageTimestamp: Math.floor(Date.now()/1000), message:{conversation:'synthetic inbound'}} };
   await qr.ingest(channel.id,auth,event);
   await qr.ingest(channel.id,auth,event);
-  const incoming = await transact(org, tx => tx.query("SELECT conversation_id FROM messaging_messages WHERE organization_id=$1 AND direction='INCOMING'", [org]));
+  const incoming = await transact(org, tx => tx.query("SELECT conversation_id FROM messaging_messages WHERE organization_id=$1 AND channel_id=$2 AND direction='INCOMING'", [org, channel.id]));
   assert.equal(incoming.rowCount, 1);
+  return { channelId: channel.id, conversationId: incoming.rows[0].conversation_id };
+}
+
+async function legacyTraffic() {
+  const { channelId, conversationId } = await seedConversation('schema-compat-synthetic');
   const repository = createPostgresMessagingRepository();
-  await transact(org, tx => repository.enqueueOutgoing(tx, {id:randomUUID(),organizationId:org,channelId:channel.id,
-    conversationId:incoming.rows[0].conversation_id,source:'OPERATOR',content:{type:'TEXT',text:'synthetic reply'},
+  await transact(org, tx => repository.enqueueOutgoing(tx, {id:randomUUID(),organizationId:org,channelId,
+    conversationId,source:'OPERATOR',content:{type:'TEXT',text:'synthetic reply'},
     idempotencyKey:'ci-0098-out',bodyHash:'ci-0098-out-hash',policy:{requireOptIn:false}}));
   let calls = 0;
   const unexpected = async () => { throw new Error('unexpected transport'); };
@@ -93,13 +101,77 @@ async function legacyTraffic() {
   await worker.runOnce(org);
   await worker.runOnce(org);
   assert.equal(calls, 1);
-  const outgoing = await transact(org, tx => tx.query("SELECT state,upstream_message_id FROM messaging_messages WHERE organization_id=$1 AND direction='OUTGOING'", [org]));
+  const outgoing = await transact(org, tx => tx.query("SELECT state,upstream_message_id FROM messaging_messages WHERE organization_id=$1 AND channel_id=$2 AND direction='OUTGOING'", [org, channelId]));
   assert.deepEqual(outgoing.rows, [{ state:'SENT',upstream_message_id:'ci-0098-out' }]);
+}
+
+async function crashThenRollback() {
+  const { channelId, conversationId } = await seedConversation('schema-crash-synthetic');
+  const repository = createPostgresMessagingRepository();
+  const messageId = randomUUID();
+  const content = 'Synthetic interrupted reply';
+  await transact(org, tx => repository.enqueueOutgoing(tx, { id: messageId, organizationId: org, channelId, conversationId,
+    source: 'OPERATOR', content: { type: 'TEXT', text: content }, idempotencyKey: messageId,
+    bodyHash: 'synthetic-crash-rollback', policy: { requireOptIn: false } }));
+  const accepted = [];
+  const provider = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    if (request.method !== 'POST' || request.url !== '/message/sendText/schema-crash-synthetic') {
+      response.writeHead(404).end();
+      return;
+    }
+    accepted.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    provider.emit('accepted');
+    // The provider retains the accepted body. Its ACK never reaches the first worker.
+    if (accepted.length > 1) response.writeHead(200).end(JSON.stringify({ key: { id: 'duplicate' } }));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  const port = String(provider.address().port);
+  const received = once(provider, 'accepted', { signal: AbortSignal.timeout(30_000) });
+  const workerFile = fileURLToPath(new URL('./crash-worker-ci.mjs', import.meta.url));
+  const child = spawn(process.execPath, [workerFile, org, port], { stdio: 'inherit', env: { GITHUB_ACTIONS: 'true' } });
+  const stopped = once(child, 'exit');
+  const attempt = async () => (await transact(org, tx => tx.query(
+    'SELECT state, physical_dispatch IS NOT NULL AS traced, physical_response_key FROM qr_traced_dispatch_attempts WHERE organization_id=$1 AND message_id=$2',
+    [org, messageId]))).rows;
+  try {
+    await Promise.race([received, stopped.then(([code, signal]) => { throw new Error('Candidate exited before provider acceptance: ' + (signal || code)); })]);
+    assert.equal(child.kill('SIGKILL'), true);
+    assert.deepEqual(await stopped, [null, 'SIGKILL']);
+    assert.deepEqual(await attempt(), [{ state: 'DISPATCHED', traced: true, physical_response_key: null }]);
+
+    // Exercise the actual legacy repository and worker over the stranded candidate lease.
+    const legacyClient = new (await import('../../legacy/packages/providers/dist/evolution/messaging.js')).EvolutionMessagingClient({
+      baseUrl: 'http://127.0.0.1:' + port, apiKey: 'synthetic-schema-compatibility', instanceKey: 'schema-crash-synthetic',
+    });
+    const unexpected = async () => { throw new Error('unexpected transport'); };
+    const worker = createMessagingWorker({ repository, transact, resolveMetaClient: unexpected, resolveTypebotClient: unexpected,
+      resolveQrClient: async () => legacyClient });
+    await worker.runOnce(org);
+    assert.deepEqual(await attempt(), [{ state: 'DISPATCHED', traced: true, physical_response_key: null }]);
+    await admin.query("UPDATE qr_dispatch_attempts SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND message_id=$2", [org,messageId]);
+    await admin.query("UPDATE messaging_outbox SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND message_id=$2", [org,messageId]);
+    await worker.runOnce(org);
+    await worker.runOnce(org);
+    assert.deepEqual(await attempt(), [{ state: 'UNKNOWN', traced: true, physical_response_key: null }]);
+    const original = await admin.query('SELECT state,upstream_message_id FROM messaging_messages WHERE organization_id=$1 AND id=$2', [org,messageId]);
+    assert.deepEqual(original.rows, [{ state: 'UNKNOWN', upstream_message_id: null }]);
+    assert.equal((await admin.query('SELECT 1 FROM messaging_outbox WHERE organization_id=$1 AND message_id=$2', [org,messageId])).rowCount, 0);
+    assert.deepEqual(accepted, [{ number: '15550000001', text: content, linkPreview: false }]);
+    console.log('Candidate -> legacy rollback: SIGKILL after HTTP acceptance; POST=1, attempts=1, trace=1, pending outbox=0, result=UNKNOWN.');
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await stopped; }
+    provider.closeAllConnections();
+    await new Promise(resolve => provider.close(resolve));
+  }
 }
 
 let server;
 try {
   await prepareUpgrade();
+  await crashThenRollback();
   server = await startServer(fixtureEnvironment);
   assert.equal((await fetch('http://127.0.0.1:3117/ready')).status, 200);
   await runMessagingWorker(fixtureEnvironment);
