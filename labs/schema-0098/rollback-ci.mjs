@@ -36,9 +36,19 @@ for (const key of ['EVOLUTION_API_KEY', 'JWT_SECRET', 'REFRESH_TOKEN_HASH_SECRET
   fixtureEnvironment[key] = randomBytes(32).toString('hex');
 }
 
+async function createFixtureOrganization(id, slug) {
+  // The deferred tenant constraint requires an active owner in the same transaction.
+  await admin.query(`WITH tenant AS (
+    INSERT INTO organizations(id,name,slug) VALUES($1,'Fixture',$2) RETURNING id
+  ), owner_account AS (
+    INSERT INTO users(email,password_hash) VALUES($3,'synthetic-only') RETURNING id
+  ) INSERT INTO memberships(organization_id,user_id,role) SELECT tenant.id,owner_account.id,'OWNER' FROM tenant,owner_account`,
+  [id, slug, id + '@example.test']);
+}
+
 async function prepareUpgrade() {
   await runMigrations(target.connectionString);
-  await admin.query("INSERT INTO organizations(id,name,slug) VALUES($1,'Fixture','schema-compat')", [org]);
+  await createFixtureOrganization(org, 'schema-compat');
   const check = await upgrade0098(target, { apply: false });
   assert.equal(check.state, 'PENDING');
   const apply = { apply: true, approved: check.hashes };
@@ -177,7 +187,7 @@ try {
   await runMessagingWorker(fixtureEnvironment);
   assert.equal((await admin.query("SELECT count(*)::int AS count FROM operational_heartbeats WHERE organization_id=$1 AND component='MESSAGING_WORKER'", [org])).rows[0].count, 1);
   await legacyTraffic();
-  await admin.query("INSERT INTO organizations(name,slug) VALUES('Fixture B','schema-compat-b')");
+  await createFixtureOrganization(randomUUID(), 'schema-compat-b');
   await assert.rejects(upgrade0098(target, { apply:false }), /UPGRADE_ORGANIZATION_MISMATCH/);
   console.log('0098 rollback compatibility: legacy readiness 200, worker heartbeat, one inbound and one synthetic outbound.');
 } finally {
