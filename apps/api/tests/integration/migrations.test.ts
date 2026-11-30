@@ -22,6 +22,7 @@ import {
 
 describe('migrations PostgreSQL', () => {
   let database: IsolatedPostgresDatabase;
+  const groupIngressTables = ['whatsapp_group_ingress_policies', 'whatsapp_group_ingress_exclusions'];
 
   async function createOrganizationWithOwners(
     slug: string,
@@ -427,6 +428,7 @@ describe('migrations PostgreSQL', () => {
       ...Array.from({length:4},()=>({policyname:'central_tenant',roles:['jrc_app'],cmd:'ALL'})),
       ...Array.from({length:2},()=>({policyname:'qr_tenant',roles:['jrc_app'],cmd:'ALL'})),
       {policyname:'qr_evidence_tenant',roles:['jrc_app'],cmd:'ALL'},
+      ...groupIngressTables.map(() => ({ policyname: 'group_ingress_tenant', roles: ['jrc_app'], cmd: 'ALL' })),
       {policyname:'qr_origin_tenant',roles:['jrc_app'],cmd:'ALL'},
       ...Array.from({length:3},()=>({policyname:'qr_identity_tenant',roles:['jrc_app'],cmd:'ALL'})),
       ...Array.from({length:2},()=>({policyname:'group_catalog_tenant',roles:['jrc_app'],cmd:'ALL'})),
@@ -572,7 +574,7 @@ describe('migrations PostgreSQL', () => {
     ].sort((a,b)=>a.policyname.localeCompare(b.policyname)));
   });
 
-  it('checks the reviewed 0034-0054 policy tables, expressions and restricted grants', async () => {
+  it('checks the reviewed policy tables, expressions and restricted grants', async () => {
     const attendanceTables = [
       'attendance_owners', 'attendance_sessions', 'chatwoot_attendance_controls',
       'chatwoot_mirror_attempts', 'chatwoot_attendance_observations', 'attendance_handoff_operations', 'attendance_resume_operations',
@@ -586,7 +588,7 @@ describe('migrations PostgreSQL', () => {
     const groupEventTables=['whatsapp_group_events','whatsapp_group_participation','whatsapp_group_participants','whatsapp_group_webhook_operations'];
     const groupRuntimeTables=["whatsapp_group_automation_controls","whatsapp_group_automation_sessions","whatsapp_group_transport_facts"];
     const flowDelegationTables=["flow_delegation_credentials","flow_delegation_sessions","flow_delegation_session_grants","automation_definition_scopes","flow_executor_cutovers","flow_member_grants","flow_executor_profiles"];
-    const tables = [...groupRuntimeTables,...flowDelegationTables,...attendanceTables, ...centralTables, ...qrTables, ...groupTables,...groupEventTables, ...commercialTables, ...removalTables];
+    const tables = [...groupIngressTables,...groupRuntimeTables,...flowDelegationTables,...attendanceTables, ...centralTables, ...qrTables, ...groupTables,...groupEventTables, ...commercialTables, ...removalTables];
     type ReviewedPolicy = { tablename: string; policyname: string; roles: string[]; cmd: string;
       permissive: string; qual: string | null; with_check: string | null };
     const connection = await database.pool.connect();
@@ -617,6 +619,10 @@ describe('migrations PostgreSQL', () => {
         ]),
         ...qrTables.flatMap(table => [
           policy(table, 'qr_tenant', 'jrc_app', 'ALL', reference.qual, reference.with_check),
+          policy(table, 'lifecycle_migrator', 'jrc_migrator'),
+        ]),
+        ...groupIngressTables.flatMap(table => [
+          policy(table, 'group_ingress_tenant', 'jrc_app', 'ALL', reference.qual, reference.with_check),
           policy(table, 'lifecycle_migrator', 'jrc_migrator'),
         ]),
         ...groupTables.flatMap(table => [
@@ -655,6 +661,16 @@ describe('migrations PostgreSQL', () => {
       // Policies and SQL privileges are separate gates. A broad administrative
       // policy must not accidentally grant the tenant/authentication roles access.
       for (const table of tables) {
+        if (groupIngressTables.includes(table)) {
+          const grants = await connection.query(`
+            SELECT acl.grantee::regrole::text AS grantee, acl.privilege_type, acl.is_grantable
+            FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
+            WHERE c.oid=$1::regclass AND acl.grantee<>c.relowner
+            ORDER BY acl.privilege_type`, [`public.${table}`]);
+          const privileges = table === 'whatsapp_group_ingress_exclusions' ? ['DELETE', 'INSERT', 'SELECT'] : ['INSERT', 'SELECT'];
+          expect(grants.rows, table).toEqual(privileges.map(privilege_type => ({ grantee: 'jrc_app', privilege_type, is_grantable: false })));
+          continue;
+        }
         const grants = (await connection.query<{ app_select: boolean; app_insert: boolean; app_update: boolean;
           app_delete: boolean; auth_select: boolean; auth_insert: boolean; auth_update: boolean; auth_delete: boolean }>(`
           SELECT has_table_privilege('jrc_app',$1,'SELECT') AS app_select,
