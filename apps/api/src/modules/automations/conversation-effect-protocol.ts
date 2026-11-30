@@ -135,7 +135,7 @@ export function matchConversationEffectReceipt(raw: unknown, expected: {
     }
     if('episode_key' in args){
       if(!('intake' in result)||!result.intake||result.intake.episode_key!==args.episode_key)return {matched:false};
-      if(args.command==='service_desk_intake'&&result.intake.configuration_id!==String(args.configuration_id))return {matched:false};
+      if('configuration_id' in args&&result.intake.configuration_id!==String(args.configuration_id))return {matched:false};
     }
   }
   return { matched: true, receipt };

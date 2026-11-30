@@ -5,7 +5,8 @@ import type { OrganizationTransaction, TenantTransaction } from '../../db/tenant
 import { executeAutomation, validateAutomationGraph } from './engine.js';
 import { simulateConversation, type SimulationInput } from './simulation.js';
 import { createPostgresAutomationRepository, type AutomationRepository, type DefinitionPageCursor, type DefinitionRow, type ExecutionRow, type OutboxKind, type OutboxRow, type VersionRow } from './repository.js';
-import type { AutomationSummary, PublishedAutomation, RuntimeState } from './types.js';
+import type { AutomationSummary, PublishedAutomation, RuntimeInput, RuntimeState } from './types.js';
+import {uraProtocolTarget} from './ura-protocol.js';
 import { createPostgresMessagingRepository, type MessagingRepository } from '../messaging/repository.js';
 import { claimIdempotency, completeIdempotencyRecord, hashIdempotencyRequest } from '../instances/idempotency.js';
 import { automationAvailability, readAutomationAccess } from './availability.js';
@@ -327,7 +328,16 @@ export function createExecutionService(options:AutomationServiceOptions){
           ?Object.hasOwn(claimed.input,'centralMediaReferenceId')
             ?await readCanonicalCentralInputMedia(tx,org,claimed.channelId,claimed.conversationId,{type:'MEDIA',referenceId:claimed.input.centralMediaReferenceId})
             :await readCanonicalInputMedia(tx,org,claimed.channelId,claimed.conversationId,String(claimed.input.messageId??'')):undefined;
-        const result=await executeAutomation(dependencies?.root??root,{text:String(claimed.input.text??''),eventType:kind,now:new Date(),payload:claimed.input,...(boxDirectory?{boxDirectory}:{}),...(media?{media}:{}),...(inputWait?{inputWait}:{})},dependencies?.resolve??((id,v)=>resolve(tx,org,id,v)),Object.keys(claimed.state??{}).length?claimed.state as RuntimeState:undefined);
+        let uraEpisode:RuntimeInput['uraEpisode'];
+        const uraTarget=await uraProtocolTarget(tx,org,claimed.channelId,claimed.automationId,claimed.version,claimed.conversationId);
+        if(uraTarget){
+            const row=(await tx.query<{at:Date}>(`select admitted_at as at from automation_events
+              where organization_id=$1 and execution_id=$2 and type='MESSAGE' and admitted_at is not null
+              order by queue_sequence limit 1`,[org,claimed.id])).rows[0];
+            if(!row)throw Error('AUTOMATION_URA_INGRESS_MISSING');
+            uraEpisode={id:claimed.id,startedAt:row.at.getTime(),...uraTarget};
+        }
+        const result=await executeAutomation(dependencies?.root??root,{text:String(claimed.input.text??''),eventType:kind,now:new Date(),payload:claimed.input,...(uraEpisode?{uraEpisode}:{}),...(boxDirectory?{boxDirectory}:{}),...(media?{media}:{}),...(inputWait?{inputWait}:{})},dependencies?.resolve??((id,v)=>resolve(tx,org,id,v)),Object.keys(claimed.state??{}).length?claimed.state as RuntimeState:undefined);
         await repository.saveExecutionResult(tx,claimed,result);return {processed:true,executionId:claimed.id,status:result.status};
       }catch(error){await repository.failExecution(tx,org,claimed.id,leaseToken,error instanceof Error?error.message.slice(0,120):'AUTOMATION_EXECUTION_FAILED',false);return {processed:true,executionId:claimed.id,status:'FAILED' as const};}});
     },

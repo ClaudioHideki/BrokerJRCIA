@@ -12,6 +12,7 @@ import {ConversationEffectContextSchema,ConversationEffectRequestSchema,conversa
  matchConversationEffectReceipt,type ConversationEffectContext,type ConversationEffectRequest,type ConversationEffectReceipt} from './conversation-effect-protocol.js';
 import {remoteInteger,confirmEffectObservations,effectRevisionMatches} from './conversation-effect-proof.js';
 import {renderDomainCommandArguments} from './domain-command-arguments.js';
+import {uraMirrorProof} from './ura-protocol.js';
 import type {RuntimeJson} from './types.js';
 
 type Options={transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;client(account:AccountRow):ChatwootClient};
@@ -47,7 +48,9 @@ export function createConversationCentralAdapter(options:Options){
   const capabilities:ActionCatalogPage['capabilities']={tag:supports('tag'),attribute:supports('attribute'),note:supports('note'),resolve:supports('resolve'),media:supported};
   capabilities.domain={state:'UNAVAILABLE',reason:'CENTRAL_DOMAIN_EXTENSION_REQUIRED',owners:[]};
   try{
-   const domain=await client.flowDomainCapabilities(initial.scope.accountId,initial.scope.inboxId,{organizationId:org,integrationId:initial.scope.integrationId});
+   const [testOrg,testChannel]=process.env.JRC_URA_PROTOCOL_TEST_SCOPE?.split('/')??[];
+   const domain=await client.flowDomainCapabilities(initial.scope.accountId,initial.scope.inboxId,{organizationId:org,integrationId:initial.scope.integrationId,
+     ...(org===testOrg && channel===testChannel?{intakeProtocol:'3' as const}:{})});
    if(domain.commands.length)
     capabilities.domain={state:'SUPPORTED',reason:null,owners:domain.owners,commands:domain.commands};
   }catch{/* Domain availability is independent of the existing conversation-effect capability. */}
@@ -142,7 +145,13 @@ export function createConversationCentralAdapter(options:Options){
     resourceId=resource.remoteId;resourceRevision=resource.revision;
     if(config.operation==='attribute')value=readConversationActionValue(config,item.payload.variables as Record<string,unknown>,resource);
    }else if(config.operation==='domain'){
-    value=renderDomainCommandArguments(config,item.payload.variables as Record<string,RuntimeJson>,item.executionId);
+    const args=renderDomainCommandArguments(config,item.payload.variables as Record<string,RuntimeJson>,item.executionId);
+    value=args;
+    if(config.command==='service_desk_ura_inactivity'){
+      const proof=await uraMirrorProof(tx,item.organizationId,item.channelId,item.conversationId,item.executionId,
+        Number((item.payload.variables as Record<string,unknown>).lastInteractionAt));
+      if(proof)value={...args,mirror:proof};
+    }
    }else value=config.operation==='note'?config.text:'RESOLVED';
    const request=ConversationEffectRequestSchema.parse({organization_id:item.organizationId,operation_id:item.id,dispatch_proof:randomUUID(),
     inbox_id:String(scope.inboxId),remote_contact_id:String(remote.remote_contact_id),expected_control_revision:String(remote.control_revision),

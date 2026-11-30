@@ -4547,11 +4547,12 @@
                                   "create_meeting",
                                   "service_desk_intake",
                                   "service_desk_status",
-                                  "service_desk_handoff"
+                                  "service_desk_handoff",
+                                  "service_desk_ura_inactivity"
                                 ],
                                 "type": "string"
                               },
-                              "maxItems": 6,
+                              "maxItems": 7,
                               "type": "array"
                             },
                             "owners": {
@@ -29831,11 +29832,12 @@
                                   "create_meeting",
                                   "service_desk_intake",
                                   "service_desk_status",
-                                  "service_desk_handoff"
+                                  "service_desk_handoff",
+                                  "service_desk_ura_inactivity"
                                 ],
                                 "type": "string"
                               },
-                              "maxItems": 6,
+                              "maxItems": 7,
                               "type": "array"
                             },
                             "owners": {
