@@ -859,7 +859,9 @@ export function createChatwootService(options: ChatwootOptions) {
             ||group.credentialRevision!==proof.credential_revision||group.accountId!==accountId||group.inboxId!==inboxId
             ||Number(map.remote_conversation_id)!==proof.conversation_id)
             throw new IntegrationError('GROUP_CENTRAL_SCOPE_CHANGED',409);
-        }else if(job.payload.operation!=='SEND_MESSAGE')throw new IntegrationError('CHATWOOT_LIVE_CONTEXT_CHANGED',409);
+        }else if(job.payload.operation!=='SEND_MESSAGE'&&!(job.payload.operation==='RECOVER_PRE_DISPATCH'&&
+          contact.recipient_kind==='INDIVIDUAL'&&job.payload.preDispatchRecovery&&job.payload.requiresNativeReceipt===true))
+          throw new IntegrationError('CHATWOOT_LIVE_CONTEXT_CHANGED',409);
         return attempt;
       };
       switch (job.payload.operation) {
@@ -908,6 +910,7 @@ export function createChatwootService(options: ChatwootOptions) {
           break;
         }
         case 'GROUP_SEND_MESSAGE':
+        case 'RECOVER_PRE_DISPATCH':
         case "SEND_MESSAGE": {
           if(job.payload.mirrorProtocol===LIVE_INGRESS_PROTOCOL){
             const parsed=liveIngressProofSchema.safeParse(job.payload.liveIngressProof);
@@ -934,7 +937,7 @@ export function createChatwootService(options: ChatwootOptions) {
             patch.remoteMessageId=receipt.message_id;patch.liveIngressProof=nativeProof;
             break;
           }
-          if(job.payload.operation==='GROUP_SEND_MESSAGE'||job.payload.liveIngressProof!==undefined)
+          if(job.payload.operation==='GROUP_SEND_MESSAGE'||job.payload.operation==='RECOVER_PRE_DISPATCH'||job.payload.liveIngressProof!==undefined)
             throw new IntegrationError('CHATWOOT_MIRROR_EVIDENCE_REQUIRED',409);
           // An editable marker is not proof of a Broker POST. New attempts require its persisted response ID.
           const evidence=await tx(org,async t=>(await t.query<{state:string;remote_message_id:string|null}>(`SELECT state,remote_message_id FROM chatwoot_mirror_attempts

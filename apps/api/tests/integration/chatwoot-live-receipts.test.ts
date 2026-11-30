@@ -1,6 +1,10 @@
 import {mkdtemp,readFile,writeFile,unlink,rmdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {spawn,type ChildProcess} from 'node:child_process';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
 import {runMessagingWorker} from '../../src/commands/messaging-worker.js';
 import {connectionStringForRole} from './helpers/task7.js';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -119,8 +123,8 @@ it.each(['below','above','absent','underdeclared','temporarily-unavailable'] as 
 });
 beforeAll(async()=>{db=await attendanceDatabase();},60_000);
 afterAll(async()=>{await db?.dispose();});
-async function fixture(input:{admitted?:boolean;uniqueRemoteIds?:boolean;lostAck?:boolean;pending?:boolean;unavailable?:boolean;legacy?:boolean;mutate?:string;expireAfterPost?:boolean;rejectOnce?:boolean}={}){
- const t=await seedAttendanceTenant(db.database),instance=randomUUID(),calls:string[]=[],nativeBodies:Record<string,unknown>[]=[];
+async function fixture(input:{origin?:string;admitted?:boolean;uniqueRemoteIds?:boolean;lostAck?:boolean;pending?:boolean;unavailable?:boolean;legacy?:boolean;mutate?:string;expireAfterPost?:boolean;rejectOnce?:boolean}={}){
+ const t=await seedAttendanceTenant(db.database,true,input.origin),instance=randomUUID(),calls:string[]=[],nativeBodies:Record<string,unknown>[]=[];
  const provider=(await db.database.pool.query('SELECT provider_account_id FROM messaging_channels WHERE id=$1',[t.channel])).rows[0].provider_account_id;
  await db.database.pool.query("UPDATE provider_accounts SET provider='BAILEYS' WHERE id=$1",[provider]);
  await db.database.pool.query("INSERT INTO instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1::uuid,$2,$3,'Synthetic native',$1::text,'CONNECTED')",[instance,t.org,provider]);
@@ -128,7 +132,7 @@ async function fixture(input:{admitted?:boolean;uniqueRemoteIds?:boolean;lostAck
  await db.database.pool.query(`INSERT INTO chatwoot_conversations(organization_id,integration_id,conversation_id,contact_id,source_id,remote_conversation_id)
   VALUES($1,$2,$3,41,'synthetic-native-source',51)`,[t.org,t.integration,t.conversation]);
  let stored:Record<string,unknown>|undefined;
- const options:ChatwootOptions={baseUrl:`https://${t.org}.example.test`,publicOrigin:'https://broker.example.test',
+ const options:ChatwootOptions={baseUrl:input.origin??`https://${t.org}.example.test`,allowLocal:!!input.origin,publicOrigin:'https://broker.example.test',
   encryptionKey:Buffer.alloc(32,6).toString('base64'),transact:db.transact,resolveIntegration:async id=>id===t.integration?t.org:undefined,
   async fetch(url,init){
    const path=new URL(String(url)).pathname;calls.push(path);
@@ -138,7 +142,7 @@ async function fixture(input:{admitted?:boolean;uniqueRemoteIds?:boolean;lostAck
    if(path.endsWith('/contacts'))return Response.json({payload:{contact:{id:41}}});
    if(path.endsWith('/contact_inboxes'))return Response.json({source_id:'synthetic-native-source'});
    if(path.endsWith('/conversations'))return Response.json({id:51});
-   if(path.endsWith('/capability'))return Response.json({...body,account_id:7,inbox_id:9,supports_text:true,supports_media:true,max_media_bytes:16*1024*1024});
+   if(path.endsWith('/capability'))return Response.json({...body,account_id:7,inbox_id:9,supports_text:true,supports_media:true,supports_occurred_at:true,max_media_bytes:16*1024*1024});
    if(path.includes('/live-ingress/v1/messages')){
     nativeBodies.push(body);
     if(input.rejectOnce){input.rejectOnce=false;return new Response('',{status:429});}
@@ -180,6 +184,158 @@ function pilot(t:Awaited<ReturnType<typeof fixture>>){
  return {organizationId:t.org,integrationId:t.integration,channelId:t.channel,instanceId:t.instance,origin:t.options.baseUrl!,
  accountId:7,inboxId:9,destinationRevision:1,credentialRevision:1};
 }
+async function preDispatchFixture(lostAck=false,origin?:string){
+ const t=await fixture({...(origin?{origin}:{}),admitted:true,lostAck,expireAfterPost:lostAck});
+ const writerSha='c2d042e9a464713a744de536b55496c4ec338800';
+ const request={jobId:t.job,messageId:t.message,conversationId:51,writerSha};
+ await db.database.pool.query(`UPDATE integration_jobs SET status='UNKNOWN', attempts=1,
+   last_error='INTEGRATION_PROCESSING_FAILED',payload=payload||jsonb_build_object('liveMirrorClaim',jsonb_build_object(
+   'dueAt',now(),'eligibleObservedAt',now(),'claimedAt',now(),'connectionSelectMs',1,'jobSelectMs',1)) WHERE id=$1`,[t.job]);
+ return {t,request,target:pilot(t),worker:createChatwootWorker(t.options)};
+}
+it('audited pre-dispatch keeps the original fenced when the receiver cannot preserve its original time',async()=>{
+ const {t,target,request}=await preDispatchFixture();
+ const worker=createChatwootWorker({...t.options,async fetch(url,init){
+   const response=await t.options.fetch!(url,init);
+   if(!new URL(String(url)).pathname.endsWith('/capability'))return response;
+   const capability=await response.json();delete capability.supports_occurred_at;return Response.json(capability);
+ }});
+ const {digest}=await worker.recoverPreDispatch(target,request);
+ expect(await worker.recoverPreDispatch(target,request,digest)).toMatchObject({status:'UNKNOWN'});
+ expect(t.nativeBodies).toHaveLength(0);
+ expect((await t.read()).last_error).toBe('CHATWOOT_NATIVE_RECEIPT_REQUIRED');
+});
+it('audited pre-dispatch recovery claims one original once with two workers and a lost response',async()=>{
+ const {t,request,target,worker}=await preDispatchFixture(true);
+ const other=createChatwootWorker(t.options);
+ const preview=await worker.recoverPreDispatch(target,request);
+ expect(preview).toMatchObject({status:'UNKNOWN',digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
+ expect(t.calls).toEqual([]);
+ await Promise.allSettled([worker.recoverPreDispatch(target,request,preview.digest),other.recoverPreDispatch(target,request,preview.digest)]);
+ expect(t.nativeBodies).toHaveLength(1);
+ expect(t.stored()).toMatchObject({broker_message_id:t.message,state:'PERSISTED'});
+ expect(t.nativeBodies[0]).toMatchObject({message_type:'incoming',conversation_id:51});
+ expect(await t.read()).toMatchObject({status:'UNKNOWN',payload:{operation:'RECOVER_PRE_DISPATCH'}});
+ expect((await db.database.pool.query("SELECT count(*)::int AS n FROM integration_audit WHERE resource_id=$1 AND action='PRE_DISPATCH_RECOVERY_CLAIMED'",[t.job])).rows[0].n).toBe(1);
+ await other.recoverPreDispatch(target,request,preview.digest);
+ await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
+ for(let n=0;n<3;n++)await worker.runLiveMirrors(target);
+ expect(t.nativeBodies).toHaveLength(1);
+ expect(await t.read()).toMatchObject({status:'SUCCEEDED'});
+ expect((await db.database.pool.query('SELECT remote_message_id FROM chatwoot_messages WHERE organization_id=$1 AND message_id=$2',[t.org,t.message])).rows).toEqual([{remote_message_id:'901'}]);
+ expect((await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rows).toHaveLength(0);
+ expect(t.calls.filter(path=>path.endsWith('/messages'))).toHaveLength(1);
+});
+it('audited pre-dispatch with two worker processes reads the persisted receipt after the sender is killed before ACK',async()=>{
+ let t:Awaited<ReturnType<typeof fixture>>;
+ const receiver=await db.database.pool.connect();
+ const paths:string[]=[],children:ChildProcess[]=[],exits:Promise<unknown>[]=[];
+ const dir=await mkdtemp(join(tmpdir(),'broker-pre-dispatch-')),heartbeat=join(dir,'heartbeat');
+ let sender:ChildProcess|undefined;
+ const server=createServer(async(req,res)=>{
+   try{
+     const path=req.url??'';paths.push(path);
+     const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));
+     const body=JSON.parse(Buffer.concat(chunks).toString());
+     const json=(value:unknown)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(value));
+     if(path.endsWith('/capability')){json({...body,account_id:7,inbox_id:9,supports_text:true,supports_media:true,supports_occurred_at:true,max_media_bytes:16*1024*1024});return;}
+     if(path.endsWith('/messages')){
+       const receipt={protocol:body.protocol,organization_id:body.organization_id,integration_id:body.integration_id,instance_id:body.instance_id,
+         destination_revision:body.destination_revision,broker_message_id:body.broker_message_id,conversation_id:body.conversation_id,
+         request_hash:body.request_hash,account_id:7,inbox_id:9,message_id:901,receipt_id:randomUUID(),state:'PERSISTED'};
+       await receiver.query('INSERT INTO synthetic_receipts(id,receipt) VALUES($1,$2)',[body.broker_message_id,receipt]);
+       sender!.kill('SIGKILL');res.destroy();return;
+     }
+     if(path.endsWith('/receipts/'+t.message)){
+       const row=(await receiver.query('SELECT receipt FROM synthetic_receipts WHERE id=$1 AND receipt->>\'request_hash\'=$2',[t.message,body.request_hash])).rows[0];
+       if(row){json(row.receipt);return;}
+     }
+     res.writeHead(404).end();
+   }catch{res.writeHead(500).end();}
+ });
+ try{
+   await receiver.query('CREATE TEMP TABLE synthetic_receipts(id uuid PRIMARY KEY,receipt jsonb NOT NULL)');
+   server.listen(0,'127.0.0.1');await once(server,'listening');
+   const address=server.address();if(!address||typeof address==='string')throw Error('Missing synthetic receiver');
+   const origin=`http://127.0.0.1:${address.port}`;
+   const scoped=await preDispatchFixture(false,origin);
+   t=scoped.t;
+   const {target,request,worker}=scoped;
+   const {digest}=await worker.recoverPreDispatch(target,request);
+   const env={DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),MESSAGING_WORKER_ORGANIZATIONS:t.org,
+     MESSAGING_WORKER_LANE:'live-mirrors',MESSAGING_WORKER_MIRROR_TARGET_JSON:JSON.stringify(target),CHATWOOT_BASE_URL:origin,
+     PUBLIC_ORIGIN:t.options.publicOrigin,INTEGRATION_ENCRYPTION_KEY:t.options.encryptionKey,
+     MESSAGING_WORKER_PRE_DISPATCH_REVIEW_JSON:JSON.stringify(request),MESSAGING_WORKER_PRE_DISPATCH_DIGEST:digest};
+   const binary=fileURLToPath(new URL('../../dist/commands/messaging-worker.js',import.meta.url));
+   const start=(flag:string)=>{
+     const child=spawn(process.execPath,[binary,flag],{stdio:'ignore',env:{...env,...(flag==='--watch'?{WORKER_HEARTBEAT_FILE:heartbeat}:{})}});
+     children.push(child);exits.push(once(child,'exit'));return child;
+   };
+   const wait={interval:100,timeout:20_000};
+   start('--watch');
+   await vi.waitFor(async()=>expect(Number(await readFile(heartbeat,'utf8'))).toBeGreaterThan(0),wait);
+   sender=start('--apply-pre-dispatch');await exits[1];
+   expect((await receiver.query('SELECT receipt FROM synthetic_receipts WHERE id=$1',[t.message])).rows[0].receipt).toMatchObject({state:'PERSISTED',message_id:901});
+   expect((await t.read()).status).toBe('RUNNING');
+   await db.database.pool.query("UPDATE integration_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",[t.job]);
+   await vi.waitFor(async()=>expect((await t.read()).status).toBe('SUCCEEDED'),{interval:150,timeout:25_000});
+   expect(paths.filter(path=>path.endsWith('/messages'))).toHaveLength(1);
+   expect(paths.filter(path=>path.endsWith('/receipts/'+t.message)).length).toBeGreaterThan(0);
+   expect((await db.database.pool.query('SELECT state,remote_message_id FROM chatwoot_mirror_attempts WHERE job_id=$1',[t.job])).rows).toEqual([{state:'CONFIRMED',remote_message_id:'901'}]);
+   expect((await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rowCount).toBe(0);
+   console.info('Synthetic pre-dispatch crash: workers=2, message_POSTs=1, persisted=1, confirmed=1, WhatsApp_outbox=0');
+ }finally{
+   for(const child of children)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+   await Promise.allSettled(exits);
+   if(server.listening){const closed=once(server,'close');server.close();server.closeAllConnections();await closed;}
+   receiver.release(true);await unlink(heartbeat).catch(()=>{});await rmdir(dir);
+ }
+},75_000);
+it.runIf(process.env.TEST_PRE_DISPATCH_PREVIOUS_WORKER)('audited pre-dispatch survives a worker rollback after receiver commit and before acknowledgement',async()=>{
+ const {t,request,target,worker}=await preDispatchFixture(true);
+ const rollback=await import(/* @vite-ignore */ pathToFileURL(process.env.TEST_PRE_DISPATCH_PREVIOUS_WORKER!).href);
+ const previous=rollback.createChatwootWorker(t.options);
+ const {digest}=await worker.recoverPreDispatch(target,request);
+ await worker.recoverPreDispatch(target,request,digest);
+ expect(t.stored()).toMatchObject({broker_message_id:t.message,state:'PERSISTED'});
+ const next=randomUUID();
+ await db.transact(t.org,tx=>createPostgresMessagingRepository().recordIncoming(tx,{id:next,organizationId:t.org,
+   channelId:t.channel,conversationId:t.conversation,webhookEventKey:randomUUID(),upstreamMessageId:randomUUID(),
+   content:{type:'TEXT',text:'Synthetic later received text'},scheduleBot:false}));
+ await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
+ await previous.runLiveMirrors(target);
+ await previous.runOnce(t.org);
+ expect(await t.read()).toMatchObject({status:'UNKNOWN'});
+ expect((await db.database.pool.query('SELECT status,attempts FROM integration_jobs WHERE message_id=$1',[next])).rows).toEqual([{status:'PENDING',attempts:0}]);
+ expect(t.nativeBodies.map(b=>b.broker_message_id)).toEqual([t.message]);
+ await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
+ await worker.runLiveMirrors(target);
+ expect(await t.read()).toMatchObject({status:'SUCCEEDED'});
+ expect(t.nativeBodies.filter(b=>b.broker_message_id===t.message)).toHaveLength(1);
+ expect((await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rowCount).toBe(0);
+},90_000);
+it.each(['operation','postGuardedAt','attempts','scope','history','revised','sibling','mapping','ledger','writer','outgoing','cycle'] as const)('audited pre-dispatch refuses %s before any remote effect',async reason=>{
+ const {t,request,target,worker}=await preDispatchFixture();
+ const preview=await worker.recoverPreDispatch(target,request);
+ if(reason==='operation')await db.database.pool.query(`UPDATE integration_jobs SET payload=payload||'{"operation":"SEND_MESSAGE"}'::jsonb WHERE id=$1`,[t.job]);
+ if(reason==='postGuardedAt')await db.database.pool.query(`UPDATE integration_jobs SET payload=jsonb_set(payload,'{liveMirrorClaim,postGuardedAt}',to_jsonb(now())) WHERE id=$1`,[t.job]);
+ if(reason==='attempts')await db.database.pool.query('UPDATE integration_jobs SET attempts=2 WHERE id=$1',[t.job]);
+ if(reason==='history')await db.database.pool.query('UPDATE messaging_messages SET is_historical=true WHERE id=$1',[t.message]);
+ if(reason==='scope')request.conversationId++;
+ if(reason==='cycle')await db.database.pool.query("UPDATE messaging_conversations SET remote_conversation_key='superseded-test-cycle' WHERE id=$1",[t.conversation]);
+ if(reason==='writer')request.writerSha='2aff69df075ebc8bee84b858526588cff8ab9ada';
+ if(reason==='outgoing')await db.database.pool.query("UPDATE messaging_messages SET direction='OUTGOING',source='EXTERNAL_OBSERVED' WHERE id=$1",[t.message]);
+ if(reason==='sibling')await db.database.pool.query(`INSERT INTO integration_jobs(organization_id,integration_id,kind,message_id,dedupe_key)
+    VALUES($1,$2,'MIRROR_MESSAGE',$3,'synthetic-sibling')`,[t.org,t.integration,t.message]);
+ if(reason==='mapping')await db.database.pool.query('INSERT INTO chatwoot_messages(organization_id,integration_id,message_id,remote_message_id) VALUES($1,$2,$3,808)',[t.org,t.integration,t.message]);
+ if(reason==='ledger')await db.database.pool.query(`INSERT INTO chatwoot_mirror_attempts(organization_id,channel_id,integration_id,destination_revision,account_id,
+    inbox_id,conversation_id,remote_conversation_id,cycle,message_id,job_id,lease_token,state)
+    VALUES($1,$2,$3,1,7,9,$4,51,1,$5,$6,gen_random_uuid(),'UNKNOWN')`,[t.org,t.channel,t.integration,t.conversation,t.message,t.job]);
+ if(reason==='revised')await db.database.pool.query('UPDATE integration_jobs SET updated_at=updated_at+interval \'1 sec\' WHERE id=$1',[t.job]);
+ await expect(worker.recoverPreDispatch(target,request,preview.digest)).rejects.toThrow();
+ expect(await t.read()).toMatchObject({status:'UNKNOWN'});
+ expect(t.calls).toEqual([]);
+});
 async function fencedContact(observedBlocker=false) {
  const t=await fixture({legacy:true,lostAck:true});
  if(observedBlocker)await db.database.pool.query(`UPDATE messaging_messages SET direction='OUTGOING',source='EXTERNAL_OBSERVED',

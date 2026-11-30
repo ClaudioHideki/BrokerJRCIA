@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - codex/whatsapp-delivery-reliability-20261116
+      - codex/recebimento-piloto-pre-envio
   workflow_dispatch:
   workflow_call:
 
@@ -60,6 +61,24 @@ jobs:
         working-directory: legacy
       - name: Upgrade a disposable 0096 database and start the legacy runtime over 0098
         run: node labs/schema-0098/rollback-ci.mjs
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada'
+        with:
+          ref: 3bf46ebcb530b3be9bc475c8e7b627a257c3051b
+          path: pre-dispatch-previous
+          persist-credentials: false
+      - name: Build the deployed Broker revision for an interleaved rollback
+        if: matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada'
+        working-directory: pre-dispatch-previous
+        run: npm ci && npx tsc -b --pretty false
+      - name: Race two consumers, lose the acknowledgement, then roll back before reading the receipt
+        if: matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada'
+        env:
+          TEST_DATABASE_ADMIN_URL: postgresql://lab_ci@127.0.0.1:5432/lab_schema_0098
+          TEST_PRE_DISPATCH_PREVIOUS_WORKER: ${{ github.workspace }}/pre-dispatch-previous/apps/api/dist/modules/integrations/chatwoot-worker.js
+        run: >-
+          npm run test:integration -- apps/api/tests/integration/chatwoot-live-receipts.test.ts
+          --maxWorkers=1 -t "audited pre-dispatch"
       - name: Count QR sends after one of two worker processes dies following provider acceptance
         if: ${{ !cancelled() && matrix.revision == '2aff69df075ebc8bee84b858526588cff8ab9ada' }}
         env:
