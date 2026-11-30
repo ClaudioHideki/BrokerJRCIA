@@ -32,6 +32,7 @@ async function fleet(inboxes: number, receiverOrigin?: string) {
   const acceptedAt: number[] = [];
   const receipts = new Map<string, Record<string, unknown>>();
   const receiptReads: string[] = [];
+  const statusUpdates: { path: string; body: Record<string, unknown> }[] = [];
   let loseAck = false;
   const options: ChatwootOptions = {
     baseUrl: origin, publicOrigin: 'https://broker.example.test',
@@ -70,6 +71,13 @@ async function fleet(inboxes: number, receiverOrigin?: string) {
         receiptReads.push(original);
         return receipts.has(original) ? Response.json(receipts.get(original)) : new Response('', {status:404});
       }
+      if (init?.method === 'PATCH') {
+        const receipt = receipts.get(body.broker_delivery?.canonical_message_id);
+        if (receipt && path === `/api/v1/accounts/${receipt.account_id}/conversations/${receipt.conversation_id}/messages/${receipt.message_id}`) {
+          statusUpdates.push({ path, body });
+          return Response.json({});
+        }
+      }
       throw Error('Unexpected physical, automation or other route: ' + path);
     }
   };
@@ -105,7 +113,7 @@ async function fleet(inboxes: number, receiverOrigin?: string) {
       return id;
     });
   }
-  return {org, targets, queue, options, bodies, acceptedAt, receipts, receiptReads, dropAck:()=>{loseAck=true;}};
+  return {org, targets, queue, options, bodies, acceptedAt, receipts, receiptReads, statusUpdates, dropAck:()=>{loseAck=true;}};
 }
 
 it('measures acceptance latency of both workers with the same backlog across six inboxes', async () => {
@@ -210,7 +218,8 @@ it('requires a single allowlisted tenant and unique pinned targets for the indiv
 it('uses two real individual mirror processes and never sends a second message POST when the first dies after persistence', async()=>{
   let t:Awaited<ReturnType<typeof fleet>>, settleAccepted!:()=>void;
   const accepted=new Promise<void>(resolve=>{settleAccepted=resolve;});
-  let holdFirst=true, unexpected=0;
+  let holdFirst=true;
+  const unexpected: { method: string | undefined; path: string | undefined; error: string }[] = [];
   const sql = db.database.pool;
   await sql.query('CREATE TABLE fixture_mirror_receipts (original uuid PRIMARY KEY, receipt jsonb NOT NULL)');
   const server=createServer(async(req,res)=>{
@@ -237,7 +246,10 @@ it('uses two real individual mirror processes and never sends a second message P
         }
       }
       res.writeHead(result.status,{'content-type':'application/json'});res.end(await result.text());
-    }catch{unexpected++;res.writeHead(500);res.end();}
+    }catch(error){
+      unexpected.push({method:req.method,path:req.url,error:error instanceof Error?error.message:String(error)});
+      res.writeHead(500);res.end();
+    }
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const address=server.address();if(!address || typeof address==='string')throw Error('Loopback listener missing');
@@ -271,12 +283,19 @@ it('uses two real individual mirror processes and never sends a second message P
     const independent=await t.queue(0);
     await vi.waitFor(async()=>expect((await sql.query('SELECT remote_message_id FROM chatwoot_messages WHERE organization_id=$1 AND message_id=$2',[t.org,original])).rows).toEqual([{remote_message_id:'9001'}]),{interval:150,timeout:30_000});
     await vi.waitFor(async()=>expect((await sql.query('SELECT original FROM fixture_mirror_receipts WHERE original=$1',[independent])).rows).toEqual([{original:independent}]),{interval:150,timeout:30_000});
+    await vi.waitFor(async()=>expect((await sql.query('SELECT status FROM integration_jobs WHERE organization_id=$1 AND message_id=$2',[t.org,original])).rows).toEqual([{status:'SUCCEEDED'}]),{interval:150,timeout:30_000});
     expect(t.bodies.filter(body=>body.broker_message_id===original)).toHaveLength(1);
     expect((await sql.query('SELECT original FROM fixture_mirror_receipts WHERE original=$1',[original])).rows).toEqual([{original}]);
-    expect(t.receiptReads).toEqual([original]);expect(unexpected).toBe(0);
+    expect(t.receiptReads).toEqual([original]);
+    const { upstream_message_id: providerId } = (await sql.query('SELECT upstream_message_id FROM messaging_messages WHERE organization_id=$1 AND id=$2',[t.org,original])).rows[0];
+    expect(t.statusUpdates).toEqual([{
+      path: `/api/v1/accounts/7/conversations/${1000 + t.targets[1]!.inboxId}/messages/9001`,
+      body: { status: 'sent', broker_delivery: { version: 1, canonical_message_id: original, provider_message_id: providerId, state: 'SENT' } },
+    }]);
+    expect(unexpected).toEqual([]);
     for(const table of ['messaging_outbox','qr_dispatch_attempts','messaging_bot_jobs'])
       expect((await sql.query('SELECT count(*)::int AS n FROM '+table+' WHERE organization_id=$1',[t.org])).rows[0].n).toBe(0);
-    console.info('INDIVIDUAL_MIRROR_AFTER_KILL',{processes:2,persistedForInterrupted:1,messagePostsForInterrupted:1,independentCompleted:1,receiptLookups:t.receiptReads.length,physicalDispatches:0});
+    console.info('INDIVIDUAL_MIRROR_AFTER_KILL',{processes:2,persistedForInterrupted:1,messagePostsForInterrupted:1,independentCompleted:1,receiptLookups:t.receiptReads.length,statusPatches:t.statusUpdates.length,physicalDispatches:0});
   }finally{
     for(const child of children)if(child.exitCode===null && child.signalCode===null)child.kill('SIGKILL');
     await Promise.allSettled(exits);server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
