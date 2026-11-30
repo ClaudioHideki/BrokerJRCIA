@@ -42,6 +42,27 @@ const params = z.strictObject({ id: z.uuid() }),
 const org = (request: FastifyRequest) => request.authentication!.organizationId;
 const actor = (request: FastifyRequest) =>
   request.authentication!.actorId ?? undefined;
+
+// Only constant domain codes enter logs. A batch may contain valid messages without a durable receipt.
+const qrIngressStatuses = new Map<string, number>([
+  ['QR_CONNECTION_TIMESTAMP_INVALID', 422],
+  ['QR_HISTORY_ID_CONFLICT', 409],
+  ['GROUP_INGRESS_CUSTODY_CHANGED', 409],
+  ['HISTORY_SYNC_SCOPE_CHANGED', 409],
+  ['EVOLUTION_ENGINE_DISABLED', 409],
+  ['QR_HISTORY_ACK_PENDING', 503],
+  ['QR_IDENTITY_BACKLOG_FULL', 503],
+  ['QR_HISTORY_CONTENT_UNSUPPORTED', 503],
+  ['QR_CONTENT_UNSUPPORTED', 503],
+  ['QR_EVENT_INVALID', 503],
+  ['QR_HISTORY_EVENT_INVALID', 503],
+  ['QR_HISTORY_BATCH_LIMIT', 503],
+  ['QR_INSTANCE_MISMATCH', 503],
+  ['GROUP_IDENTITY_REQUIRED', 503],
+  ['GROUP_RUNTIME_UNAVAILABLE', 503],
+  ['ORIGIN_RECEIPT_UNAVAILABLE', 503],
+]);
+
 export async function registerIntegrationRoutes(
   app: FastifyInstance,
   options: IntegrationRouteOptions,
@@ -54,6 +75,10 @@ export async function registerIntegrationRoutes(
         .code(operational.status)
         .type(PROBLEM_CONTENT_TYPE)
         .send(operational);
+    const qrRoute = request.routeOptions.url === '/v1/webhooks/whatsapp/:id';
+    const reason = qrRoute && error instanceof Error ? error.message : '';
+    const qrStatus = qrIngressStatuses.get(reason);
+    if (qrStatus !== undefined && qrStatus < 500) error = new IntegrationError(reason, qrStatus);
     const candidate = error as {
       validation?: unknown;
       code?: string;
@@ -84,6 +109,15 @@ export async function registerIntegrationRoutes(
             : status === 401
               ? "INVALID_WEBHOOK_SIGNATURE"
               : "INTEGRATION_UNAVAILABLE";
+    if (qrRoute && (qrStatus !== undefined || status === 503)) {
+      const channel = params.safeParse(request.params);
+      request.log.warn({
+        channelId: channel.success ? channel.data.id : undefined,
+        failureCode: qrStatus !== undefined ? reason : 'UNCLASSIFIED',
+        statusCode: status,
+        elapsedMs: reply.elapsedTime,
+      }, 'QR webhook refused');
+    }
     return reply.code(status).type(PROBLEM_CONTENT_TYPE).send({
       type: "about:blank",
       title: code,
