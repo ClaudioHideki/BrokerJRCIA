@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { attendanceDatabase, seedAttendanceTenant } from './helpers/attendance.js';
 import { recordChatwootAttendanceEvent, beginChatwootMirrorAttempt, confirmChatwootMirrorAttempt,failChatwootMirrorAttempt,
   initializeChatwootAttendanceMap } from '../../src/modules/integrations/chatwoot-attendance-store.js';
@@ -35,6 +35,37 @@ describe('durable Chatwoot attendance observations', () => {
     return {options,service,ingest:(value:unknown)=>{const raw=Buffer.from(JSON.stringify(value)),timestamp=String(Math.floor(Date.now()/1000));
       return service.ingest(t.integration,raw,timestamp,'sha256='+createHmac('sha256',secret).update(timestamp+'.').update(raw).digest('hex'));}};
   }
+  it('queues one native greeting after the conversation is mapped and preserves attendance', async () => {
+    const t = await fixture();
+    vi.stubEnv('CHATWOOT_NATIVE_GREETING_INTEGRATIONS', t.integration);
+    try {
+      const raw = t.message({
+        message_type: 'template', content_type: 'text', sender: null, content: 'Synthetic native greeting',
+      });
+      const jobs = async () => (await db.database.pool.query(
+        "SELECT payload FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY'", [t.org],
+      )).rows;
+      expect(await t.record(raw)).toMatchObject({ disposition: 'WAITING_MAP', duplicate: false });
+      expect(await t.record(raw)).toMatchObject({ duplicate: true });
+      expect(await jobs()).toEqual([]);
+      await t.map();
+      const before = await t.gate();
+      expect(await t.record(raw)).toMatchObject({ duplicate: true });
+      expect(await t.gate()).toEqual(before);
+      expect(await jobs()).toMatchObject([{
+        payload: {
+          attendanceKind: 'AUTOMATED_REPLY', nativeGreeting: true, messageId: 61, conversationId: 51,
+          content: { type: 'TEXT', text: 'Synthetic native greeting' },
+        },
+      }]);
+      expect((await db.database.pool.query(
+        'SELECT state FROM attendance_sessions WHERE organization_id=$1', [t.org],
+      )).rows).toEqual([{ state: 'BOT_ACTIVE' }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('retains early human control before the map and consumes it before allowing the bot',async()=>{
     const t=await fixture();
     expect(await t.record(t.message())).toMatchObject({disposition:'WAITING_MAP',duplicate:false});

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {inboundNoticesEnabled,readTerminalInboundMedia,unavailableMediaText} from '../messaging/inbound-notices.js';
 import {createChatwootGroupWorker} from './chatwoot-group-worker.js';
 import { z } from "zod";
+import { nativeGreetingEnabled, nativeGreetingText } from './chatwoot-native-greeting.js';
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
 import { createPostgresMessagingRepository } from "../messaging/repository.js";
 import { isOrganizationActive } from "../tenancy/operational-limits.js";
@@ -101,6 +102,7 @@ const replySchema = z
     campaignIntentId:z.uuid().optional(),
     outboundIntentId:z.uuid().optional(),
     newCycleAdmission:z.literal(1).optional(),
+    nativeGreeting:z.literal(true).optional(),
     attendanceKind:z.enum(['HUMAN_PUBLIC','EXTERNAL_BOT','AUTOMATED_REPLY','NATIVE_CSAT']).optional(),
     destinationRevision:z.number().int().positive().optional(),
     messageId: z.number().int().positive(),
@@ -591,7 +593,22 @@ export function createChatwootWorker(options: ChatwootOptions) {
         )
       ).rowCount,
     }));
-    if(nativeCsat&&!binding.mapped)throw new IntegrationError('CHATWOOT_CONVERSATION_NOT_BOUND',409);
+    if((nativeCsat||data.nativeGreeting)&&!binding.mapped)throw new IntegrationError('CHATWOOT_CONVERSATION_NOT_BOUND',409);
+    if(data.nativeGreeting){
+      const accountId=Number(binding.account?.account_id);
+      const inboxId=Number(binding.connection?.inbox_id);
+      if(!nativeGreetingEnabled(job.integration_id)||!binding.account||!inboxId||
+        data.attendanceKind!=='AUTOMATED_REPLY'||!data.attendanceObservationId||!data.destinationRevision||
+        !data.content||data.attachments||data.campaignIntentId||data.outboundIntentId||data.newCycleAdmission)
+        throw new IntegrationError('CHATWOOT_GREETING_PROOF_REQUIRED',409);
+      const client=env.client(binding.account);
+      const [configured, canonicalGreeting]=await Promise.all([
+        client.nativeGreeting(accountId,inboxId),
+        client.canonicalMessage(accountId,inboxId,data.conversationId,data.messageId),
+      ]);
+      if(configured!==data.content.text||nativeGreetingText(canonicalGreeting)!==data.content.text)
+        throw new IntegrationError('CHATWOOT_GREETING_PROOF_REQUIRED',409);
+    }
     let campaignCanonical:unknown;
     if(data.campaignIntentId){
       if(!binding.account||!binding.connection?.inbox_id)throw new IntegrationError('INTEGRATION_PAUSED',409);
@@ -795,6 +812,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
             [job.organization_id,job.id]);
           if(!isolated.rowCount)throw new IntegrationError('ATTENDANCE_CONTROL_RECONCILIATION_REQUIRED',409);
         }
+        const observedGreeting=observation.event.kind==='AUTOMATED_REPLY'&&observation.event.nativeGreeting===true;
+        if(observedGreeting!==(data.nativeGreeting===true)||observedGreeting&&(
+          observation.credential_revision!==scope.credentialRevision||observation.channel_id!==scope.channelId||
+          observation.event.remoteConversationId!==data.conversationId||
+          !('remoteMessageId' in observation.event)||observation.event.remoteMessageId!==data.messageId))
+          throw new IntegrationError('CHATWOOT_GREETING_PROOF_REQUIRED',409);
         if(nativeCsat&&(observation.credential_revision!==scope.credentialRevision||observation.channel_id!==scope.channelId||
           !('remoteMessageId' in observation.event)||observation.event.remoteMessageId!==data.messageId||observation.event.remoteConversationId!==data.conversationId))
           throw new IntegrationError('CHATWOOT_CSAT_PROOF_REQUIRED',409);
@@ -837,7 +860,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
         }
       }
       let firstId: string | undefined;
-      const replyKey=data.attendanceObservationId?`chatwoot:${job.integration_id}:${data.destinationRevision}:${data.messageId}`:`chatwoot:${data.messageId}`;
+      // A repeated webhook dedupes by message ID at admission. Distinct native
+      // greetings created for the same conversation share the physical send key.
+      const greetingKey=data.nativeGreeting
+        ? `chatwoot:greeting:${job.integration_id}:${data.destinationRevision}:${data.conversationId}`
+        : undefined;
+      const replyKey=greetingKey??(data.attendanceObservationId
+        ? `chatwoot:${job.integration_id}:${data.destinationRevision}:${data.messageId}`
+        : `chatwoot:${data.messageId}`);
       for (const [index, content] of contents.entries()) {
         const result = await repo.enqueueOutgoing(t, {
           id: randomUUID(),
@@ -850,7 +880,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           content,
           idempotencyKey: data.content ? replyKey : `${replyKey}:${index}`,
           bodyHash: createHash("sha256")
-            .update(JSON.stringify({ data, index }))
+            .update(JSON.stringify(greetingKey ? { greetingKey, content } : { data, index }))
             .digest("hex"),
           policy: { requireOptIn: false },
         });

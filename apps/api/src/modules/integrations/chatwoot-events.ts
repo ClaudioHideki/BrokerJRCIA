@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nativeGreetingText } from './chatwoot-native-greeting.js';
 const event = z.object({
   event: z.string(),
   id: z.number().int().positive(),
@@ -19,7 +20,7 @@ const event = z.object({
 });
 export function parseChatwootReply(
   raw: unknown,
-  binding: { accountId: number; inboxId: number; guardDirectSource?:boolean },
+  binding: { accountId: number; inboxId: number; guardDirectSource?: boolean; nativeGreetingEnabled?: boolean },
 ) {
   const message = event.parse(raw);
   if (
@@ -34,7 +35,7 @@ export function parseChatwootReply(
     !message.attachments?.length;
   if (
     message.event !== "message_created" ||
-    (!["outgoing", 1].includes(message.message_type) && !nativeCsat) ||
+    (!["outgoing", 1].includes(message.message_type) && !nativeCsat && !(binding.nativeGreetingEnabled && nativeGreetingText(message))) ||
     message.private ||
     (binding.guardDirectSource && typeof message.source_id==="string" && message.source_id.startsWith("WAID:")) ||
     message.content_attributes?.jrc_broker_message_id
