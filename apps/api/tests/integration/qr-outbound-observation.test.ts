@@ -1,6 +1,10 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
 import { withOrganizationTransaction } from '../../src/db/tenant-transaction.js';
 import { createOrganization, runInAdminTransaction } from '../../src/modules/organizations/repository.js';
@@ -69,7 +73,7 @@ describe('P4.1 saída QR observada no PostgreSQL isolado', () => {
       expect(await transact(tx => repository.validateClaim(tx, { organizationId, messageId: result.message.id, leaseToken: claim.leaseToken }))).toMatchObject({ eligible: true });
       return { messageId: result.message.id, leaseToken: claim.leaseToken, claim };
     }
-    return { org:organizationId,actor,channel,instance,conversation,qr,auth,payload,transact,outgoing,sending,rejectWrite:()=>{rejectWrite=true;} };
+    return { org:organizationId,actor,channel,instance,upstreamKey,conversation,qr,auth,payload,transact,outgoing,sending,rejectWrite:()=>{rejectWrite=true;} };
   }
 
   it('persists the physical single-engine scope once for the exact part across two workers and a dropped response',async()=>{
@@ -476,6 +480,101 @@ describe('P4.1 saída QR observada no PostgreSQL isolado', () => {
     expect((await h.transact(tx=>tx.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[h.org]))).rows).toEqual([]);
     expect(physicalCalls).toEqual(['Synthetic worker failure']);
   });
+
+  it('two worker processes send one HTTP POST when the provider accepts the original and the sender dies before receiving its ACK', async () => {
+    const h = await harness();
+    const messageId = randomUUID();
+    const text = 'Synthetic HTTP crash probe';
+    const enqueue = () => h.transact(tx => repository.enqueueOutgoing(tx, {
+      id: messageId, organizationId: h.org, channelId: h.channel, conversationId: h.conversation,
+      source: 'OPERATOR', content: { type: 'TEXT', text }, idempotencyKey: messageId, bodyHash: text,
+      policy: { requireOptIn: false },
+    }));
+    const posts: { method?: string; path?: string; body: string }[] = [];
+    const workers = new Map<string, ChildProcess>();
+    const stopped: Promise<unknown>[] = [];
+    let accepted = 0;
+    let sender: ChildProcess | undefined;
+    const provider = createServer((req, res) => {
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', part => { body += part; });
+      req.on('end', () => {
+        posts.push({ method: req.method, path: req.url, body });
+        const worker = workers.get(String(req.headers.apikey));
+        if (!worker || req.method !== 'POST' || req.url !== `/message/sendText/${h.upstreamKey}` ||
+            JSON.parse(body).text !== text) {
+          res.writeHead(400).end();
+          return;
+        }
+        accepted++;
+        if (!sender) {
+          sender = worker;
+          // The provider has accepted and counted the POST. No HTTP ACK is returned to the winning worker.
+          sender.kill('SIGKILL');
+          return;
+        }
+        res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify({ key: { id: 'synthetic-duplicate' } }));
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      provider.once('error', reject);
+      provider.listen(0, '127.0.0.1', resolve);
+    });
+    const address = provider.address();
+    if (typeof address !== 'object' || !address) throw new Error('Missing loopback listener');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const options = { interval: 100, timeout: 20_000 };
+    try {
+      for (let i = 0; i < 2; i++) {
+        const key = randomUUID();
+        const binary = fileURLToPath(new URL('../../dist/commands/messaging-worker.js', import.meta.url));
+        const child = spawn(process.execPath, [binary, '--watch'], {
+          stdio: 'ignore', env: {
+            DATABASE_URL: connectionStringForRole(database.connectionString, 'jrc_app'),
+            EVOLUTION_BASE_URL: origin, EVOLUTION_API_KEY: key, QR_WEBHOOK_SIGNING_KEY: signingKey, QR_WEBHOOK_ORIGIN: origin,
+            QR_DISPATCH_TRACE_ORGANIZATIONS: h.org, MESSAGING_WORKER_ORGANIZATIONS: h.org, MESSAGING_WORKER_MODE: 'allowlist',
+          },
+        });
+        workers.set(key, child);
+        stopped.push(once(child, 'exit'));
+      }
+      await vi.waitFor(async () => {
+        const heartbeat = await database.pool.query('SELECT count(*)::int AS workers FROM operational_heartbeats WHERE organization_id=$1 AND component=$2',
+          [h.org, 'MESSAGING_WORKER']);
+        expect(heartbeat.rows[0].workers).toBe(2);
+      }, options);
+      await enqueue();
+      await vi.waitFor(() => expect(sender?.signalCode).toBe('SIGKILL'), options);
+      const attempt = () => h.transact(tx => tx.query(
+        'SELECT state, physical_dispatch, physical_response_key, provider_message_id FROM qr_traced_dispatch_attempts WHERE organization_id=$1 AND message_id=$2',
+        [h.org, messageId]));
+      expect((await attempt()).rows).toMatchObject([{ state: 'DISPATCHED', physical_dispatch: { instanceId: h.instance },
+        physical_response_key: null, provider_message_id: null }]);
+      // Advance only these two leases in the disposable DB so the surviving process can recover immediately.
+      await h.transact(async tx => {
+        await tx.query("UPDATE qr_dispatch_attempts SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND message_id=$2", [h.org, messageId]);
+        await tx.query("UPDATE messaging_outbox SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND message_id=$2", [h.org, messageId]);
+      });
+      await vi.waitFor(async () => {
+        expect((await attempt()).rows).toMatchObject([{ state: 'UNKNOWN', physical_response_key: null, provider_message_id: null }]);
+      }, options);
+      expect(await enqueue()).toMatchObject({ kind: 'replayed', message: { id: messageId, state: 'UNKNOWN' } });
+      expect((await h.outgoing()).rows).toMatchObject([{ id: messageId, state: 'UNKNOWN', upstream_message_id: null }]);
+      expect((await h.transact(tx => tx.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1', [h.org]))).rows).toEqual([]);
+      expect(accepted).toBe(1);
+      expect(posts).toHaveLength(1);
+      expect(JSON.parse(posts[0]!.body)).toEqual({ number: '15550000001', text, linkPreview: false });
+      console.info('QR crash probe: workers=2, provider_POSTs=1, accepted=1, duplicate_POSTs=0, attempts=1, Broker=UNKNOWN, pending_outbox=0');
+    } finally {
+      for (const child of workers.values()) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await Promise.allSettled(stopped);
+      const closed = once(provider, 'close');
+      provider.close();
+      provider.closeAllConnections();
+      await closed;
+    }
+  }, 75_000);
 
   it('recupera callback não persistido como UNKNOWN sem reenviar nem classificar por conteúdo', async () => {
     const h=await harness(),attempt=await h.sending();
