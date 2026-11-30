@@ -34,6 +34,7 @@ export const DomainCommandConfigSchema=z.discriminatedUnion('command',[
  z.strictObject({...shared,command:z.literal('service_desk_intake'),configurationId:owner,configurationRevision:owner,
   phase:z.enum(['qualified','handoff']),input:intakeInputTemplate}),
  z.strictObject({...shared,command:z.literal('service_desk_status')}),
+ z.strictObject({...shared,command:z.literal('service_desk_ura_inactivity'),configurationId:owner,configurationRevision:owner}),
 ]);
 export type DomainCommandConfig=z.infer<typeof DomainCommandConfigSchema>;
 export const DomainCommandArgumentsSchema=z.discriminatedUnion('command',[
@@ -45,6 +46,8 @@ export const DomainCommandArgumentsSchema=z.discriminatedUnion('command',[
  z.strictObject({command:z.literal('service_desk_intake'),configuration_id:owner,configuration_revision:owner,
   episode_key:z.uuid(),phase:z.enum(['qualified','handoff']),input:intakeInput}),
  z.strictObject({command:z.literal('service_desk_status'),episode_key:z.uuid()}),
+ z.strictObject({command:z.literal('service_desk_ura_inactivity'),configuration_id:owner,configuration_revision:owner,episode_key:z.uuid(),
+   mirror:z.strictObject({id:z.uuid(),admitted_at_ms:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional()}),
 ]);
 const crmResult=z.strictObject({command:z.enum(['create_lead','create_task','create_meeting']),
  resource_type:z.enum(['JrcCrm::Lead','JrcCrm::Activity']),resource_id:owner,created:z.boolean(),delivery:z.literal('NOT_APPLICABLE'),
@@ -58,9 +61,9 @@ export const IntakeDemandReceiptSchema=z.strictObject({id:z.string().regex(/^[1-
  configuration_id:z.string().regex(/^[1-9]\d*$/u),created:z.boolean(),
  state:z.enum(['qualified','queued','sending','confirmed','partial','rejected','indeterminate','test_only']),
  remote_id:z.string().regex(/^[1-9]\d*$/u).nullable(),error_code:z.string().max(100).nullable(),
- stages:z.strictObject({ticket:stage.optional(),link:stage.optional(),assignment:stage.optional(),sla:stage.optional()}),
+ stages:z.strictObject({ticket:stage.optional(),link:stage.optional(),assignment:stage.optional(),sla:stage.optional(),solution:stage.optional()}),
 }).refine(value=>!['confirmed','partial'].includes(value.state)||value.remote_id!==null);
-const intakeResult=z.strictObject({command:z.enum(['service_desk_intake','service_desk_status']),
+const intakeResult=z.strictObject({command:z.enum(['service_desk_intake','service_desk_status','service_desk_ura_inactivity']),
  resource_type:z.literal('JrcServiceDesk::IntakeDemand'),resource_id:owner,created:z.boolean(),delivery:z.literal('NOT_APPLICABLE'),
  event:z.strictObject({id:z.uuid(),causation_id:z.uuid(),type:z.literal('service_desk.intake.recorded')}),intake:IntakeDemandReceiptSchema,
 }).refine(value=>String(value.resource_id)===value.intake.id&&value.created===value.intake.created);
