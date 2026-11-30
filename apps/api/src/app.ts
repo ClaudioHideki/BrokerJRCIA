@@ -1,4 +1,5 @@
 import {registerFlowDelegationRoutes,type FlowDelegationRouteOptions} from './http/routes/flow-delegation.js';
+import {humanGroupIngressOrganizations} from './modules/whatsapp-groups/human-ingress.js';
 import {registerPartnerWebhookRoutes,type PartnerWebhookRouteOptions} from './http/routes/partner-webhooks.js';
 import {registerMediaCustodyRoutes,type MediaCustodyRouteOptions} from './http/routes/media-custody.js';
 import {createMediaCustodyService} from './modules/media-custody/service.js';
@@ -536,6 +537,7 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
         resolveCurrentRole:createMessagingMembershipResolver(pools.authPool),
         ...(configuration?{configuration}:{}),
         service:createWhatsAppGroupCatalog({
+          humanGroupIngressOrganizations: humanGroupIngressOrganizations(messagingEnvironment.CHATWOOT_HUMAN_GROUP_INGRESS_ORGANIZATIONS),
           encryptionKey:messagingEnvironment.INTEGRATION_ENCRYPTION_KEY,
           onRefreshFailure:diagnostic=>app.log.warn(diagnostic,'WHATSAPP_GROUP_CATALOG_REFRESH_FAILED'),
           transact:(org,work)=>withOrganizationTransaction(pools.appPool,org,work),

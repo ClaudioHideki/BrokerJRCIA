@@ -41,6 +41,7 @@ export { IntegrationError } from './integration-error.js';
 export { readChatwootAccount, type AccountRow } from './chatwoot-context.js';
 export interface ChatwootOptions extends DirectSourcePolicy {
   groupHumanAssignmentTargets?: readonly import('./chatwoot-worker.js').LiveMirrorTarget[];
+  humanGroupIngressOrganizations?: ReadonlySet<string>;
   firstContactIntegrations?: ReadonlySet<string>;
   groupPolicy?:import('../whatsapp-groups/automation-authority.js').GroupPhysicalPolicy;
   baseUrl?: string;
@@ -852,7 +853,7 @@ export function createChatwootService(options: ChatwootOptions) {
           const group=await readGroupCentralSnapshot(t,{organizationId:org,channelId:c.channel_id,conversationId:contact.conversation_id,
             incomingMessageId:proof.broker_message_id,
             expectedWebhookBinding:await currentGroupWebhookBinding(t,org,c.channel_id,options.groupPolicy),
-            ...(contact.provider_scope?{providerScope:contact.provider_scope}:{})});
+            ...(contact.provider_scope?{providerScope:contact.provider_scope}:{})},options.humanGroupIngressOrganizations);
           const map=group?await readGroupRemoteMap(t,group):null;
           if(!group||!map||group.envelope.scopeKey!==job.payload.groupScopeKey||group.scope.integrationId!==c.id
             ||group.credentialRevision!==proof.credential_revision||group.accountId!==accountId||group.inboxId!==inboxId

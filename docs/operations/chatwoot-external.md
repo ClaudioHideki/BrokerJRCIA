@@ -296,6 +296,8 @@ Compare a criação dos jobs, as tentativas, os recibos e as linhas públicas co
 
 ### Primeira conversa de grupo em caixa com atribuição automática
 
+O recebimento de grupos em caixas humanas criadas pelo Broker usa `CHATWOOT_HUMAN_GROUP_INGRESS_ORGANIZATIONS`. Na API e nos workers, informe os UUIDs das organizações autorizadas separados por vírgula. Uma lista vazia mantém a seleção explícita de grupos. Para desativar a regra em uma empresa, remova o UUID e recarregue os processos que consomem essa configuração. A política já gravada deixa de autorizar o espelho de entradas em grupos sem seleção. O webhook, a identidade do número, a participação e o recibo nativo continuam sendo conferidos.
+
 Para uma caixa com distribuição humana no JRC, configure `CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS` no worker geral com um array JSON. Cada item tem os mesmos campos de identidade de `MESSAGING_WORKER_MIRROR_TARGET_JSON`. A origem, organização, canal, integração, instância, conta, caixa e revisões são validados contra o destino atual. Um array vazio conserva a política padrão.
 
 Quando o grupo está selecionado, sua participação e o webhook estão confirmados e o JRC oferece recibo nativo, a primeira entrada pode criar uma conversa aberta. O JRC faz a distribuição de acordo com sua própria política e disponibilidade de agentes. A saudação precisa estar desligada e o grupo e a caixa precisam estar livres de executores automáticos. O Broker relê a conversa e conserva a atribuição informada pelo JRC. Uma troca de revisão exige conferir o destino antes de atualizar a configuração.

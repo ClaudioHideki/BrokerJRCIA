@@ -1,4 +1,5 @@
 import {dispatchTraceOrganizations} from '../evolution-fleet/dispatch-trace.js';
+import {humanGroupIngressOrganizations} from '../whatsapp-groups/human-ingress.js';
 import {createEvolutionFleetRuntime} from '../evolution-fleet/runtime.js';
 import {createHistoryConnectionAdmission} from '../history-sync/connection-admission.js';
 import {createHistoryLiveMediaRecovery} from '../history-sync/live-media-recovery.js';
@@ -131,6 +132,7 @@ export function createIntegrationRuntime(
   control?: { auth: ChatwootControlAuth; instances: InstanceService; pairActionRedis?: PairActionRedisClient },
 ) {
   const config = loadIntegrationConfig(environment);
+  const ingressOrganizations = humanGroupIngressOrganizations(environment.CHATWOOT_HUMAN_GROUP_INGRESS_ORGANIZATIONS);
   const transact: ChatwootOptions["transact"] = (org, operation) =>
     withOrganizationTransaction(pool, org, operation);
   const fleet=config.qr?createEvolutionFleetRuntime(environment,transact):undefined;
@@ -140,6 +142,7 @@ export function createIntegrationRuntime(
   }:undefined;
   const groupCatalogLogger=groupPolicy&&config.qr?createRedactedLogger():undefined;
   const groupCatalog=groupPolicy&&config.qr?createWhatsAppGroupCatalog({
+    humanGroupIngressOrganizations: ingressOrganizations,
     encryptionKey:groupPolicy.encryptionKey,transact,captureBinding:fleet!.capture,assertBinding:fleet!.assert,
     onRefreshFailure:diagnostic=>groupCatalogLogger!.warn(diagnostic,'WHATSAPP_GROUP_CATALOG_REFRESH_FAILED'),
     async readIdentity(context,key){const snapshot=await fleet!.workspace.read(context,key);
@@ -198,6 +201,7 @@ export function createIntegrationRuntime(
   const options: ChatwootOptions | undefined = config.chatwoot
     ? {
         ...config.chatwoot,
+        humanGroupIngressOrganizations: ingressOrganizations,
         groupHumanAssignmentTargets: liveMirrorTargetSchema.array().parse(JSON.parse(environment.CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS || '[]')),
         directSourceGuardIntegrations: new Set((environment.CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
         directTransportReviewIntegrations: new Set((environment.CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean).map(id => z.uuid().parse(id))),

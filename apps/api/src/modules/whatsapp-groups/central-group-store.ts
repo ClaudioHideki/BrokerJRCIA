@@ -24,10 +24,15 @@ export interface GroupCentralSnapshot{
  envelope:ReturnType<typeof groupCentralEnvelope>;
 }
 export interface GroupCentralQuery{query(sql:string,values:unknown[]):Promise<{rows:any[];rowCount:number|null}>}
+function incomingProof(input:{organizationId:string;incomingMessageId?:string}, organizations:ReadonlySet<string>|undefined, parameter:'$5'|'$6') {
+ if (!input.incomingMessageId || !organizations?.has(input.organizationId)) return {sql:'FALSE',values:[]};
+ return {sql:humanGroupIngressProof(parameter),values:[input.incomingMessageId]};
+}
 /** A failure observation, never authority to mirror, select or retry a job.
  * The authoritative snapshot below remains the sole admission gate. Return
  * only fixed codes: no catalog metadata, participant or private binding value. */
-export async function readGroupCentralScopeBlocker(tx:GroupCentralQuery,input:{organizationId:string;channelId:string;conversationId:string;integrationId:string;expectedWebhookBinding:string|null;incomingMessageId?:string}):Promise<string>{
+export async function readGroupCentralScopeBlocker(tx:GroupCentralQuery,input:{organizationId:string;channelId:string;conversationId:string;integrationId:string;expectedWebhookBinding:string|null;incomingMessageId?:string},humanGroupIngressOrganizations?:ReadonlySet<string>):Promise<string>{
+ const ingress=incomingProof(input,humanGroupIngressOrganizations,'$6');
  const row=(await tx.query(`/* GROUP_CENTRAL_SCOPE_BLOCKER */ SELECT CASE
   WHEN (org.status='ACTIVE' AND m.recipient_kind='GROUP' AND m.contact_id IS NULL
    AND c.provider='BAILEYS' AND c.transport='BROKER_TRANSPORT' AND c.deleting_at IS NULL
@@ -36,7 +41,7 @@ export async function readGroupCentralScopeBlocker(tx:GroupCentralQuery,input:{o
    AND chatwoot_channel_identity_ready(c.organization_id,c.id)) IS NOT TRUE THEN 'GROUP_CONTEXT_UNAVAILABLE'
   WHEN k.snapshot_id IS NULL THEN 'GROUP_CATALOG_UNAVAILABLE'
   WHEN (k.last_error_code IS NULL AND k.valid_until>clock_timestamp()) IS NOT TRUE THEN 'GROUP_CATALOG_STALE'
-  WHEN item.group_jid IS NULL OR (item.selected IS NOT TRUE AND NOT ${humanGroupIngressProof('$6')}) THEN 'GROUP_NOT_SELECTED'
+  WHEN item.group_jid IS NULL OR (item.selected IS NOT TRUE AND NOT ${ingress.sql}) THEN 'GROUP_NOT_SELECTED'
   WHEN (p.own_state='PRESENT_FROM_CATALOG' AND p.identity_fingerprint=k.identity_fingerprint
    AND p.source_snapshot_id=k.snapshot_id) IS NOT TRUE THEN 'GROUP_PARTICIPATION_UNVERIFIED'
   WHEN EXISTS(SELECT 1 FROM whatsapp_group_events e WHERE e.organization_id=c.organization_id AND e.channel_id=c.id
@@ -57,13 +62,14 @@ export async function readGroupCentralScopeBlocker(tx:GroupCentralQuery,input:{o
   LEFT JOIN chatwoot_destinations d ON d.organization_id=a.organization_id AND d.base_url=a.base_url
   LEFT JOIN LATERAL(SELECT * FROM whatsapp_group_webhook_operations o WHERE o.organization_id=c.organization_id AND o.channel_id=c.id
    ORDER BY (o.phase IN('PREPARED','DISPATCHED','UNKNOWN')) DESC,o.created_at DESC,o.id DESC LIMIT 1)w ON true
-  WHERE c.organization_id=$1 AND c.id=$2`,[input.organizationId,input.channelId,input.conversationId,input.integrationId,input.expectedWebhookBinding,input.incomingMessageId??null])).rows[0];
+  WHERE c.organization_id=$1 AND c.id=$2`,[input.organizationId,input.channelId,input.conversationId,input.integrationId,input.expectedWebhookBinding,...ingress.values])).rows[0];
  return row?.blocker??'GROUP_CONTEXT_UNAVAILABLE';
 }
 /** Runs within the caller's tenant transaction and channel lock. The expected
  * webhook binding is derived by the runtime from private server configuration. */
-export async function readGroupCentralSnapshot(tx:GroupCentralQuery,input:{organizationId:string;channelId:string;conversationId:string;expectedWebhookBinding:string|null;providerScope?:string;incomingMessageId?:string}):Promise<GroupCentralSnapshot|null>{
+export async function readGroupCentralSnapshot(tx:GroupCentralQuery,input:{organizationId:string;channelId:string;conversationId:string;expectedWebhookBinding:string|null;providerScope?:string;incomingMessageId?:string},humanGroupIngressOrganizations?:ReadonlySet<string>):Promise<GroupCentralSnapshot|null>{
  if(!input.expectedWebhookBinding)return null;
+ const ingress=incomingProof(input,humanGroupIngressOrganizations,'$5');
  const row=(await tx.query(`/* GROUP_CENTRAL_CURRENT_SCOPE */
   SELECT c.organization_id,c.id AS channel_id,c.instance_id,m.id AS conversation_id,m.group_jid,item.subject,
    x.id AS integration_id,x.inbox_id,a.account_id,a.credential_version,d.revision AS destination_revision,
@@ -77,7 +83,7 @@ export async function readGroupCentralSnapshot(tx:GroupCentralQuery,input:{organ
   JOIN chatwoot_connections x ON x.organization_id=c.organization_id AND x.channel_id=c.id
   JOIN chatwoot_accounts a ON a.organization_id=x.organization_id
   JOIN chatwoot_destinations d ON d.organization_id=a.organization_id AND d.base_url=a.base_url
-  CROSS JOIN LATERAL (SELECT ${humanGroupIngressProof('$5')} AS allowed) ingress
+  CROSS JOIN LATERAL (SELECT ${ingress.sql} AS allowed) ingress
   JOIN LATERAL(SELECT * FROM whatsapp_group_webhook_operations o WHERE o.organization_id=c.organization_id AND o.channel_id=c.id
    ORDER BY (o.phase IN('PREPARED','DISPATCHED','UNKNOWN')) DESC,o.created_at DESC,o.id DESC LIMIT 1)w ON true
   WHERE c.organization_id=$1 AND c.id=$2 AND m.id=$3 AND org.status='ACTIVE'
@@ -90,7 +96,7 @@ export async function readGroupCentralSnapshot(tx:GroupCentralQuery,input:{organ
    AND x.status='READY' AND a.status='READY' AND d.approval_status='APPROVED' AND x.inbox_id IS NOT NULL AND a.account_id IS NOT NULL
    AND chatwoot_channel_identity_ready(c.organization_id,c.id)
    AND w.phase='CONFIRMED' AND w.instance_id=i.id AND w.identity_revision=k.identity_revision AND w.identity_fingerprint=k.identity_fingerprint AND w.binding_fingerprint=$4
-  FOR SHARE OF c,i,m,k,item,p,x,a,d`,[input.organizationId,input.channelId,input.conversationId,input.expectedWebhookBinding,input.incomingMessageId??null])).rows[0];
+  FOR SHARE OF c,i,m,k,item,p,x,a,d`,[input.organizationId,input.channelId,input.conversationId,input.expectedWebhookBinding,...ingress.values])).rows[0];
  if(!row)return null;
  // Check time again after row locks: a catalog can expire while this statement waits.
  if(!(await tx.query('SELECT clock_timestamp()<$1::timestamptz AS current',[row.valid_until])).rows[0]?.current)return null;

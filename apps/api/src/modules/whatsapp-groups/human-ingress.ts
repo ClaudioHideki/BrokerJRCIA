@@ -1,4 +1,9 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
+import {z} from 'zod';
+
+export function humanGroupIngressOrganizations(value: string | undefined): ReadonlySet<string> {
+  return new Set(value?.trim() ? value.split(',').map(id => z.uuid().parse(id.trim()).toLowerCase()) : []);
+}
 
 // Called under the channel lock after the same number was observed before and after the provider read.
 // A successful onboarding can bind exactly once. Changing a number or destination never repins an old operation.

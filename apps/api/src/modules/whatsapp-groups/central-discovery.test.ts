@@ -102,6 +102,11 @@ it('does not publish a discovery when the captured engine binding no longer matc
  expect(await f.service.refreshDueForCentral(org)).toMatchObject({status:'FAILED'});
  expect(captureBinding).toHaveBeenCalledOnce();expect(assertBinding).toHaveBeenCalledOnce();expect(f.state.published).toBe(false);
 });
+it('publishes the legacy catalog without registering human group ingress when the tenant is not enabled',async()=>{
+ const f=fixture();
+ expect(await f.service.refreshDueForCentral(org)).toMatchObject({status:'CURRENT'});
+ expect(f.query.mock.calls.some(([sql])=>sql.includes('INSERT INTO whatsapp_group_ingress_policies'))).toBe(false);
+});
 it.each(['busy','recent'] as const)('does not contact the provider when the catalog is %s',async field=>{
  const f=fixture();f.state.exists=true;f.state[field]=true;expect(await f.service.refreshDueForCentral(org)).toEqual({processed:false});expect(f.groups).not.toHaveBeenCalled();
 });

@@ -34,7 +34,7 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
   await lockAttendanceChannel(t,job.organization_id,channel);
   const current=await readGroupCentralSnapshot(t,{organizationId:job.organization_id,channelId:channel,conversationId:conversation,
    expectedWebhookBinding:await currentGroupWebhookBinding(t,job.organization_id,channel,options.groupPolicy),...(providerScope===undefined?{}:{providerScope}),
-   ...(job.kind==='MIRROR_MESSAGE'&&job.message_id?{incomingMessageId:job.message_id}:{})});
+   ...(job.kind==='MIRROR_MESSAGE'&&job.message_id?{incomingMessageId:job.message_id}:{})},options.humanGroupIngressOrganizations);
   if(!current||current.scope.integrationId!==job.integration_id)throw fail();
   const lease=(await t.query(`SELECT id FROM integration_jobs WHERE organization_id=$1 AND id=$2 AND lease_token=$3 AND status='RUNNING' AND lease_expires_at>clock_timestamp() FOR UPDATE`,[job.organization_id,job.id,job.lease_token])).rowCount;
   if(!lease)throw new IntegrationError('INTEGRATION_LEASE_LOST',409);
@@ -62,7 +62,7 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
      // A later read explains the observed failure, never replaces the admission
      // guard or asserts that a configuration change made this job safe to replay.
      const blocker=options.groupPolicy?await tx(org,async t=>readGroupCentralScopeBlocker(t,{organizationId:org,channelId:message.channel_id,
-      conversationId:message.conversation_id,integrationId:job.integration_id,incomingMessageId:message.id,expectedWebhookBinding:await currentGroupWebhookBinding(t,org,message.channel_id,options.groupPolicy!)})).catch(()=>null):'GROUP_RUNTIME_POLICY_MISSING';
+      conversationId:message.conversation_id,integrationId:job.integration_id,incomingMessageId:message.id,expectedWebhookBinding:await currentGroupWebhookBinding(t,org,message.channel_id,options.groupPolicy!)},options.humanGroupIngressOrganizations)).catch(()=>null):'GROUP_RUNTIME_POLICY_MISSING';
      if(blocker)await hooks.progress(job,{groupScopeBlocker:blocker});
     }
     throw error;
