@@ -74,6 +74,11 @@ function assignee(meta: Record<string, unknown>): Assignee {
     ? { kind: 'EXTERNAL_BOT', id: actorId.data } : { kind: 'UNKNOWN' };
 }
 
+export function isChatwootAttendanceEventName(event: unknown) {
+  return event === 'message_created' || event === 'conversation_created' ||
+    event === 'conversation_updated' || event === 'conversation_status_changed';
+}
+
 /**
  * Classifies an already authenticated API Inbox callback. This is not signature verification or a dispatch authorization.
  * A pending event can never resume a session; reconciliation/revisions must decide whether any effect may run.
@@ -82,6 +87,7 @@ function assignee(meta: Record<string, unknown>): Assignee {
 export function classifyChatwootAttendanceEvent(raw: unknown, scope: ChatwootEventScope,
   echo?: PersistedBrokerEcho): ChatwootAttendanceEvent | null {
   const event = record(raw).event;
+  if (!isChatwootAttendanceEventName(event)) return null;
   if (event === 'message_created') {
     const message = messageSchema.parse(raw);
     requireScope(message.account.id, message.inbox.id, scope);
@@ -117,7 +123,6 @@ export function classifyChatwootAttendanceEvent(raw: unknown, scope: ChatwootEve
       ?humanOutboundIntent(contentAttributes,scope):undefined;
     return intent?{...human,outboundIntentId:intent}:human;
   }
-  if (event !== 'conversation_created' && event !== 'conversation_updated' && event !== 'conversation_status_changed') return null;
   const conversation = controlSchema.parse(raw);
   requireScope(conversation.account.id, conversation.inbox_id, scope);
   const meta = record(conversation.meta);

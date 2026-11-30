@@ -64,18 +64,24 @@ it('persists concurrent signed callbacks for two inboxes of the same account',as
     return buildApp({nodeEnv:'test',passwordVerifierInitializer:async()=>({verifyPasswordOrDummy:async()=>false}),
       integrations:{service,jwtSecret:'synthetic-callback-test-key-at-least-32',authenticateApiKey:async()=>null,resolveCurrentRole:async()=>null}});
   });
-  const submit=(index:number)=>{
+  const submit=(index:number,signingKey=secret,event='conversation_status_changed')=>{
     const inbox=inboxes[index]!;
-    const payload=JSON.stringify({event:'conversation_status_changed',id:101+index,account:{id:7},inbox_id:inbox.inbox,
+    const payload=JSON.stringify({event,id:101+index,account:{id:7},inbox_id:inbox.inbox,
       status:'pending',updated_at:1,meta:{assignee:null,assignee_type:null,team:null}});
     const timestamp=String(Math.floor(Date.now()/1000));
     return apps[index]!.inject({method:'POST',url:'/v1/integrations/chatwoot/'+inbox.integration+'/events',payload,
       headers:{'content-type':'application/json','x-chatwoot-timestamp':timestamp,
-        'x-chatwoot-signature':'sha256='+createHmac('sha256',secret).update(timestamp+'.'+payload).digest('hex')}}).then(result=>result.statusCode);
+        'x-chatwoot-signature':'sha256='+createHmac('sha256',signingKey).update(timestamp+'.'+payload).digest('hex')}}).then(result=>result.statusCode);
   };
   const requests:Promise<number>[]=[];
   try{
     await Promise.all(apps.map(app=>app.ready()));
+    expect(await submit(0,'synthetic-invalid-key')).toBe(401);
+    expect(await submit(0,secret,'contact_updated')).toBe(200);
+    expect(stages[0]!.atInsert).toBe(false);
+    const earlyEvidence=await pool.query(`SELECT count(*)::int AS verified FROM chatwoot_connection_health
+      WHERE organization_id=$1 AND callback_verified_at IS NOT NULL`,[tenant.org]);
+    expect(earlyEvidence.rows[0]!.verified).toBe(0);
     requests.push(submit(0));
     await expect.poll(()=>stages[0]!.atInsert,{timeout:5000}).toBe(true);
     requests.push(submit(1));
@@ -85,13 +91,16 @@ it('persists concurrent signed callbacks for two inboxes of the same account',as
       (await pool.query('SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS blocked',[stages[0]!.pid,stages[1]!.pid])).rows[0]!.blocked),{timeout:5000}).toBe(true);
     stages[0]!.release.resolve();
     expect({responses:await Promise.all(requests),blockedWrites}).toEqual({responses:[200,200],blockedWrites:[]});
+    expect(await submit(0)).toBe(200); // a repeated signed event must reuse the original observation
     const evidence=await pool.query(`SELECT
+      (SELECT count(*)::int FROM chatwoot_attendance_observations WHERE organization_id=$1) AS observations,
       (SELECT count(DISTINCT inbox_id)::int FROM chatwoot_attendance_observations WHERE organization_id=$1) AS observed,
       (SELECT count(*)::int FROM chatwoot_connection_health WHERE organization_id=$1 AND callback_verified_at IS NOT NULL
         AND callback_destination_revision=1 AND callback_credential_version=1) AS verified,
       (SELECT capabilities->'observations'->'signedCallback' FROM chatwoot_accounts WHERE organization_id=$1) AS signed,
+      (SELECT count(*)::int FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY') AS replies,
       (SELECT count(*)::int FROM messaging_outbox WHERE organization_id=$1) AS outgoing`,[tenant.org]);
-    expect(evidence.rows).toEqual([{observed:2,verified:2,signed:true,outgoing:0}]);
+    expect(evidence.rows).toEqual([{observations:2,observed:2,verified:2,signed:true,replies:0,outgoing:0}]);
   }finally{
     for(const stage of stages)stage.release.resolve();
     await Promise.allSettled(requests);

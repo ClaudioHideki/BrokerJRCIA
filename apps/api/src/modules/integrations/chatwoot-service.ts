@@ -737,7 +737,7 @@ export function createChatwootService(options: ChatwootOptions) {
         }
         if(!a.destination)throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
         const observation=await recordChatwootAttendanceEvent(t,{organizationId:org,channelId:c.channel_id,integrationId:id,
-          destinationRevision:a.destination.revision,credentialRevision:a.credential_version,accountId:Number(a.account_id),inboxId:Number(c.inbox_id)},payload,guardDirectSource(options,id));
+          destinationRevision:a.destination.revision,credentialRevision:a.credential_version,accountId:Number(a.account_id),inboxId:Number(c.inbox_id)},payload,guardDirectSource(options,id),{willObserveSignedCallback:true});
         if(!observation.observationId)return;
         await observeChatwootCapabilities(t, a, { signedCallback: true });
         await t.query(`INSERT INTO chatwoot_connection_health(organization_id,integration_id,channel_id,callback_verified_at,callback_destination_revision,callback_credential_version)

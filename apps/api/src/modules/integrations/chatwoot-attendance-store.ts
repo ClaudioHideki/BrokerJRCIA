@@ -11,7 +11,7 @@ import {currentPhysicalCycle} from '../attendance/conversation-cycle-fence.js';
 import { isExpectedHandoffOpening } from '../attendance/handoff-expected-control.js';
 import { isExpectedResumeControl } from '../attendance/resume-expected-control.js';
 import { IntegrationError } from './integration-error.js';
-import { classifyChatwootAttendanceEvent, type ChatwootAttendanceEvent } from './chatwoot-attendance-events.js';
+import { classifyChatwootAttendanceEvent, isChatwootAttendanceEventName, type ChatwootAttendanceEvent } from './chatwoot-attendance-events.js';
 import { parseChatwootReply } from './chatwoot-events.js';
 import {candidateConversationEffect,recordEffectControlStep} from '../automations/conversation-effect-proof.js';
 
@@ -33,12 +33,15 @@ export async function classificationScope(tx:TenantTransaction,s:ChatwootObserva
  return {...s,...(own?{brokerBotId:Number(own.bot_id)}:{})};
 }
 
-async function lockScope(tx:TenantTransaction,s:ChatwootObservationScope) {
+async function lockScope(tx:TenantTransaction,s:ChatwootObservationScope,willUpdateAccount=false) {
   await lockAttendanceChannel(tx,s.organizationId,s.channelId);
+  // The signed callback updates capabilities in this transaction. Take its final
+  // account lock now so callbacks from different inboxes never promote two readers.
+  const contextLocks=willUpdateAccount?'FOR SHARE OF c,d FOR NO KEY UPDATE OF a':'FOR SHARE OF c,a,d';
   const current=(await tx.query<{channel_id:string;revision:number;account_id:string;inbox_id:string;credential_version:number}>(`
     SELECT c.channel_id,d.revision,a.account_id,c.inbox_id,a.credential_version FROM chatwoot_connections c
     JOIN chatwoot_accounts a ON a.organization_id=c.organization_id JOIN chatwoot_destinations d ON d.organization_id=a.organization_id AND d.base_url=a.base_url
-    WHERE c.organization_id=$1 AND c.id=$2 FOR SHARE OF c,a,d`,[s.organizationId,s.integrationId])).rows[0];
+    WHERE c.organization_id=$1 AND c.id=$2 ${contextLocks}`,[s.organizationId,s.integrationId])).rows[0];
   if(!current || current.channel_id!==s.channelId || current.revision!==s.destinationRevision || Number(current.account_id)!==s.accountId ||
     Number(current.inbox_id)!==s.inboxId || current.credential_version!==s.credentialRevision)throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
 }
@@ -106,9 +109,10 @@ async function applyObservation(tx:TenantTransaction,s:ChatwootObservationScope,
 }
 
 /** Authenticated callback admission: no network and no dependency on transport queue progress. */
-export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:ChatwootObservationScope,raw:unknown,guardDirectSource=false) {
-  await lockScope(tx,s);
+export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:ChatwootObservationScope,raw:unknown,guardDirectSource=false,
+  options:{willObserveSignedCallback?:boolean}={}) {
   let original=record(raw);
+  await lockScope(tx,s,options.willObserveSignedCallback===true && isChatwootAttendanceEventName(original.event));
   if(guardDirectSource && original.event==='message_created'){
     original={...original};
     for(const field of ['content_attributes','additional_attributes']){
