@@ -27,6 +27,19 @@ interface UpgradeTarget {
   connectionString: string;
   database: string;
   organizationId: string;
+  sharedInventory?: { count: number; sha256: string };
+}
+
+export function sharedInventoryForMode(mode: string | undefined, env: NodeJS.ProcessEnv): UpgradeTarget['sharedInventory'] {
+  if (mode === '--check' || mode === '--apply') return undefined;
+  if (mode !== '--check-shared' && mode !== '--apply-shared') throw new Error('UPGRADE_INPUT_REQUIRED');
+  const rawCount = env.UPGRADE_ORGANIZATION_COUNT ?? '';
+  const count = Number(rawCount);
+  const sha256 = env.UPGRADE_INVENTORY_SHA256 ?? '';
+  if (!/^[1-9][0-9]*$/.test(rawCount) || !Number.isSafeInteger(count) || count < 2 || !/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error('UPGRADE_INVENTORY_APPROVAL_REQUIRED');
+  }
+  return { count, sha256 };
 }
 
 export async function upgrade0098(target: UpgradeTarget, options: { apply: false } | { apply: true; approved: string[] }) {
@@ -47,7 +60,7 @@ export async function upgrade0098(target: UpgradeTarget, options: { apply: false
       await client.query('LOCK TABLE drizzle.__drizzle_migrations IN SHARE ROW EXCLUSIVE MODE NOWAIT');
     }
     // FORCE RLS also applies to the owner. Prove that the migrator can enumerate all organizations
-    // before concluding that the database belongs to just the authorized organization.
+    // before comparing the authorized inventory. No tenant identifiers leave the database.
     const visibility = await client.query(`SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_policy
       WHERE polrelid='public.organizations'::regclass AND polname='organizations_migrator_integrity'
       AND 'jrc_migrator'::regrole::oid = ANY(polroles) AND polpermissive AND polcmd IN ('*','r')
@@ -55,7 +68,12 @@ export async function upgrade0098(target: UpgradeTarget, options: { apply: false
       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='public.organizations'::regclass
         AND NOT polpermissive AND polcmd IN ('*','r')) AS complete`);
     if (visibility.rows[0]?.complete !== true) throw new Error('UPGRADE_TENANT_INVENTORY_UNVERIFIED');
-    const scope = await client.query('SELECT count(*) = 1 AND bool_and(id = $1::uuid) AS matched FROM public.organizations', [target.organizationId]);
+    const inventory = target.sharedInventory;
+    const scope = inventory
+      ? await client.query(`SELECT count(*) = $2::bigint AND bool_or(id = $1::uuid)
+          AND encode(sha256(convert_to(string_agg(id::text, ',' ORDER BY id), 'UTF8')), 'hex') = $3 AS matched
+          FROM public.organizations`, [target.organizationId, inventory.count, inventory.sha256])
+      : await client.query('SELECT count(*) = 1 AND bool_and(id = $1::uuid) AS matched FROM public.organizations', [target.organizationId]);
     if (scope.rows[0]?.matched !== true) throw new Error('UPGRADE_ORGANIZATION_MISMATCH');
     const journal = await client.query<{hash: string; created_at: string}>('SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at');
     const state = plan0098(expected, journal.rows.map(row => ({hash: row.hash, createdAt: Number(row.created_at)})), options.apply ? options.approved : hashes);
@@ -82,12 +100,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const args = process.argv.slice(2);
     const mode = args[0];
     const { MIGRATION_DATABASE_URL: connectionString, UPGRADE_DATABASE: database, UPGRADE_ORGANIZATION_ID: organizationId } = process.env;
-    if (args.length !== 1 || (mode !== '--check' && mode !== '--apply') || !connectionString || !database || !organizationId) {
+    if (args.length !== 1 || !connectionString || !database || !organizationId) {
       throw new Error('UPGRADE_INPUT_REQUIRED');
     }
-    const options = mode === '--check' ? { apply: false as const } : { apply: true as const,
+    const sharedInventory = sharedInventoryForMode(mode, process.env);
+    const options = mode === '--check' || mode === '--check-shared' ? { apply: false as const } : { apply: true as const,
       approved: [process.env.APPROVED_0097_SHA256 ?? '', process.env.APPROVED_0098_SHA256 ?? ''] };
-    console.log(JSON.stringify(await upgrade0098({connectionString, database, organizationId}, options)));
+    console.log(JSON.stringify(await upgrade0098({connectionString, database, organizationId, ...(sharedInventory ? {sharedInventory} : {})}, options)));
   } catch (error) {
     const pgCode = (error as {code?: string})?.code;
     const diagnostic = error instanceof Error && /^UPGRADE_[A-Z_]+$/.test(error.message) ? error.message :

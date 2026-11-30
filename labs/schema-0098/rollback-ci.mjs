@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { upgrade0098 } from '../../apps/api/dist/db/upgrade-0098.js';
+import { createEvolutionFleetRuntime } from '../../apps/api/dist/modules/evolution-fleet/runtime.js';
+import { createMessagingWorker as createCandidateWorker } from '../../apps/api/dist/modules/messaging/worker.js';
+import { createPostgresMessagingRepository as createCandidateRepository } from '../../apps/api/dist/modules/messaging/repository.js';
 import { runMigrations } from '../../legacy/apps/api/dist/db/migrate.js';
 import { RUNTIME_SCHEMA_BASELINE } from '../../legacy/apps/api/dist/db/runtime-schema.js';
 import { startServer } from '../../legacy/apps/api/dist/server.js';
@@ -22,6 +25,7 @@ assert.equal(RUNTIME_SCHEMA_BASELINE, '0096_chatwoot_live_claim_streak');
 const database = 'lab_schema_0098';
 const urlFor = role => `postgresql://${role}@127.0.0.1:5432/${database}`;
 const org = randomUUID();
+const otherOrganizations = Array.from({length: 4}, () => randomUUID());
 const target = { connectionString: urlFor('lab_ci'), database, organizationId: org };
 const admin = new Pool({ connectionString: target.connectionString });
 const pool = new Pool({ connectionString: urlFor('jrc_app') });
@@ -54,23 +58,38 @@ async function prepareUpgrade() {
   const apply = { apply: true, approved: check.hashes };
   await assert.rejects(upgrade0098({ ...target, database: 'wrong' }, apply), /UPGRADE_DATABASE_MISMATCH/);
   await assert.rejects(upgrade0098({...target, organizationId: randomUUID()}, apply), /UPGRADE_ORGANIZATION_MISMATCH/);
+  for (const [index, id] of otherOrganizations.entries()) await createFixtureOrganization(id, 'schema-compat-' + index);
+  const ids = [org, ...otherOrganizations];
+  const inventoryHash = members => createHash('sha256').update([...members].sort().join(',')).digest('hex');
+  const sharedInventory = { count: ids.length, sha256: inventoryHash(ids) };
+  const shared = { ...target, sharedInventory };
+  await assert.rejects(upgrade0098(target, apply), /UPGRADE_ORGANIZATION_MISMATCH/);
+  assert.equal((await upgrade0098(shared, { apply: false })).state, 'PENDING');
+  await assert.rejects(upgrade0098({ ...shared, organizationId: randomUUID() }, apply), /UPGRADE_ORGANIZATION_MISMATCH/);
+  await assert.rejects(upgrade0098({ ...shared, sharedInventory: { ...sharedInventory, count: 4 } }, apply), /UPGRADE_ORGANIZATION_MISMATCH/);
+  const substituted = { ...sharedInventory, sha256: inventoryHash([org, ...otherOrganizations.slice(1), randomUUID()]) };
+  await assert.rejects(upgrade0098({ ...shared, sharedInventory: substituted }, apply), /UPGRADE_ORGANIZATION_MISMATCH/);
   const writer = await admin.connect();
   try {
+    await writer.query('BEGIN; LOCK TABLE public.organizations IN ROW EXCLUSIVE MODE');
+    await assert.rejects(upgrade0098(shared, apply), { code: '55P03' });
+    await writer.query('ROLLBACK');
     // A conflict on the second migration must roll back the first migration and both journal entries.
     await writer.query('BEGIN; LOCK TABLE public.whatsapp_group_catalogs IN ROW EXCLUSIVE MODE');
-    await assert.rejects(upgrade0098(target, apply), { code: '55P03' });
+    await assert.rejects(upgrade0098(shared, apply), { code: '55P03' });
     const before = await admin.query("SELECT count(*)::int AS count,to_regclass('public.qr_dispatch_evidence')::text AS evidence FROM drizzle.__drizzle_migrations");
     assert.deepEqual(before.rows[0], { count: 96, evidence: null });
   } finally {
     await writer.query('ROLLBACK');
     writer.release();
   }
-  assert.equal((await upgrade0098(target, apply)).state, 'CURRENT');
-  assert.equal((await upgrade0098(target, apply)).state, 'CURRENT');
+  assert.equal((await upgrade0098(shared, apply)).state, 'CURRENT');
+  assert.equal((await upgrade0098(shared, apply)).state, 'CURRENT');
   assert.equal((await admin.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations')).rows[0].count, 98);
+  console.log('Shared 0096 -> 0098: five exact tenants; substituted tenant/count/target rejected; busy inventory and 0098 parent rejected; 0097 rolled back on conflict; second apply idempotent.');
 }
 
-async function seedConversation(instanceKey) {
+async function seedConversation(instanceKey, org) {
   const channel = await transact(org, async tx => {
     await tx.query("INSERT INTO provider_accounts(organization_id,provider,name) VALUES($1,'BAILEYS','fixture') ON CONFLICT (organization_id,provider) DO NOTHING", [org]);
     const provider = (await tx.query("SELECT id FROM provider_accounts WHERE organization_id=$1 AND provider='BAILEYS'", [org])).rows[0].id;
@@ -95,29 +114,42 @@ async function seedConversation(instanceKey) {
   return { channelId: channel.id, conversationId: incoming.rows[0].conversation_id };
 }
 
-async function legacyTraffic() {
-  const { channelId, conversationId } = await seedConversation('schema-compat-synthetic');
-  const repository = createPostgresMessagingRepository();
-  await transact(org, tx => repository.enqueueOutgoing(tx, {id:randomUUID(),organizationId:org,channelId,
+async function verifyTraffic(tenant, runtimeVersion) {
+  const instanceKey = 'ci-' + runtimeVersion + '-' + tenant;
+  const providerKey = instanceKey + '-out';
+  const { channelId, conversationId } = await seedConversation(instanceKey, tenant);
+  const legacy = runtimeVersion === 'legacy';
+  const repository = legacy ? createPostgresMessagingRepository() : createCandidateRepository();
+  await transact(tenant, tx => repository.enqueueOutgoing(tx, {id:randomUUID(),organizationId:tenant,channelId,
     conversationId,source:'OPERATOR',content:{type:'TEXT',text:'synthetic reply'},
-    idempotencyKey:'ci-0098-out',bodyHash:'ci-0098-out-hash',policy:{requireOptIn:false}}));
+    idempotencyKey:providerKey,bodyHash:'ci-0098-out-hash',policy:{requireOptIn:false}}));
   let calls = 0;
   const unexpected = async () => { throw new Error('unexpected transport'); };
-  const worker = createMessagingWorker({repository,transact,resolveMetaClient:unexpected,resolveTypebotClient:unexpected,
-    resolveQrClient:async () => ({sendTemplate:unexpected,listTemplates:unexpected,sendText:async (_recipient, text) => {
+  const client = {sendTemplate:unexpected,listTemplates:unexpected,sendText:async (_recipient, text) => {
       assert.equal(text, 'synthetic reply');
       calls++;
-      return { upstreamMessageId:'ci-0098-out' };
-    }})});
-  await worker.runOnce(org);
-  await worker.runOnce(org);
+      return { upstreamMessageId:providerKey };
+    }};
+  const fleet = legacy ? undefined : createEvolutionFleetRuntime({ ...fixtureEnvironment, QR_DISPATCH_TRACE_ORGANIZATIONS:org },
+    transact,{factories:{messaging:()=>client}});
+  const buildWorker = legacy ? createMessagingWorker : createCandidateWorker;
+  const worker = buildWorker({repository,transact,resolveMetaClient:unexpected,resolveTypebotClient:unexpected,
+    resolveQrClient:async (_channel, claim) => fleet ? fleet.messaging(tenant,instanceKey,{
+      kind:'QR_DISPATCH',messageId:claim.message.id,leaseToken:claim.leaseToken,
+    }) : client});
+  await worker.runOnce(tenant);
+  await worker.runOnce(tenant);
   assert.equal(calls, 1);
-  const outgoing = await transact(org, tx => tx.query("SELECT state,upstream_message_id FROM messaging_messages WHERE organization_id=$1 AND channel_id=$2 AND direction='OUTGOING'", [org, channelId]));
-  assert.deepEqual(outgoing.rows, [{ state:'SENT',upstream_message_id:'ci-0098-out' }]);
+  const outgoing = await transact(tenant, tx => tx.query("SELECT state,upstream_message_id FROM messaging_messages WHERE organization_id=$1 AND channel_id=$2 AND direction='OUTGOING'", [tenant, channelId]));
+  assert.deepEqual(outgoing.rows, [{ state:'SENT',upstream_message_id:providerKey }]);
+  if (!legacy) {
+    const attempt = await transact(tenant, tx => tx.query('SELECT state,physical_dispatch,physical_response_key FROM qr_traced_dispatch_attempts WHERE organization_id=$1 AND channel_id=$2', [tenant, channelId]));
+    assert.deepEqual(attempt.rows, [{state:'CONFIRMED',physical_dispatch:null,physical_response_key:null}]);
+  }
 }
 
 async function crashThenRollback() {
-  const { channelId, conversationId } = await seedConversation('schema-crash-synthetic');
+  const { channelId, conversationId } = await seedConversation('schema-crash-synthetic', org);
   const repository = createPostgresMessagingRepository();
   const messageId = randomUUID();
   const content = 'Synthetic interrupted reply';
@@ -187,10 +219,11 @@ try {
   assert.equal((await fetch('http://127.0.0.1:3117/ready')).status, 200);
   await runMessagingWorker(fixtureEnvironment);
   assert.equal((await admin.query("SELECT count(*)::int AS count FROM operational_heartbeats WHERE organization_id=$1 AND component='MESSAGING_WORKER'", [org])).rows[0].count, 1);
-  await legacyTraffic();
-  await createFixtureOrganization(randomUUID(), 'schema-compat-b');
+  for (const id of otherOrganizations) await verifyTraffic(id, 'candidate');
+  for (const id of [org, ...otherOrganizations]) await verifyTraffic(id, 'legacy');
   await assert.rejects(upgrade0098(target, { apply:false }), /UPGRADE_ORGANIZATION_MISMATCH/);
-  console.log('0098 rollback compatibility: legacy readiness 200, worker heartbeat, one inbound and one synthetic outbound.');
+  console.log('0098 rollback compatibility: legacy readiness 200, worker heartbeat, one inbound and one synthetic outbound per tenant in all five tenants.');
+  console.log('0097 opt-in isolation: current worker sent once via the prior path for each of the four unlisted tenants; new traces=0.');
 } finally {
   if (server) await server.close();
   await pool.end();
