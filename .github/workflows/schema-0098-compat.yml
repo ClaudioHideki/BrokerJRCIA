@@ -1,0 +1,57 @@
+name: Schema 0098 legacy runtime compatibility
+on:
+  push:
+    branches:
+      - codex/whatsapp-delivery-reliability-20261116
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  legacy-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        revision:
+          - c2d042e9a464713a744de536b55496c4ec338800
+          - 2aff69df075ebc8bee84b858526588cff8ab9ada
+    services:
+      postgres:
+        image: postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+        env:
+          POSTGRES_DB: lab_schema_0098
+          POSTGRES_USER: lab_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U lab_ci -d lab_schema_0098"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4.0-alpine@sha256:c35af3bbcef51a62c8bae5a9a563c6f1b60d7ebaea4cb5a3ccbcc157580ae098
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -b --pretty false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.revision }}
+          path: legacy
+          persist-credentials: false
+      - run: npm ci
+        working-directory: legacy
+      - run: npx tsc -b --pretty false
+        working-directory: legacy
+      - name: Upgrade a disposable 0096 database and start the legacy runtime over 0098
+        run: node labs/schema-0098/rollback-ci.mjs
