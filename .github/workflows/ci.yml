@@ -191,3 +191,26 @@ jobs:
 
       - name: Check patch whitespace
         run: git diff --check
+
+  schema-0098-compat:
+    if: github.repository == 'ClaudioHideki/BrokerJRCIA' && github.ref == 'refs/heads/codex/grupos-entrada-por-numero'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/schema-0098-compat.yml
+
+  publish-human-inbox-candidate:
+    needs: [verify, schema-0098-compat]
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'ClaudioHideki/BrokerJRCIA' &&
+      github.ref == 'refs/heads/codex/grupos-entrada-por-numero' &&
+      startsWith(github.event.head_commit.message, '[release-grupo-jrc] ')
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/images.yml
+    with:
+      publish: true
+      include_recovery: false
+      component: all

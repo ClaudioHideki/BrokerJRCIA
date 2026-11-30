@@ -4,9 +4,26 @@ import { describe, expect, it } from 'vitest';
 const text = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
 describe('release hardening', () => {
-  it.each(['.github/workflows/ci.yml', '.github/workflows/images.yml'])('%s pins actions and service images', async path => {
+  it('publishes the Grupo candidate from the CI commit only after verification and explicit release intent', async () => {
+    const workflow = await text('.github/workflows/ci.yml');
+    const job = workflow.split('\n  publish-human-inbox-candidate:')[1];
+    expect(job).toBeDefined();
+    expect(job).toContain('needs: [verify, schema-0098-compat]');
+    expect(workflow).toContain('uses: ./.github/workflows/schema-0098-compat.yml');
+    expect(job).toContain("github.event_name == 'push'");
+    expect(job).toContain("github.repository == 'ClaudioHideki/BrokerJRCIA'");
+    expect(job).toContain("github.ref == 'refs/heads/codex/grupos-entrada-por-numero'");
+    expect(job).toContain("startsWith(github.event.head_commit.message, '[release-grupo-jrc] ')");
+    expect(job).toContain('uses: ./.github/workflows/images.yml');
+    expect(job).toContain('include_recovery: false');
+  });
+
+  it.each(['.github/workflows/ci.yml', '.github/workflows/images.yml', '.github/workflows/schema-0098-compat.yml'])('%s pins actions and service images', async path => {
     const source = await text(path);
     for (const line of source.split(/\r?\n/).filter(line => /\buses:\s*/.test(line))) {
+      // Local reusable workflows run from the caller's exact commit.
+      const localWorkflows = ['uses: ./.github/workflows/images.yml', 'uses: ./.github/workflows/schema-0098-compat.yml'];
+      if (path === '.github/workflows/ci.yml' && localWorkflows.includes(line.trim())) continue;
       expect(line, `movable action reference in ${path}`).toMatch(/uses:\s*[^@\s]+@[a-f0-9]{40}(?:\s*#.*)?$/);
     }
     for (const line of source.split(/\r?\n/).filter(line => /^\s+image:\s*(?:postgres|redis):/.test(line))) {

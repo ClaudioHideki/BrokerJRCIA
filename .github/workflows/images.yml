@@ -1,5 +1,16 @@
 name: Build reviewed SaaS images
 on:
+  workflow_call:
+    inputs:
+      publish:
+        required: true
+        type: boolean
+      include_recovery:
+        required: true
+        type: boolean
+      component:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       publish:
