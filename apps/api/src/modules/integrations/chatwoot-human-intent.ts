@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { hasBrokerMirrorMarker,railsDeleted } from './direct-source-policy.js';
 import { IntegrationError } from './integration-error.js';
@@ -11,10 +12,33 @@ const historical = (attributes: Record<string, unknown>) => attributes.jrc_broke
 export const humanReplyResumeScopesSchema = z.array(z.strictObject({
   integrationId: z.uuid().transform(value=>value.toLowerCase()),
   activeAfter: z.iso.datetime(),
-  pendingMessageIds: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).max(10).default([]),
+  pendingJobIds: z.array(z.uuid().transform(value=>value.toLowerCase())).max(10).default([]),
 })).max(50).refine(scopes=>new Set(scopes.map(scope=>scope.integrationId)).size===scopes.length,
   'Configure only one reply resume scope per inbox integration');
 export type HumanReplyResumeScopes = z.infer<typeof humanReplyResumeScopesSchema>;
+
+export function humanReplyRecipientFingerprint(recipient:{contactId:number;sourceId:string;phone:string}):string {
+  return createHash('sha256').update(JSON.stringify([recipient.contactId,recipient.sourceId,recipient.phone])).digest('hex');
+}
+
+/** Stable identity of the authorized message and its stored attachment paths. */
+export function humanReplyMediaFingerprint(raw:unknown):string {
+  const m=record(raw),attrs=record(m.content_attributes),additional=record(m.additional_attributes),sender=record(m.sender);
+  const intent=intentSchema.safeParse(attrs.jrc_broker_outbound);
+  if(!intent.success||m.source_id!==null||m.private!==false||![1,'outgoing'].includes(m.message_type as number|string)||sender.type!=='user'||
+    hasBrokerMirrorMarker(attrs)||railsDeleted(attrs)||railsDeleted(additional)||historical(attrs)||historical(additional)||
+    attrs.automation_rule_id!=null||additional.campaign_id!=null||intent.data.inbox_id!==m.inbox_id)
+    throw new IntegrationError('CHATWOOT_HUMAN_INTENT_NOT_PROVEN',409);
+  const attachments=(Array.isArray(m.attachments)?m.attachments:[]).map(value=>{
+    const a=record(value),parsed=z.url().safeParse(a.data_url);
+    if(!parsed.success)throw new IntegrationError('CHATWOOT_HUMAN_INTENT_NOT_PROVEN',409);
+    const url=new URL(parsed.data);
+    if(!url.pathname.startsWith('/rails/active_storage/blobs/'))throw new IntegrationError('CHATWOOT_HUMAN_INTENT_NOT_PROVEN',409);
+    return [a.id,a.file_type,url.origin,url.pathname,a.file_size];
+  });
+  return createHash('sha256').update(JSON.stringify([m.id,m.account_id,m.inbox_id,m.conversation_id,
+    m.message_type,m.private,m.content,m.source_id,sender.id,sender.type,intent.data,attachments])).digest('hex');
+}
 
 /** A hint from an authenticated callback, never dispatch authority by itself. */
 export function humanOutboundIntent(attributes: unknown, scope: {integrationId:string;inboxId:number}): string | undefined {

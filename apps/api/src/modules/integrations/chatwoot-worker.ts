@@ -34,7 +34,7 @@ import type { ChatwootAttendanceEvent } from './chatwoot-attendance-events.js';
 import {mayStartIndependentHumanCycle,preparePhysicalConversationCycle} from './chatwoot-conversation-cycle.js';
 import {canonicalCampaignRecipient,requireCampaignIntent,verifyCanonicalCampaignMessage} from './chatwoot-campaign-authority.js';
 import {guardDirectSource,hasBrokerMirrorMarker,railsDeleted} from './direct-source-policy.js';
-import {humanReplyResumeScopesSchema,requireCanonicalHumanIntent} from './chatwoot-human-intent.js';
+import {humanReplyMediaFingerprint,humanReplyRecipientFingerprint,humanReplyResumeScopesSchema,requireCanonicalHumanIntent} from './chatwoot-human-intent.js';
 import {lockChatwootDestination} from './chatwoot-destination.js';
 import {assertChatwootMirrorContext} from './chatwoot-mirror-context.js';
 import {LIVE_INGRESS_PROTOCOL,liveIngressLookup,liveIngressProofSchema,type LiveIngressProof} from './chatwoot-live-ingress.js';
@@ -150,10 +150,10 @@ export function createChatwootWorker(options: ChatwootOptions) {
     repo = createPostgresMessagingRepository(),
     tx = options.transact;
   const replyResumeScopes=humanReplyResumeScopesSchema.parse(options.humanReplyResumeScopes??[]);
-  // Only parsed UUIDs, timestamps and integer IDs enter this SQL expression.
+  // Only parsed UUIDs and timestamps enter this SQL expression.
   const scopedReplyResume=replyResumeScopes.map(scope=>`(j.integration_id='${scope.integrationId}'::uuid AND
     (j.created_at>=to_timestamp(${Date.parse(scope.activeAfter)/1000}) OR
-      j.payload->>'messageId' IN (${scope.pendingMessageIds.map(id=>`'${id}'`).join(',')||'NULL'})))`).join(' OR ')||'false';
+      j.id IN (${scope.pendingJobIds.map(id=>`'${id}'::uuid`).join(',')||'NULL'})))`).join(' OR ')||'false';
   // An uncertain mirror must fence its contact, including later physical cycles,
   // without stopping inbound mirrors for unrelated contacts. Only a separately
   // authenticated campaign or canonical durable human intent with an exact
@@ -609,11 +609,15 @@ export function createChatwootWorker(options: ChatwootOptions) {
         AND old.payload->'directEvolutionReceipt'->>'origin'=a.base_url LIMIT 1`,
       [job.organization_id,job.integration_id,String(job.payload.messageId)]));
     if(closed.rowCount)throw new IntegrationError('CHATWOOT_DIRECT_SOURCE_REVIEW',409);
-    const resumeScope=job.payload.attendanceKind==='HUMAN_PUBLIC'&&typeof job.payload.outboundIntentId==='string'
+    const configured=job.payload.attendanceKind==='HUMAN_PUBLIC'&&typeof job.payload.outboundIntentId==='string'
       ? replyResumeScopes.find(scope=>scope.integrationId===job.integration_id&&(
-        job.created_at.getTime()>=Date.parse(scope.activeAfter)||scope.pendingMessageIds.includes(Number(job.payload.messageId))))
+        job.created_at.getTime()>=Date.parse(scope.activeAfter)||scope.pendingJobIds.includes(job.id)))
       : undefined;
-    const approvedPending=resumeScope?.pendingMessageIds.includes(Number(job.payload.messageId));
+    const resumeScope=configured&&await tx(job.organization_id,async t=>(await t.query(`SELECT 1
+      FROM chatwoot_conversations map JOIN messaging_conversations v ON (v.organization_id,v.id)=(map.organization_id,map.conversation_id)
+      WHERE map.organization_id=$1 AND map.integration_id=$2 AND map.remote_conversation_id=$3 AND v.recipient_kind='INDIVIDUAL'`,
+      [job.organization_id,job.integration_id,job.payload.conversationId])).rowCount)?configured:undefined;
+    const approvedPending=resumeScope?.pendingJobIds.includes(job.id);
     let verifyDirectSourceScope: ((t:TenantTransaction)=>Promise<void>) | undefined;
     let guardedCanonical: Awaited<ReturnType<ReturnType<typeof env.client>['canonicalMessage']>> | undefined;
     if(resumeScope||guardDirectSource(options,job.integration_id)){
@@ -708,7 +712,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       | undefined;
     let remoteSource: string | undefined;
     let canonical:Awaited<ReturnType<ReturnType<typeof env.client>['attendanceConversation']>>|undefined;
-    if (!binding.mapped||data.campaignIntentId) {
+    if (!binding.mapped||data.campaignIntentId||resumeScope) {
       if (
         !binding.account ||
         !binding.connection?.inbox_id ||
@@ -735,12 +739,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
         contact.phone_number !== remote.meta.sender.phone_number
       )
         throw new IntegrationError("CHATWOOT_BINDING_MISMATCH");
-      remoteSource = data.campaignIntentId||data.newCycleAdmission
+      remoteSource = data.campaignIntentId||data.newCycleAdmission||resumeScope
         ? canonicalCampaignRecipient(remote,contact,{accountId:Number(binding.account.account_id),inboxId:Number(binding.connection.inbox_id),conversationId:data.conversationId},data.campaignIntentId?'CAMPAIGN_RECIPIENT_CHANGED':'CHATWOOT_BINDING_MISMATCH').sourceId
         : contact.contact_inboxes.find((i) => i.inbox.id === remote!.inbox_id)?.source_id;
       if (!remoteSource)
         throw new IntegrationError("CHATWOOT_CONVERSATION_NOT_BOUND");
-      if(data.attendanceObservationId&&!data.campaignIntentId)canonical=await client.attendanceConversation(Number(binding.account.account_id),data.conversationId);
+      if(!binding.mapped&&data.attendanceObservationId&&!data.campaignIntentId)canonical=await client.attendanceConversation(Number(binding.account.account_id),data.conversationId);
     }
     await tx(job.organization_id, async (t) => {
       if(verifyDirectSourceScope)await verifyDirectSourceScope(t);
@@ -784,6 +788,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           [job.organization_id, job.integration_id, data.conversationId],
         )
       ).rows[0];
+      if(!map&&resumeScope)throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
       if (!map && remote && remoteSource) {
         if(data.newCycleAdmission){
           const observed=await t.query<{sender_id:string;created_at:Date}>(`SELECT o.event->>'senderId' AS sender_id,o.created_at FROM integration_jobs j
@@ -843,6 +848,16 @@ export function createChatwootWorker(options: ChatwootOptions) {
       }
       if (!map)
         throw new IntegrationError("CHATWOOT_CONVERSATION_NOT_BOUND", 409);
+      if(resumeScope){
+        const recipient=await t.query(`SELECT 1 FROM chatwoot_conversations m
+          JOIN messaging_conversations v ON (v.organization_id,v.id)=(m.organization_id,m.conversation_id)
+          JOIN messaging_contacts ct ON (ct.organization_id,ct.id)=(v.organization_id,v.contact_id)
+          WHERE m.organization_id=$1 AND m.integration_id=$2 AND m.conversation_id=$3 AND m.remote_conversation_id=$4
+            AND m.contact_id=$5 AND m.source_id=$6 AND v.channel_id=$7 AND v.recipient_kind='INDIVIDUAL' AND ct.external_id=$8`,
+          [job.organization_id,job.integration_id,map.conversation_id,data.conversationId,remote?.meta.sender.id,remoteSource,
+            connection.channel_id,remote?.meta.sender.phone_number?.slice(1)]);
+        if(!recipient.rowCount)throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
+      }
       if(data.campaignIntentId){
         const intent=await requireCampaignIntent(t,job.organization_id,data.campaignIntentId,job.integration_id,data.conversationId,data.messageId);
         if(!remote||Number(intent.remote_contact_id)!==remote.meta.sender.id||intent.recipient_phone!==remote.meta.sender.phone_number||intent.recipient_source_id!==remoteSource)
@@ -909,6 +924,9 @@ export function createChatwootWorker(options: ChatwootOptions) {
       const contents: MessageContent[] = [];
       if (data.content) contents.push(data.content);
       if (data.attachments) {
+        const mediaProof=resumeScope?humanReplyMediaFingerprint(humanCanonical):undefined;
+        const recipientProof=resumeScope?humanReplyRecipientFingerprint({contactId:remote!.meta.sender.id,
+          sourceId:remoteSource!,phone:remote!.meta.sender.phone_number!}):undefined;
         if (data.caption && data.caption.length > 1024)
           contents.push({ type: "TEXT", text: data.caption });
         for (const [index, attachment] of data.attachments.entries()) {
@@ -918,7 +936,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
             connection.channel_id,
             {
               source: "CHATWOOT",
-              sourceKey: `${job.integration_id}:${data.messageId}:${attachment.id}`,
+              sourceKey: `${job.integration_id}:${data.messageId}:${attachment.id}${mediaProof?`:${currentAccount!.destination!.revision}:${currentAccount!.credential_version}:${mediaProof}`:''}`,
               kind: attachment.kind,
               fileName: attachment.kind,
               descriptor: {
@@ -926,6 +944,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
                 conversationId: data.conversationId,
                 messageId: data.messageId,
                 attachmentId: attachment.id,
+                ...(mediaProof?{humanReplyProof:mediaProof,recipientProof,accountId:Number(currentAccount!.account_id),inboxId:Number(connection.inbox_id),
+                  destinationRevision:currentAccount!.destination!.revision,credentialRevision:currentAccount!.credential_version}:{}),
               },
             },
           );

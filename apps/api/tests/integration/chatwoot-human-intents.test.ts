@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { attendanceDatabase, seedAttendanceTenant } from './helpers/attendance.js';
 import { initializeChatwootAttendanceMap } from '../../src/modules/integrations/chatwoot-attendance-store.js';
-import { chatwootEnvironment, createChatwootService, type ChatwootOptions } from '../../src/modules/integrations/chatwoot-service.js';
+import { chatwootEnvironment, createChatwootService, readChatwootAccount, type ChatwootOptions } from '../../src/modules/integrations/chatwoot-service.js';
 import { createMediaStore, registerPendingMedia } from '../../src/modules/messaging/media-store.js';
 import { createChatwootWorker } from '../../src/modules/integrations/chatwoot-worker.js';
 import { createMessagingWorker } from '../../src/modules/messaging/worker.js';
@@ -371,7 +371,7 @@ describe('durable new human intent around unrelated uncertain mirrors', () => {
       .toEqual([{status:'SUCCEEDED'}]);
   });
 
-  it.each(['approved-original','current-traffic','outside-scope','same-contact','target-changed','recorded-attempt','caption-changed','prior-send'] as const)
+  it.each(['approved-original','current-traffic','outside-scope','same-contact','target-changed','recorded-attempt','caption-changed','prior-send','recipient-changed','attachment-changed','deleted-before-download','recipient-moved-before-download'] as const)
     ('isolates a pre-operation inbound failure for a human document reply (%s)',async scenario=>{
       const sameContact=scenario==='same-contact';
       const t=await fixture(sameContact);
@@ -380,6 +380,8 @@ describe('durable new human intent around unrelated uncertain mirrors', () => {
       await p.query("INSERT INTO provider_accounts(id,organization_id,provider,name,credential_reference) VALUES($1,$2,'BAILEYS','synthetic','vault://synthetic')",[provider,t.org]);
       await p.query("INSERT INTO instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1::uuid,$2,$3,'synthetic',$1::text,'CONNECTED')",[instance,t.org,provider]);
       await p.query("UPDATE messaging_channels SET provider='BAILEYS',provider_account_id=$2,instance_id=$3,phone_number_id=NULL,waba_id=NULL WHERE id=$1",[t.channel,provider,instance]);
+      const phone='15550100123';
+      await p.query('UPDATE messaging_contacts SET external_id=$2 WHERE id=(SELECT contact_id FROM messaging_conversations WHERE id=$1)',[t.next,phone]);
       const old=(await p.query('SELECT message_id FROM integration_jobs WHERE id=$1',[t.unknown])).rows[0].message_id;
       if(sameContact)await p.query('DELETE FROM chatwoot_mirror_attempts WHERE job_id=$1',[t.unknown]);
       await p.query('UPDATE messaging_messages SET upstream_message_id=$2 WHERE id=$1',[old,randomUUID()]);
@@ -390,24 +392,45 @@ describe('durable new human intent around unrelated uncertain mirrors', () => {
       if(scenario==='recorded-attempt')await p.query(`INSERT INTO chatwoot_mirror_attempts(organization_id,channel_id,integration_id,destination_revision,
         account_id,inbox_id,conversation_id,remote_conversation_id,cycle,message_id,job_id,lease_token,state)
         VALUES($1,$2,$3,1,7,9,$4,51,1,$5,$6,$7,'UNKNOWN')`,[t.org,t.channel,t.integration,t.conversation,old,t.unknown,randomUUID()]);
-      const attachments=[{id:901,file_type:'file'}],caption='Synthetic PDF';
+      const attachments=[{id:901,file_type:'file',data_url:`${t.options.baseUrl}/rails/active_storage/blobs/redirect/synthetic/synthetic.pdf`,file_size:15}],caption='Synthetic PDF';
       t.setCanonical({source_id:scenario==='prior-send'?'WAID:already-sent':null,content:scenario==='caption-changed'?'Changed PDF':caption+'\r\n\n',
         created_at:Math.floor(Date.now()/1000),attachments});
       await t.ingest({...t.message,content:caption,attachments});
+      const jobId=(await p.query("SELECT id FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY'",[t.org])).rows[0].id;
       const scopes=[{integrationId:t.integration,activeAfter:scenario==='current-traffic'?'2020-01-01T00:00:00Z':'2100-01-01T00:00:00Z',
-        pendingMessageIds:scenario==='outside-scope'||scenario==='current-traffic'?[]:[701]}];
-      const options={...t.options,humanReplyResumeScopes:scopes};
+        pendingJobIds:scenario==='outside-scope'||scenario==='current-traffic'?[]:[jobId]}];
+      let remotePhone='+'+(scenario==='recipient-changed'?'15550999876':phone);
+      const options={...t.options,humanReplyResumeScopes:scopes,async fetch(input:Parameters<typeof fetch>[0],init?:Parameters<typeof fetch>[1]){
+        const path=new URL(String(input)).pathname;
+        if(path==='/api/v1/accounts/7/conversations/52')return Response.json({id:52,account_id:7,inbox_id:9,meta:{sender:{id:42,phone_number:remotePhone}},
+          contact_inbox:{id:23,contact_id:42,inbox_id:9,source_id:'second-source'}});
+        if(path==='/api/v1/accounts/7/contacts/42')return Response.json({payload:{id:42,phone_number:remotePhone,contact_inboxes:[{inbox:{id:9},source_id:'second-source'}]}});
+        if(path.endsWith('/synthetic.pdf'))return new Response('%PDF-1.4\n%%EOF\n',{headers:{'content-type':'application/pdf'}});
+        return t.options.fetch!(input,init);
+      }};
       await Promise.all([createChatwootWorker(options).runOnce(t.org),createChatwootWorker(options).runOnce(t.org)]);
       await t.ingest({...t.message,content:caption,attachments});
       await createChatwootWorker(options).runOnce(t.org);
       const rows=(await p.query('SELECT m.content FROM messaging_outbox o JOIN messaging_messages m ON (m.organization_id,m.id)=(o.organization_id,o.message_id) WHERE o.organization_id=$1',[t.org])).rows;
-      if(scenario==='approved-original'||scenario==='current-traffic'){
+      if(scenario==='approved-original'||scenario==='current-traffic'||scenario==='attachment-changed'||scenario==='deleted-before-download'||scenario==='recipient-moved-before-download'){
         expect(rows).toEqual([{content:expect.objectContaining({type:'MEDIA',kind:'document',caption:caption+'\r\n\n'})}]);
         expect((await p.query("SELECT status,attempts FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY'",[t.org])).rows)
           .toEqual([{status:'SUCCEEDED',attempts:1}]);
+        if(scenario==='attachment-changed')t.setCanonical({attachments:[{...attachments[0],data_url:`${t.options.baseUrl}/rails/active_storage/blobs/redirect/changed/synthetic.pdf`}]});
+        if(scenario==='deleted-before-download')t.setCanonical({additional_attributes:{deleted:true}});
+        if(scenario==='recipient-moved-before-download')remotePhone='+15550999876';
+        const account=await db.transact(t.org,tx=>readChatwootAccount(tx,t.org));
         const media=createMediaStore({transact:db.transact,encryptionKey:t.options.encryptionKey,
-          async download(){return {bytes:Buffer.from('%PDF-1.4\n%%EOF\n'),mimeType:'application/pdf',kind:'document',fileName:'synthetic.pdf'};}});
+          async download(asset){
+            return chatwootEnvironment(options).client(account!).downloadAttachment(7,9,52,701,901,
+              {message:String(asset.descriptor.humanReplyProof),recipient:String(asset.descriptor.recipientProof)});
+          }});
         await media.runOnce(t.org);
+        if(scenario==='attachment-changed'||scenario==='deleted-before-download'||scenario==='recipient-moved-before-download'){
+          expect((await p.query('SELECT status,last_error FROM messaging_media WHERE organization_id=$1',[t.org])).rows)
+            .toEqual([{status:'FAILED',last_error:'MEDIA_CONTEXT_CHANGED'}]);
+          return;
+        }
         const repository=createPostgresMessagingRepository();
         let accepted=0;
         const unexpected=async()=>{throw new Error('unexpected synthetic transport');};

@@ -38,7 +38,11 @@ const descriptor = z.discriminatedUnion("source", [
     source: z.literal("CHATWOOT"),
     descriptor: z.union([z.strictObject({integrationId:z.uuid(),conversationId:z.number().int().positive(),messageId:z.number().int().positive(),attachmentId:z.number().int().positive()}),
       z.strictObject({integrationId:z.uuid(),conversationId:z.number().int().positive(),messageId:z.number().int().positive(),attachmentId:z.number().int().positive(),
-        groupReply:z.literal(true),destinationRevision:z.number().int().positive(),credentialRevision:z.number().int().positive()})]),
+        groupReply:z.literal(true),destinationRevision:z.number().int().positive(),credentialRevision:z.number().int().positive()}),
+      z.strictObject({integrationId:z.uuid(),conversationId:z.number().int().positive(),messageId:z.number().int().positive(),attachmentId:z.number().int().positive(),
+        humanReplyProof:z.string().regex(/^[a-f0-9]{64}$/u),recipientProof:z.string().regex(/^[a-f0-9]{64}$/u),
+        accountId:z.number().int().positive(),inboxId:z.number().int().positive(),
+        destinationRevision:z.number().int().positive(),credentialRevision:z.number().int().positive()})]),
   }),
 ]);
 export interface MediaAsset {
@@ -55,10 +59,12 @@ export interface MediaAsset {
   lease_token: string;
   last_error: string | null;
 }
-/** Bound GROUP reply sources may never be fetched from a replacement destination. */
-export function assertChatwootMediaSnapshot(asset:Pick<MediaAsset,'source'|'descriptor'>,current:{destinationRevision:number|undefined;credentialRevision:number}){
-  if(asset.source==='CHATWOOT'&&asset.descriptor.groupReply===true&&
-    (asset.descriptor.destinationRevision!==current.destinationRevision||asset.descriptor.credentialRevision!==current.credentialRevision))throw new MediaError('MEDIA_CONTEXT_CHANGED');
+/** Bound reply sources may never be fetched from a replacement destination. */
+export function assertChatwootMediaSnapshot(asset:Pick<MediaAsset,'source'|'descriptor'>,current:{destinationRevision:number|undefined;credentialRevision:number;accountId?:number;inboxId?:number}){
+  const {descriptor:d}=asset, human=typeof d.humanReplyProof==='string';
+  if(asset.source==='CHATWOOT'&&(d.groupReply===true||human)&&
+    (d.destinationRevision!==current.destinationRevision||d.credentialRevision!==current.credentialRevision||
+      human&&(d.accountId!==current.accountId||d.inboxId!==current.inboxId)))throw new MediaError('MEDIA_CONTEXT_CHANGED');
 }
 export interface MediaRegistration {
   source: MediaAsset["source"];

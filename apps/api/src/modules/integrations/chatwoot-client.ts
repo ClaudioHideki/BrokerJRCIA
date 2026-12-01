@@ -1,4 +1,6 @@
 import {railsAttributes} from './direct-source-policy.js';
+import {humanReplyMediaFingerprint,humanReplyRecipientFingerprint} from './chatwoot-human-intent.js';
+import {canonicalCampaignRecipient} from './chatwoot-campaign-authority.js';
 import { z } from "zod";
 import { ConversationAttributeDefinitionSchema,type AttendanceScope,type HumanTarget,type IntakeHandoffRequest } from '@jrc/contracts';
 import {
@@ -971,17 +973,31 @@ export class ChatwootClient {
     conversationId: number,
     messageId: number,
     attachmentId: number,
+    humanReplyProof?:{message:string;recipient:string},
   ): Promise<BinaryMedia> {
     // A group display contact has no individual telephone. Download authority
     // comes from the exact scoped conversation/message/attachment, not a phone.
-    const conversation = parseCatalog(z.object({id:canonicalInteger,account_id:canonicalInteger,inbox_id:canonicalInteger}),
-      await this.request('GET',this.account(accountId)+`/conversations/${integer.parse(conversationId)}`));
+    const rawConversation=await this.request('GET',this.account(accountId)+`/conversations/${integer.parse(conversationId)}`);
+    const conversation = parseCatalog(z.object({id:canonicalInteger,account_id:canonicalInteger,inbox_id:canonicalInteger}),rawConversation);
     if (
       conversation.id !== conversationId || conversation.account_id !== accountId ||
       conversation.inbox_id !== inboxId
     )
       throw new MediaError("CHATWOOT_BINDING_MISMATCH");
-    const data = record(
+    const approved=humanReplyProof?await this.canonicalMessage(accountId,inboxId,conversationId,messageId,true):undefined;
+    if(approved&&humanReplyProof){
+      let same=false;
+      try{same=humanReplyMediaFingerprint(approved)===humanReplyProof.message;}catch{/* Unverifiable attachment source. */}
+      if(!same)throw new MediaError('MEDIA_CONTEXT_CHANGED');
+      const contactId=integer.safeParse(record(record(record(rawConversation).meta).sender).id);
+      if(!contactId.success)throw new MediaError('MEDIA_CONTEXT_CHANGED');
+      const contact=await this.contact(accountId,contactId.data);
+      try{
+        same=humanReplyRecipientFingerprint(canonicalCampaignRecipient(rawConversation,contact,{accountId,inboxId,conversationId}))===humanReplyProof.recipient;
+      }catch{same=false;}
+      if(!same)throw new MediaError('MEDIA_CONTEXT_CHANGED');
+    }
+    const data = approved?{payload:[approved]}:record(
       await this.request(
         "GET",
         this.account(accountId) +
@@ -1000,6 +1016,7 @@ export class ChatwootClient {
                 message_id: integer.optional(),
                 data_url: z.url(),
                 file_type: z.string(),
+                file_size: z.unknown().optional(),
               }),
             )
             .default([]),
@@ -1062,6 +1079,7 @@ export class ChatwootClient {
       }
       let mimeType = canonicalMediaMime(response.headers.get("content-type") ?? "");
       const bytes = await readMediaBytes(response);
+      if(humanReplyProof&&typeof asset.file_size==='number'&&asset.file_size!==bytes.length)throw new MediaError('MEDIA_CONTEXT_CHANGED');
       // Active Storage identifies Ogg/Opus as audio/opus. Providers consume
       // audio/ogg; normalize only this scoped audio asset with a complete
       // mono/stereo Opus identification packet on the first Ogg BOS page.
@@ -1078,6 +1096,7 @@ export class ChatwootClient {
         mimeType = "audio/ogg";
       }
       const kind = mediaKind(mimeType);
+      if(humanReplyProof&&kind!==(asset.file_type==='file'?'document':asset.file_type))throw new MediaError('MEDIA_CONTEXT_CHANGED');
       // Active Storage carries the filename in the original URL; after a
       // redirect the object store may expose only an extensionless key.
       const sourceName = sourceUrl.pathname.split("/").pop() ?? "";

@@ -294,8 +294,10 @@ export function createIntegrationRuntime(
             !context.connection.inbox_id
           )
             throw new MediaError("CHATWOOT_BINDING_MISMATCH");
-          if(asset.descriptor.groupReply===true&&(context.account.status!=='READY'||context.connection.status!=='READY'))throw new MediaError('MEDIA_CONTEXT_CHANGED');
-          assertChatwootMediaSnapshot(asset,{destinationRevision:context.account.destination?.revision,credentialRevision:context.account.credential_version});
+          const humanProof=typeof asset.descriptor.humanReplyProof==='string'?asset.descriptor.humanReplyProof:undefined;
+          if((asset.descriptor.groupReply===true||humanProof)&&(context.account.status!=='READY'||context.connection.status!=='READY'))throw new MediaError('MEDIA_CONTEXT_CHANGED');
+          assertChatwootMediaSnapshot(asset,{destinationRevision:context.account.destination?.revision,credentialRevision:context.account.credential_version,
+            accountId:Number(context.account.account_id),inboxId:Number(context.connection.inbox_id)});
           const file=await chatwootEnvironment(options)
             .client(context.account)
             .downloadAttachment(
@@ -304,13 +306,16 @@ export function createIntegrationRuntime(
               Number(asset.descriptor.conversationId),
               Number(asset.descriptor.messageId),
               Number(asset.descriptor.attachmentId),
+              humanProof?{message:humanProof,recipient:String(asset.descriptor.recipientProof)}:undefined,
             );
-          if(asset.descriptor.groupReply===true){
+          if(humanProof&&file.kind!==asset.kind)throw new MediaError('MEDIA_CONTEXT_CHANGED');
+          if(asset.descriptor.groupReply===true||humanProof){
             const after=await transact(asset.organization_id,async t=>({account:await readChatwootAccount(t,asset.organization_id),
               connection:await readChatwootConnection(t,asset.organization_id,String(asset.descriptor.integrationId))}));
             if(!after.account||after.account.status!=='READY'||after.connection?.status!=='READY'||after.connection.channel_id!==channel.id||after.connection.inbox_id!==context.connection.inbox_id
               ||after.account.account_id!==context.account.account_id)throw new MediaError('MEDIA_CONTEXT_CHANGED');
-            assertChatwootMediaSnapshot(asset,{destinationRevision:after.account.destination?.revision,credentialRevision:after.account.credential_version});
+            assertChatwootMediaSnapshot(asset,{destinationRevision:after.account.destination?.revision,credentialRevision:after.account.credential_version,
+              accountId:Number(after.account.account_id),inboxId:Number(after.connection.inbox_id)});
           }
           return file;
         },
@@ -325,6 +330,16 @@ export function createIntegrationRuntime(
       ...(await media.read(claim.message.organizationId, content.mediaId,{authorize:async tx=>{
         await assertPartnerMessageAuthority(tx as TenantTransaction,claim.message.organizationId,claim.message.id);
         await assertQueuedMediaAuthority(tx as TenantTransaction,claim.message.organizationId,claim.message.id);
+        const moved=await tx.query(`SELECT 1 FROM messaging_media asset
+          WHERE asset.organization_id=$1 AND asset.id=$2 AND asset.source='CHATWOOT' AND asset.descriptor?'humanReplyProof'
+            AND NOT EXISTS(SELECT 1 FROM chatwoot_connections c JOIN chatwoot_accounts a ON a.organization_id=c.organization_id
+              JOIN chatwoot_destinations d ON d.organization_id=a.organization_id AND d.base_url=a.base_url
+              WHERE c.organization_id=asset.organization_id AND c.id::text=asset.descriptor->>'integrationId'
+                AND c.channel_id=asset.channel_id AND c.status='READY' AND a.status='READY' AND d.approval_status='APPROVED'
+                AND asset.descriptor @> jsonb_build_object('accountId',a.account_id,'inboxId',c.inbox_id,
+                  'destinationRevision',d.revision,'credentialRevision',a.credential_version))`,
+          [claim.message.organizationId,content.mediaId]);
+        if(moved.rowCount)throw new MediaError('MEDIA_CONTEXT_CHANGED');
       }})),
       ...(content.caption ? { caption: content.caption } : {}),
     };
