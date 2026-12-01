@@ -257,6 +257,10 @@ Um trabalho `MIRROR_MESSAGE` em `UNKNOWN` pode corresponder à gravação no JRC
 
 ## Prioridade do atendimento e fila revisada
 
+O worker geral pode confirmar uma atualização de status cuja resposta se perdeu depois que o JRC gravou o recibo. Para habilitar, inclua o UUID da organização em `CHATWOOT_STATUS_RECEIPT_RECOVERY_ORGANIZATIONS` (lista separada por vírgulas) e recarregue o worker. O valor vazio desativa essa verificação.
+
+A consulta alcança respostas humanas individuais de uma parte cujo job de status expirou em `UPDATE_STATUS`. O Broker confere no JRC a mesma mensagem pública, o agente, a intenção, a chave do provedor e o estado de transporte. Um recibo compatível encerra o job e registra `STATUS_PATCH_CONFIRMED_BY_RECEIPT` na auditoria. Quando a prova está ausente ou diverge, o job permanece `UNKNOWN`. Cada verificação consulta até uma mensagem com limite de três segundos. O intervalo mínimo entre as leituras do mesmo job é de cinco minutos.
+
 Quando existem trabalhos elegíveis nas duas filas da mesma caixa, o worker oferece até três oportunidades ao atendimento corrente e uma aos espelhos aprovados para revisão individual. Dentro de cada fila vale a ordem de criação e identificador. Uma classe única ocupa as oportunidades disponíveis. O histórico explícito continua por último. O contador em `chatwoot_connections.live_claims_since_review` é gravado na mesma transação da reivindicação, inclusive quando há mais de um worker.
 
 No Compose do Dokploy, utilize `migrate` com a imagem de API que inclui `0096_chatwoot_live_claim_streak`. Na janela, execute o preflight e, após `READY`, a aplicação pontual. Uma segunda execução retorna `CURRENT`. O comando usa a conexão de manutenção existente, confere o manifesto anterior inteiro e grava a coluna e o registro Drizzle numa única transação. Uma espera de trava superior a três segundos cancela a operação.

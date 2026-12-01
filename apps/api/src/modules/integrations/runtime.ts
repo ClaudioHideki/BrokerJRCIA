@@ -208,6 +208,8 @@ export function createIntegrationRuntime(
     ? {
         ...config.chatwoot,
         humanGroupIngressOrganizations: ingressOrganizations,
+        statusReceiptRecoveryOrganizations: new Set((environment.CHATWOOT_STATUS_RECEIPT_RECOVERY_ORGANIZATIONS ?? '')
+          .split(',').map(value=>value.trim()).filter(Boolean).map(id=>z.uuid().parse(id))),
         groupHumanAssignmentTargets: liveMirrorTargetSchema.array().parse(JSON.parse(environment.CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS || '[]')),
         ...mirrorTransportReviewRules(environment),
         firstContactIntegrations: new Set((environment.CHATWOOT_FIRST_CONTACT_INTEGRATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean)),

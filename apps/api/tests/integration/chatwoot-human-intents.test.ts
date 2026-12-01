@@ -499,6 +499,86 @@ describe('durable new human intent around unrelated uncertain mirrors', () => {
       .toEqual({status:'UNKNOWN',attempts:1});
   });
 
+  it.each(['confirmed','already-read','default-off','other-tenant','wrong-provider-key','wrong-canonical','wrong-intent','missing-receipt','changed-revision','changed-during-read'] as const)(
+    'settles a lost status PATCH only from the original remote receipt (%s)',async scenario=>{
+      const t=await fixture(true);
+      await t.ingest(t.message);
+      await createChatwootWorker(t.options).runOnce(t.org);
+      const outgoing=(await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rows[0].message_id;
+      // The initial ACCEPTED mirror has finished. Isolate the later provider status job.
+      await db.database.pool.query("UPDATE integration_jobs SET status='SUCCEEDED' WHERE kind='MIRROR_MESSAGE' AND message_id=$1 AND status='PENDING'",[outgoing]);
+      await db.database.pool.query("UPDATE messaging_messages SET state='SENT',upstream_message_id='first-provider-key' WHERE id=$1",[outgoing]);
+      let targetJob='',patches=0;
+      const allowed=scenario==='other-tenant'?(await seedAttendanceTenant(db.database)).org:t.org;
+      const options:ChatwootOptions={...t.options,
+        ...(scenario==='default-off'?{}:{statusReceiptRecoveryOrganizations:new Set([allowed])}),async fetch(input,init){
+        if(init?.method!=='PATCH'){
+          if(scenario==='changed-during-read' && targetJob)
+            await db.database.pool.query('UPDATE chatwoot_destinations SET revision=revision+1 WHERE organization_id=$1',[t.org]);
+          return t.options.fetch!(input,init);
+        }
+        expect(new URL(String(input)).pathname).toBe('/api/v1/accounts/7/conversations/52/messages/701');
+        patches++;
+        const receipt=JSON.parse(String(init.body)).broker_delivery;
+        t.setCanonical({status:scenario==='already-read'?'read':'sent',content_attributes:{jrc_broker_outbound:{
+          ...t.marker,...(scenario==='missing-receipt'?{}:receipt),
+          ...(scenario==='already-read'?{state:'READ'}:{}),
+          ...(scenario==='wrong-canonical'?{canonical_message_id:randomUUID()}:{}),
+          ...(scenario==='wrong-intent'?{intent_id:randomUUID()}:{}),
+          ...(scenario==='wrong-provider-key'?{provider_message_id:'another-key'}:{})
+        }}});
+        // The receiver committed. The sender cannot settle this lease after the crash.
+        targetJob=(await db.database.pool.query(`UPDATE integration_jobs SET lease_token=gen_random_uuid(),
+          lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND kind='MIRROR_MESSAGE'
+          AND message_id=$2 AND status='RUNNING' AND payload->>'operation'='UPDATE_STATUS' RETURNING id`,[t.org,outgoing])).rows[0].id;
+        return Response.json({id:701});
+      }};
+      await createChatwootWorker(options).runOnce(t.org);
+      if(scenario==='changed-revision')await db.database.pool.query('UPDATE chatwoot_destinations SET revision=revision+1 WHERE organization_id=$1',[t.org]);
+      await createChatwootWorker(options).runOnce(t.org);
+      await Promise.all([createChatwootWorker(options).runOnce(t.org),createChatwootWorker(options).runOnce(t.org)]);
+      const confirmed=scenario==='confirmed'||scenario==='already-read';
+      expect((await db.database.pool.query('SELECT status FROM integration_jobs WHERE id=$1',[targetJob])).rows[0].status)
+        .toBe(confirmed?'SUCCEEDED':'UNKNOWN');
+      expect(patches).toBe(1);
+      if(scenario==='default-off'||scenario==='other-tenant')expect(t.calls).toHaveLength(1);
+      expect((await db.database.pool.query("SELECT action FROM integration_audit WHERE action='STATUS_PATCH_CONFIRMED_BY_RECEIPT' AND resource_id=$1",[targetJob])).rowCount)
+        .toBe(confirmed?1:0);
+      expect(t.calls.every(call=>call==='GET /api/v1/accounts/7/conversations/52/messages')).toBe(true);
+      expect((await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rows).toEqual([{message_id:outgoing}]);
+      expect((await db.database.pool.query('SELECT id FROM qr_dispatch_attempts WHERE organization_id=$1',[t.org])).rowCount).toBe(0);
+      expect((await db.database.pool.query('SELECT status,attempts FROM integration_jobs WHERE id=$1',[t.unknown])).rows[0])
+        .toEqual({status:'UNKNOWN',attempts:1});
+    });
+
+  it.each(['receipt-check','normal-worker'] as const)('isolates a PostgreSQL failure to the optional receipt check (%s)',async phase=>{
+    const t=await fixture(true);
+    await t.ingest(t.message);
+    let inject=true;
+    const options:ChatwootOptions={...t.options,statusReceiptRecoveryOrganizations:new Set(phase==='receipt-check'?[t.org]:[]),
+      transact:(org,work)=>db.transact(org,async tx=>{
+        if(inject){
+          inject=false;
+          await tx.query("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE='40001', MESSAGE='synthetic serialization failure'; END $$");
+        }
+        return work(tx);
+      })};
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try{
+      const tick=createChatwootWorker(options).runOnce(t.org);
+      if(phase==='normal-worker'){
+        await expect(tick).rejects.toMatchObject({code:'40001'});
+        expect(warn).not.toHaveBeenCalled();
+      }else{
+        await tick;
+        expect(warn).toHaveBeenCalledWith('CHATWOOT_STATUS_RECEIPT_CHECK_FAILED');
+        expect((await db.database.pool.query("SELECT status FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY'",[t.org])).rows)
+          .toEqual([{status:'SUCCEEDED'}]);
+        expect((await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rowCount).toBe(1);
+      }
+    }finally{warn.mockRestore();}
+  });
+
   it('returns the final sibling receipt for a human reply with multiple attachments',async()=>{
     const t=await fixture(true),raw={...t.message,content:'Synthetic multi-attachment reply',
       attachments:[{id:801,file_type:'image'},{id:802,file_type:'audio'}]};

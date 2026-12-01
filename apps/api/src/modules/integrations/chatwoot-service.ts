@@ -42,6 +42,7 @@ export { readChatwootAccount, type AccountRow } from './chatwoot-context.js';
 export interface ChatwootOptions extends DirectSourcePolicy {
   groupHumanAssignmentTargets?: readonly import('./chatwoot-worker.js').LiveMirrorTarget[];
   humanGroupIngressOrganizations?: ReadonlySet<string>;
+  statusReceiptRecoveryOrganizations?: ReadonlySet<string>;
   firstContactIntegrations?: ReadonlySet<string>;
   groupPolicy?:import('../whatsapp-groups/automation-authority.js').GroupPhysicalPolicy;
   baseUrl?: string;

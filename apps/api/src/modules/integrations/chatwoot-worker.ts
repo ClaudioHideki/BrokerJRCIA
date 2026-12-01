@@ -8,6 +8,7 @@ import { createPostgresMessagingRepository } from "../messaging/repository.js";
 import { isOrganizationActive } from "../tenancy/operational-limits.js";
 import { ChatwootError } from "./chatwoot-client.js";
 import {createJobFailureDiagnostic} from './job-failure-diagnostics.js';
+import {confirmExpiredStatus} from './confirm-expired-status.js';
 import {reviewedMessageHashSql,verifyReviewedContact} from './review-pending-mirror.js';
 import { requireApprovedDestination } from './chatwoot-context.js';
 import {
@@ -1686,6 +1687,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
       };
     },
     async runOnce(org: string, continuous = false): Promise<void> {
+      if(options.statusReceiptRecoveryOrganizations?.has(org)){
+        try{
+          await confirmExpiredStatus(options,org,env.client);
+        }catch{
+          // A receipt inspection has its own transactions. Normal queue claims must still run.
+          console.warn('CHATWOOT_STATUS_RECEIPT_CHECK_FAILED');
+        }
+      }
       await inspectNativeReceipt(org);
       // Amortize the other provider polls, but yield to other tenants after
       // a slow request. Every claim retains its original order and lease.
