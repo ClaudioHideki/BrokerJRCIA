@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { Client } from 'pg';
+import { loadExpectedMigrations } from '../../src/db/schema-status.js';
 
 const moduleUrl = new URL('../../src/commands/operational-status.ts', import.meta.url);
 const subject = () => import(moduleUrl.href);
@@ -28,7 +29,7 @@ it('reports only sanitized container observations when every required local chec
     memory: { rssBytes: 100000000, heapTotalBytes: 20000000, heapUsedBytes: 12000000 },
     scope: 'CONTAINER_PROCESS', capacityValidated: false, errors: [],
   });
-  expect(report.schema.baseline).toMatch(/^\d{4}_[a-z_]+$/);
+  expect(report.schema.baseline).toBe((await loadExpectedMigrations()).at(-1)?.name);
   const serialized = JSON.stringify(report);
   for (const secret of ['private-password', 'private-db', 'private-secret', 'private-engine-key', 'db.example.test']) expect(serialized).not.toContain(secret);
 });
