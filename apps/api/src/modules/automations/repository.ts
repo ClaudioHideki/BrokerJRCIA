@@ -2,6 +2,7 @@ import {automationEntryConfig,matchesAutomationEntry,type AutomationGraphV1,type
 import type { TenantTransaction } from '../../db/tenant-transaction.js';
 import type { RuntimeResult, RuntimeState } from './types.js';
 import { automationMessageInput,promoteAttendanceInput } from '../attendance/event-router.js';
+import {uraProtocolTarget} from './ura-protocol.js';
 import { runtimeAuthorityAllows } from '../attendance/runtime-authority.js';
 import { AttendanceError } from '../attendance/types.js';
 import { unknownOutboxDiagnostic } from './outbox-diagnostics.js';
@@ -125,15 +126,22 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     // Historical duplicate sessions need explicit reconciliation; never choose an arbitrary survivor.
     if(active.length>1)throw new Error('AUTOMATION_SESSION_RECONCILIATION_REQUIRED');
     const current=active[0];
+    let input=automationMessageInput(row.input);
     // Media is an opt-in reply to a V3 capture; it neither starts a Flow nor
     // advances historical text/menu captures through a caption or empty text.
     if(Object.hasOwn(row.input,'inputMedia')&&current?.state.waiting?.inputConfigVersion!==3){
+      const scoped=(!current || current.state.uraEpisode && !current.state.uraEpisode.settling) &&
+        await uraProtocolTarget(tx,row.org,row.channelId,binding.automationId,binding.version,row.conversationId);
+      if(scoped){
+        input={text:'',eventType:'MESSAGE',uraActivityOnly:true};
+      }else{
       await tx.query("update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2 and status='PENDING'",[row.org,row.eventId,current?.id??null]);
       return current?{execution:current,resumed:false}:null;
+      }
     }
     if(current){
       await tx.query(`update automation_events set execution_id=$3,payload=$4,admitted_at=clock_timestamp() where organization_id=$1 and id=$2 and status='PENDING'`,
-        [row.org,row.eventId,current.id,JSON.stringify(automationMessageInput(row.input))]);
+        [row.org,row.eventId,current.id,JSON.stringify(input)]);
       const resumed=await promoteAttendanceInput(tx,row.org,current.id,policy);
       return {execution:(await this.getExecution(tx,row.org,current.id))!,resumed};
     }
@@ -151,7 +159,7 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
       await tx.query("update automation_events set status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2 and status='PENDING'",[row.org,row.eventId]);
       return null;
     }
-    const created=(await tx.query<ExecutionRow>(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,input,state) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'{}') returning ${executionColumns}`,[row.org,row.executionId,binding.automationId,binding.version,binding.id,row.channelId,row.conversationId,row.eventKey,row.correlationId,JSON.stringify(automationMessageInput(row.input))])).rows[0]!;
+    const created=(await tx.query<ExecutionRow>(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,input,state) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'{}') returning ${executionColumns}`,[row.org,row.executionId,binding.automationId,binding.version,binding.id,row.channelId,row.conversationId,row.eventKey,row.correlationId,JSON.stringify(input)])).rows[0]!;
     await tx.query(`update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now(),admitted_at=clock_timestamp() where organization_id=$1 and id=$2`,[row.org,row.eventId,created.id]);return {execution:created,resumed:false};
   },
   async claimExecution(tx,org,leaseToken,leaseMs){

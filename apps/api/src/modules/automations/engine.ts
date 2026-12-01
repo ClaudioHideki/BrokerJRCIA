@@ -55,9 +55,34 @@ export async function executeAutomation(
   const state:RuntimeState=previous?{...previous,runtimeStateVersion:stateVersion,variables,stack:[...previous.stack]}:{runtimeStateVersion:stateVersion,automationId:root.automationId,version:root.version,
     nodeId:root.graph.nodes.find(node=>node.type==='start')!.id,variables,steps:0,stack:[]};
   const freshStart=!previous||previous.steps===0&&!previous.waiting&&previous.stack.length===0&&previous.nodeId===root.graph.nodes.find(n=>n.type==='start')?.id;
+  if(input.uraEpisode && freshStart && !state.uraEpisode){
+    const {id,startedAt,configurationId,configurationRevision}=input.uraEpisode;
+    state.uraEpisode={id,lastInteractionAt:startedAt,announced:false,configurationId,configurationRevision};
+  }else if(state.uraEpisode){
+    if(state.uraEpisode.id!==input.uraEpisode?.id || state.uraEpisode.configurationId!==input.uraEpisode.configurationId ||
+      state.uraEpisode.configurationRevision!==input.uraEpisode.configurationRevision)throw Error('AUTOMATION_URA_EPISODE_SCOPE_CHANGED');
+    state.uraEpisode={...state.uraEpisode};
+    if(acceptsMessage && admitted)state.uraEpisode.lastInteractionAt=Math.max(state.uraEpisode.lastInteractionAt,envelope!.admittedAt!);
+  }
   if(freshStart&&!state.boxDirectory&&input.boxDirectory)state.boxDirectory=BoxDirectorySnapshotSchema.parse(runtimeJson(input.boxDirectory));
   assertRuntimeState(state);
-  const finish=(result:RuntimeResult):RuntimeResult=>{assertRuntimeState(result.state);return result;};
+  const finish=(result:RuntimeResult):RuntimeResult=>{
+    const episode=result.state.uraEpisode;
+    if(episode && !episode.announced){
+      const greeting=result.effects.find(effect=>effect.kind==='SEND_TEXT');
+      if(greeting){
+        greeting.payload.text=String(greeting.payload.text)+'\nProtocolo: '+episode.id;
+        episode.announced=true;
+      }
+    }
+    if(episode && result.wait?.kind==='EVENT'){
+      if(!result.wait.waitId || !result.state.waiting)throw Error('AUTOMATION_URA_DEADLINE_MISSING');
+      const deadline=episode.lastInteractionAt+600_000;
+      result.state.waiting={...result.state.waiting,deadlineAt:deadline};
+      result.wait={...result.wait,deadlineAt:new Date(deadline)};
+    }
+    assertRuntimeState(result.state);return result;
+  };
   // Ordinals are the emission order within this turn, including nested subflows.
   // Persistence adds the durable turn offset; node IDs are not sequence numbers.
   const effects:RuntimeResult['effects']=[],trace:RuntimeResult['trace']=[];
@@ -69,6 +94,36 @@ export async function executeAutomation(
   if(state.waiting){
     const waiting=published.graph.nodes.find(node=>node.id===state.waiting!.nodeId);
     if(!waiting)throw new Error('AUTOMATION_WAIT_NODE_MISSING');
+    const episode=state.uraEpisode;
+    if(episode && state.waiting.kind==='EVENT' && input.eventType==='MESSAGE' && !admitted){
+      return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:waiting.id,waitId:state.waiting.waitId!}});
+    }
+    if(episode && state.waiting.kind==='EVENT' && acceptsMessage && admitted && input.payload?.uraActivityOnly===true){
+      const waitId=randomUUID();state.waiting={...state.waiting,waitId};
+      return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:waiting.id,waitId}});
+    }
+    if(episode?.settling && state.waiting.kind==='IO'){
+      const waitId=state.waiting.waitId!;
+      if(input.eventType!=='RESUME' || input.payload?.waitId!==waitId || !['success','error','timeout'].includes(String(input.payload.outcome))){
+        return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:waiting.id,waitId}});
+      }
+      if(input.payload.outcome!=='success')throw Error('AUTOMATION_URA_ADMISSION_UNCONFIRMED');
+      trace.push({nodeId:waiting.id,type:'ura-inactivity',label:waiting.label,input:{},output:{admission:input.payload.outcome}});
+      delete state.waiting;state.nodeId=null;state.stack=[];
+      return finish({status:'COMPLETED',state,effects,trace});
+    }
+    if(episode && state.waiting.kind==='EVENT' && input.eventType==='TIMER' && envelope?.waitId===state.waiting.waitId &&
+      input.now.getTime()>=episode.lastInteractionAt+600_000){
+      const waitId=randomUUID();
+      const payload={conversationEffectVersion:2,operation:'domain',nodeType:'domain',command:'service_desk_ura_inactivity',
+        channelId:input.uraEpisode!.channelId,configurationId:episode.configurationId,configurationRevision:episode.configurationRevision,
+        target:'uraInactivityResult',timeoutMs:15000,runtimeStateVersion:stateVersion,variables:{lastInteractionAt:episode.lastInteractionAt},waitId,
+        definitionAutomationId:state.automationId,definitionVersion:state.version};
+      effects.push({nodeId:waiting.id,ordinal:0,kind:'IO_CONVERSATION',payload});
+      trace.push({nodeId:waiting.id,type:'ura-inactivity',label:waiting.label,input:{},output:{episode:episode.id,reason:'inactivity'}});
+      episode.settling=true;state.waiting={kind:'IO',nodeId:waiting.id,waitId};
+      return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:waiting.id,waitId}});
+    }
     if(input.media&&(waiting.type!=='input'||waiting.data.inputConfigVersion!==3))throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
     if(menuNavigation&&waiting.type==='menu'&&state.waiting.kind==='EVENT'&&acceptsMessage&&['voltar','0'].includes(input.text.trim().toLocaleLowerCase('pt-BR'))){
       const trail=[...(state.menuTrail??[])];
@@ -116,7 +171,7 @@ export async function executeAutomation(
       const saved=state.waiting,{config,route,text,errorText,backValue}=directoryMenu(waiting,state);
       if(!route.agents.length)throw Error('AUTOMATION_MENU_WAIT_INVALID');
       if(!saved.waitId||!Number.isInteger(saved.invalidAttempts)||saved.invalidAttempts!<0||saved.invalidAttempts!>=config.maxAttempts||
-        (config.timeoutSeconds!==undefined)!==(saved.deadlineAt!==undefined))throw Error('AUTOMATION_MENU_WAIT_INVALID');
+        (!episode && (config.timeoutSeconds!==undefined)!==(saved.deadlineAt!==undefined)))throw Error('AUTOMATION_MENU_WAIT_INVALID');
       const pending=()=>finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:waiting.id,waitId:state.waiting!.waitId!,
         ...(saved.deadlineAt===undefined?{}:{deadlineAt:new Date(saved.deadlineAt)})}} as RuntimeResult);
       if(input.inputWait?.waitId!==saved.waitId)return pending();
@@ -168,7 +223,7 @@ export async function executeAutomation(
       const config=MenuAttemptConfigSchema.parse(waiting.data),saved=state.waiting;
       if(config.menuConfigVersion!==2||!saved.waitId||!Number.isInteger(saved.invalidAttempts)||saved.invalidAttempts!<0||
         saved.invalidAttempts!>=config.maxAttempts||saved.deadlineAt!==undefined&&!Number.isFinite(saved.deadlineAt)||
-        (config.timeoutSeconds!==undefined)!==(saved.deadlineAt!==undefined))throw new Error('AUTOMATION_MENU_WAIT_INVALID');
+        (!episode && (config.timeoutSeconds!==undefined)!==(saved.deadlineAt!==undefined)))throw new Error('AUTOMATION_MENU_WAIT_INVALID');
       const pending=()=>finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:waiting.id,waitId:state.waiting!.waitId!,
         ...(saved.deadlineAt===undefined?{}:{deadlineAt:new Date(saved.deadlineAt)})}} as RuntimeResult);
       if(input.inputWait?.waitId!==saved.waitId)return pending();

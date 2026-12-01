@@ -4,7 +4,7 @@ import type {GroupPhysicalPolicy} from '../whatsapp-groups/automation-authority.
 
 /** The commercial payload cannot supply the engine's private wait envelope. */
 export function automationMessageInput(payload:Record<string,unknown>):Record<string,unknown>{
-  const {inputWait:_,...data}=payload;
+  const {inputWait:_,uraActivityOnly:_activity,...data}=payload;
   return {...data,eventType:'MESSAGE'};
 }
 
@@ -52,7 +52,9 @@ export async function promoteAttendanceInput(tx: TenantTransaction, org: string,
   await tx.query(`update automation_waits set status='RESUMED',resume_event_key=$3,resumed_at=now()
     where organization_id=$1 and id=$2`, [org, waiting.id, event.event_key]);
   await tx.query(`update automation_executions set status='QUEUED',input=$3,updated_at=now(),lease_token=null,lease_expires_at=null
-    where organization_id=$1 and id=$2`, [org, executionId, JSON.stringify({ ...automationMessageInput(event.payload),...(marked?{inputWait:{waitId:waiting.id,admittedAt:event.admittedAt!.getTime()}}:{}) })]);
+    where organization_id=$1 and id=$2`, [org, executionId, JSON.stringify({ ...automationMessageInput(event.payload),
+      ...(marked && event.payload.uraActivityOnly===true?{uraActivityOnly:true}:{}),
+      ...(marked?{inputWait:{waitId:waiting.id,admittedAt:event.admittedAt!.getTime()}}:{}) })]);
   await tx.query(`update automation_events set status='CONSUMED',consumed_at=now()
     where organization_id=$1 and id=$2 and status='PENDING'`, [org, event.id]);
   return true;

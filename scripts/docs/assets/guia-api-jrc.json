@@ -1,10 +1,10 @@
 {
-  "canonicalSha256": "be9f47dcced1a1c78439919a0b0709f3aa5eaa80bf96fa0953502ce5bfec6852",
+  "canonicalSha256": "1b24b66b3ef6be09bcdf72935860787314b73a23bb7995466aebcfebf7f85398",
   "guideSha256": "728be8df2df6f60b0f21fd497ae3b29b7e7c81da7e0b46e027b6de8b171b3c02",
   "profilesSha256": "a9da0bb99127626cbb69960cabd6c959f27cbdb5071f8ac20a1dcf850039254a",
   "exporterSha256": "6b71cf00b50a2521d8b6063c982e88f4965f7eabf0e697fb591f856be9f5aa87",
   "pdfGeneratorSha256": "cec0097c836f3cfed7643654a72eb638435829a827c43f63a3403de69fd5563e",
-  "pdfSha256": "c9c65afb7ec53c9da3b86015bbb864e128873ca173e581bef8d701250bf358e3",
+  "pdfSha256": "1a18e8e357dc28ae4ad53ad40329fdab193aab5d009be0e7e3ef039dc17611d7",
   "operationCount": 37,
   "edition": "2026-11-02"
 }

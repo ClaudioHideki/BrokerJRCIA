@@ -5,6 +5,7 @@ import {lockAttendanceChannel,resolveAttendanceScope} from '../attendance/reposi
 import {runtimeAuthorityAllows} from '../attendance/runtime-authority.js';
 import {readChatwootAttendanceGate} from '../attendance/control-service.js';
 import {remoteInteger} from './conversation-effect-proof.js';
+import {uraProtocolTarget} from './ura-protocol.js';
 export interface ActionResourceRow{id:string;organizationId:string;channelId:string;source:'LOCAL'|'CENTRAL';kind:'LABEL'|'ATTRIBUTE';name:string;key:string;revision:string;status:string;definition:ConversationAttributeDefinition|null;remoteId:number|null}
 export interface MediaAssetRow{id:string;organizationId:string;rootAutomationId:string;channelId:string;mediaId:string;revision:number;status:string;name:string;kind:'image'|'audio'|'video'|'document';mimeType:string;byteSize:number;sha256:string}
 export interface EffectAuthority{automationId:string;version:number;definitionAutomationId:string;definitionVersion:number;ownerRevision:number;controlRevision:number;cycle:number|null;profile:'STANDALONE'|'CENTRAL';channelTransport:string;scope:Awaited<ReturnType<typeof resolveAttendanceScope>>}
@@ -34,6 +35,14 @@ export async function assertEffectAuthority(tx:TenantTransaction,item:OutboxRow,
   and ${requireLease?"status='UNKNOWN' and lease_token=$3 and lease_expires_at>clock_timestamp()":"status in ('UNKNOWN','SENT')"} for update`,requireLease?[item.organizationId,item.id,item.leaseToken]:[item.organizationId,item.id])).rows[0];
  if(!e||!owned||e.status!=='WAITING'||e.bindingStatus!=='ACTIVE'||!await runtimeAuthorityAllows(tx,{organizationId:item.organizationId,channelId:item.channelId,conversationId:item.conversationId,automationId:e.automationId,version:e.version,executionId:item.executionId},false))throw Error('AUTOMATION_EFFECT_AUTHORITY_LOST');
  const waiting=e.state.waiting as {kind?:string;nodeId?:string;waitId?:string}|undefined;
+ if(item.payload.command==='service_desk_ura_inactivity'){
+   const target=await uraProtocolTarget(tx,item.organizationId,item.channelId,e.automationId,e.version,item.conversationId);
+   const episode=e.state.uraEpisode as {id?:string;settling?:boolean;lastInteractionAt?:number}|undefined;
+   const clock=(item.payload.variables as {lastInteractionAt?:number}|undefined)?.lastInteractionAt;
+   if(!target || !episode?.settling || episode.id!==item.executionId || target.configurationId!==item.payload.configurationId ||
+      target.configurationRevision!==item.payload.configurationRevision || !Number.isSafeInteger(clock) ||
+      clock!==episode.lastInteractionAt)throw Error('AUTOMATION_EFFECT_AUTHORITY_LOST');
+ }
  if(waiting?.kind!=='IO'||waiting.nodeId!==item.nodeId||waiting.waitId!==item.id||item.payload.waitId!==item.id||e.state.automationId!==item.payload.definitionAutomationId||e.state.version!==item.payload.definitionVersion)throw Error('AUTOMATION_EFFECT_AUTHORITY_LOST');
  const scope=await resolveAttendanceScope(tx,item.organizationId,item.channelId),gate=await readChatwootAttendanceGate(tx,{organizationId:item.organizationId,channelId:item.channelId,conversationId:item.conversationId!,effectOutboxId:item.id});
  if(!gate.allowed)throw Error('AUTOMATION_EFFECT_AUTHORITY_LOST');
