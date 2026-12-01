@@ -4,8 +4,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { attendanceDatabase, seedAttendanceTenant } from './helpers/attendance.js';
 import { initializeChatwootAttendanceMap } from '../../src/modules/integrations/chatwoot-attendance-store.js';
 import { chatwootEnvironment, createChatwootService, type ChatwootOptions } from '../../src/modules/integrations/chatwoot-service.js';
-import { registerPendingMedia } from '../../src/modules/messaging/media-store.js';
+import { createMediaStore, registerPendingMedia } from '../../src/modules/messaging/media-store.js';
 import { createChatwootWorker } from '../../src/modules/integrations/chatwoot-worker.js';
+import { createMessagingWorker } from '../../src/modules/messaging/worker.js';
 import { freezeReplyCohort } from '../../src/modules/integrations/freeze-reply-cohort.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 
@@ -369,6 +370,67 @@ describe('durable new human intent around unrelated uncertain mirrors', () => {
     expect((await db.database.pool.query("SELECT status FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY'",[t.org])).rows)
       .toEqual([{status:'SUCCEEDED'}]);
   });
+
+  it.each(['approved-original','current-traffic','outside-scope','same-contact','target-changed','recorded-attempt','caption-changed','prior-send'] as const)
+    ('isolates a pre-operation inbound failure for a human document reply (%s)',async scenario=>{
+      const sameContact=scenario==='same-contact';
+      const t=await fixture(sameContact);
+      const p=db.database.pool;
+      const provider=randomUUID(),instance=randomUUID();
+      await p.query("INSERT INTO provider_accounts(id,organization_id,provider,name,credential_reference) VALUES($1,$2,'BAILEYS','synthetic','vault://synthetic')",[provider,t.org]);
+      await p.query("INSERT INTO instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1::uuid,$2,$3,'synthetic',$1::text,'CONNECTED')",[instance,t.org,provider]);
+      await p.query("UPDATE messaging_channels SET provider='BAILEYS',provider_account_id=$2,instance_id=$3,phone_number_id=NULL,waba_id=NULL WHERE id=$1",[t.channel,provider,instance]);
+      const old=(await p.query('SELECT message_id FROM integration_jobs WHERE id=$1',[t.unknown])).rows[0].message_id;
+      if(sameContact)await p.query('DELETE FROM chatwoot_mirror_attempts WHERE job_id=$1',[t.unknown]);
+      await p.query('UPDATE messaging_messages SET upstream_message_id=$2 WHERE id=$1',[old,randomUUID()]);
+      const source=sameContact?'second-source':'first-source';
+      const target={account:'7',inbox:'9',revision:scenario==='target-changed'?99:1,instance,conversation:sameContact?'52':'51',
+        contact:sameContact?'42':'41',sourceHash:createHash('sha256').update(source).digest('hex')};
+      await p.query("UPDATE integration_jobs SET last_error='INTEGRATION_PROCESSING_FAILED',payload=$2 WHERE id=$1",[t.unknown,{admittedInboxTarget:target}]);
+      if(scenario==='recorded-attempt')await p.query(`INSERT INTO chatwoot_mirror_attempts(organization_id,channel_id,integration_id,destination_revision,
+        account_id,inbox_id,conversation_id,remote_conversation_id,cycle,message_id,job_id,lease_token,state)
+        VALUES($1,$2,$3,1,7,9,$4,51,1,$5,$6,$7,'UNKNOWN')`,[t.org,t.channel,t.integration,t.conversation,old,t.unknown,randomUUID()]);
+      const attachments=[{id:901,file_type:'file'}],caption='Synthetic PDF';
+      t.setCanonical({source_id:scenario==='prior-send'?'WAID:already-sent':null,content:scenario==='caption-changed'?'Changed PDF':caption+'\r\n\n',
+        created_at:Math.floor(Date.now()/1000),attachments});
+      await t.ingest({...t.message,content:caption,attachments});
+      const scopes=[{integrationId:t.integration,activeAfter:scenario==='current-traffic'?'2020-01-01T00:00:00Z':'2100-01-01T00:00:00Z',
+        pendingMessageIds:scenario==='outside-scope'||scenario==='current-traffic'?[]:[701]}];
+      const options={...t.options,humanReplyResumeScopes:scopes};
+      await Promise.all([createChatwootWorker(options).runOnce(t.org),createChatwootWorker(options).runOnce(t.org)]);
+      await t.ingest({...t.message,content:caption,attachments});
+      await createChatwootWorker(options).runOnce(t.org);
+      const rows=(await p.query('SELECT m.content FROM messaging_outbox o JOIN messaging_messages m ON (m.organization_id,m.id)=(o.organization_id,o.message_id) WHERE o.organization_id=$1',[t.org])).rows;
+      if(scenario==='approved-original'||scenario==='current-traffic'){
+        expect(rows).toEqual([{content:expect.objectContaining({type:'MEDIA',kind:'document',caption:caption+'\r\n\n'})}]);
+        expect((await p.query("SELECT status,attempts FROM integration_jobs WHERE organization_id=$1 AND kind='CHATWOOT_REPLY'",[t.org])).rows)
+          .toEqual([{status:'SUCCEEDED',attempts:1}]);
+        const media=createMediaStore({transact:db.transact,encryptionKey:t.options.encryptionKey,
+          async download(){return {bytes:Buffer.from('%PDF-1.4\n%%EOF\n'),mimeType:'application/pdf',kind:'document',fileName:'synthetic.pdf'};}});
+        await media.runOnce(t.org);
+        const repository=createPostgresMessagingRepository();
+        let accepted=0;
+        const unexpected=async()=>{throw new Error('unexpected synthetic transport');};
+        const workerOptions={repository,transact:db.transact,resolveMetaClient:unexpected,resolveTypebotClient:unexpected,
+          resolveQrClient:async()=>({sendText:unexpected,sendTemplate:unexpected,listTemplates:async()=>[]}),
+          prepareMedia:async()=>async()=>{accepted++;return {upstreamMessageId:'synthetic-pdf-accepted'};}};
+        const dispatcher=createMessagingWorker(workerOptions);
+        if(scenario==='current-traffic'){
+          const interrupted=createMessagingWorker({...workerOptions,repository:{...repository,async completeSend(tx,args){
+            await repository.completeSend(tx,args);throw new Error('synthetic loss after provider acceptance');
+          }}});
+          await expect(interrupted.runOnce(t.org)).rejects.toThrow('synthetic loss after provider acceptance');
+          await p.query("UPDATE qr_dispatch_attempts SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1",[t.org]);
+          await p.query("UPDATE messaging_outbox SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1",[t.org]);
+        }
+        await Promise.all([dispatcher.runOnce(t.org),createMessagingWorker(workerOptions).runOnce(t.org)]);
+        expect(accepted).toBe(1);
+        expect((await p.query('SELECT state,provider_message_id FROM qr_dispatch_attempts WHERE organization_id=$1',[t.org])).rows)
+          .toEqual(scenario==='current-traffic'?[{state:'UNKNOWN',provider_message_id:null}]:[{state:'CONFIRMED',provider_message_id:'synthetic-pdf-accepted'}]);
+      }else expect(rows).toEqual([]);
+      expect((await p.query('SELECT status,attempts FROM integration_jobs WHERE id=$1',[t.unknown])).rows)
+        .toEqual([{status:'UNKNOWN',attempts:1}]);
+    });
 
   it.each(['success','first-contact','first-outside-rollout','first-phone-overlap','first-source-overlap','first-id-overlap','same-contact','ambiguous-source','changed-message','historical-callback'] as const)
     ('checks a new intent on a second remote conversation, preserving older waiting jobs (%s)',async scenario=>{

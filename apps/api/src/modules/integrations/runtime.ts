@@ -7,6 +7,7 @@ import { createRedactedLogger } from '@jrc/security';
 import type { Pool } from "pg";
 import {createCentralCutoverService} from '../channels/central-cutover-service.js';
 import { z } from "zod";
+import { humanReplyResumeScopesSchema } from './chatwoot-human-intent.js';
 import { withOrganizationTransaction } from "../../db/tenant-transaction.js";
 import {
   createQrMessagingService,
@@ -210,6 +211,7 @@ export function createIntegrationRuntime(
         humanGroupIngressOrganizations: ingressOrganizations,
         preDispatchTimeoutOrganizations: new Set((environment.CHATWOOT_PRE_DISPATCH_TIMEOUT_ORGANIZATIONS ?? '')
           .split(',').map(value => value.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
+        humanReplyResumeScopes: humanReplyResumeScopesSchema.parse(JSON.parse(environment.CHATWOOT_HUMAN_REPLY_RESUME_SCOPES || '[]')),
         statusReceiptRecoveryOrganizations: new Set((environment.CHATWOOT_STATUS_RECEIPT_RECOVERY_ORGANIZATIONS ?? '')
           .split(',').map(value=>value.trim()).filter(Boolean).map(id=>z.uuid().parse(id))),
         groupHumanAssignmentTargets: liveMirrorTargetSchema.array().parse(JSON.parse(environment.CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS || '[]')),

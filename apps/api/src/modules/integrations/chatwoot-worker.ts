@@ -34,7 +34,7 @@ import type { ChatwootAttendanceEvent } from './chatwoot-attendance-events.js';
 import {mayStartIndependentHumanCycle,preparePhysicalConversationCycle} from './chatwoot-conversation-cycle.js';
 import {canonicalCampaignRecipient,requireCampaignIntent,verifyCanonicalCampaignMessage} from './chatwoot-campaign-authority.js';
 import {guardDirectSource,hasBrokerMirrorMarker,railsDeleted} from './direct-source-policy.js';
-import {requireCanonicalHumanIntent} from './chatwoot-human-intent.js';
+import {humanReplyResumeScopesSchema,requireCanonicalHumanIntent} from './chatwoot-human-intent.js';
 import {lockChatwootDestination} from './chatwoot-destination.js';
 import {assertChatwootMirrorContext} from './chatwoot-mirror-context.js';
 import {LIVE_INGRESS_PROTOCOL,liveIngressLookup,liveIngressProofSchema,type LiveIngressProof} from './chatwoot-live-ingress.js';
@@ -107,6 +107,7 @@ interface Job {
   integration_id: string;
   kind: "CHATWOOT_REPLY" | "MIRROR_MESSAGE";
   message_id: string | null;
+  created_at: Date;
   attempts: number;
   lease_token: string;
   payload: Record<string, unknown>;
@@ -148,6 +149,11 @@ export function createChatwootWorker(options: ChatwootOptions) {
   const env = chatwootEnvironment(options),
     repo = createPostgresMessagingRepository(),
     tx = options.transact;
+  const replyResumeScopes=humanReplyResumeScopesSchema.parse(options.humanReplyResumeScopes??[]);
+  // Only parsed UUIDs, timestamps and integer IDs enter this SQL expression.
+  const scopedReplyResume=replyResumeScopes.map(scope=>`(j.integration_id='${scope.integrationId}'::uuid AND
+    (j.created_at>=to_timestamp(${Date.parse(scope.activeAfter)/1000}) OR
+      j.payload->>'messageId' IN (${scope.pendingMessageIds.map(id=>`'${id}'`).join(',')||'NULL'})))`).join(' OR ')||'false';
   // An uncertain mirror must fence its contact, including later physical cycles,
   // without stopping inbound mirrors for unrelated contacts. Only a separately
   // authenticated campaign or canonical durable human intent with an exact
@@ -197,6 +203,24 @@ export function createChatwootWorker(options: ChatwootOptions) {
                 AND blocked_map.remote_conversation_id::text=blocked.payload->>'conversationId'))))`;
   // Only the new durable human-intent protocol can isolate an uncertain mirror.
   // Legacy replies have no such proof and retain the integration-wide fence.
+  const unrelatedPreOperationMirror = `(${scopedReplyResume}) AND blocked.kind='MIRROR_MESSAGE' AND blocked.attempts=1
+    AND blocked.last_error='INTEGRATION_PROCESSING_FAILED' AND NOT (blocked.payload ?| ARRAY['operation','preDispatchRecovery','liveIngressProof','reviewedInboxTarget'])
+    AND blocked_message.direction='INCOMING' AND blocked_message.source='CONTACT' AND NOT blocked_message.is_historical
+    AND COALESCE(blocked_message.upstream_message_id,'')<>'' AND blocked_conversation.recipient_kind='INDIVIDUAL'
+    AND blocked_conversation.contact_id<>human_conversation.contact_id
+    AND EXISTS(SELECT 1 FROM chatwoot_conversations saved
+      JOIN messaging_channels ch ON ch.organization_id=saved.organization_id AND ch.id=c.channel_id
+      WHERE saved.organization_id=blocked.organization_id AND saved.integration_id=blocked.integration_id
+        AND saved.conversation_id=blocked_conversation.id AND saved.remote_conversation_id<>human_map.remote_conversation_id
+        AND saved.contact_id<>human_map.contact_id AND ch.instance_id IS NOT NULL
+        AND blocked.payload->'admittedInboxTarget' @> jsonb_build_object(
+          'revision',human_destination.revision,'account',human_account.account_id::text,'inbox',c.inbox_id::text,'instance',ch.instance_id,
+          'conversation',saved.remote_conversation_id::text,'contact',saved.contact_id::text,
+          'sourceHash',encode(sha256(convert_to(saved.source_id,'UTF8')),'hex')))
+    AND NOT EXISTS(SELECT 1 FROM chatwoot_mirror_attempts a WHERE a.organization_id=blocked.organization_id
+      AND a.integration_id=blocked.integration_id AND a.message_id=blocked.message_id)
+    AND NOT EXISTS(SELECT 1 FROM chatwoot_messages m WHERE m.organization_id=blocked.organization_id
+      AND m.integration_id=blocked.integration_id AND m.message_id=blocked.message_id)`;
   const independentHumanReply = `j.kind='CHATWOOT_REPLY' AND j.payload->>'attendanceKind'='HUMAN_PUBLIC' AND EXISTS(
     SELECT 1 FROM chatwoot_conversations human_map
     JOIN messaging_conversations human_conversation ON human_conversation.organization_id=human_map.organization_id
@@ -225,6 +249,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
         LEFT JOIN messaging_conversations blocked_conversation ON blocked_conversation.organization_id=blocked_message.organization_id
           AND blocked_conversation.id=blocked_message.conversation_id AND blocked_conversation.channel_id=blocked_message.channel_id
         WHERE blocked.organization_id=j.organization_id AND blocked.integration_id=j.integration_id AND blocked.status='UNKNOWN'
+          AND (${unrelatedPreOperationMirror}) IS NOT TRUE
           AND (blocked.kind<>'MIRROR_MESSAGE' OR blocked.payload->>'operation' IS DISTINCT FROM 'SEND_MESSAGE'
             OR blocked_conversation.contact_id IS NULL
             OR (blocked_conversation.contact_id=human_conversation.contact_id AND NOT EXISTS(
@@ -584,9 +609,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
         AND old.payload->'directEvolutionReceipt'->>'origin'=a.base_url LIMIT 1`,
       [job.organization_id,job.integration_id,String(job.payload.messageId)]));
     if(closed.rowCount)throw new IntegrationError('CHATWOOT_DIRECT_SOURCE_REVIEW',409);
+    const resumeScope=job.payload.attendanceKind==='HUMAN_PUBLIC'&&typeof job.payload.outboundIntentId==='string'
+      ? replyResumeScopes.find(scope=>scope.integrationId===job.integration_id&&(
+        job.created_at.getTime()>=Date.parse(scope.activeAfter)||scope.pendingMessageIds.includes(Number(job.payload.messageId))))
+      : undefined;
+    const approvedPending=resumeScope?.pendingMessageIds.includes(Number(job.payload.messageId));
     let verifyDirectSourceScope: ((t:TenantTransaction)=>Promise<void>) | undefined;
     let guardedCanonical: Awaited<ReturnType<ReturnType<typeof env.client>['canonicalMessage']>> | undefined;
-    if(guardDirectSource(options,job.integration_id)){
+    if(resumeScope||guardDirectSource(options,job.integration_id)){
       const scoped=await tx(job.organization_id,async t=>({
         account:await readChatwootAccount(t,job.organization_id),
         connection:await readChatwootConnection(t,job.organization_id,job.integration_id)
@@ -665,10 +695,13 @@ export function createChatwootWorker(options: ChatwootOptions) {
     }
     function verifyHumanIntent(accountId:number,inboxId:number,senderId:number,admittedAt?:Date){
       if(!data.outboundIntentId)throw new IntegrationError('CHATWOOT_HUMAN_INTENT_NOT_PROVEN',409);
-      requireCanonicalHumanIntent(humanCanonical,{guardDirectSource:guardDirectSource(options,job.integration_id),intentId:data.outboundIntentId,integrationId:job.integration_id,accountId,inboxId,
+      const content=requireCanonicalHumanIntent(humanCanonical,{guardDirectSource:Boolean(resumeScope)||guardDirectSource(options,job.integration_id),
+        allowTrailingLineEndings:Boolean(resumeScope),intentId:data.outboundIntentId,integrationId:job.integration_id,accountId,inboxId,
         conversationId:data.conversationId,messageId:data.messageId,senderId,...(admittedAt?{admittedAt}:{}),
         ...(data.content?{content:data.content}:{}),...(data.caption!==undefined?{caption:data.caption}:{}),
         ...(data.attachments?{attachments:data.attachments}:{})});
+      if(data.content&&content!==data.content.text)data.content={type:'TEXT',text:content};
+      if(data.attachments&&content!==(data.caption??''))data.caption=content;
     }
     let remote:
       | Awaited<ReturnType<ReturnType<typeof env.client>["conversation"]>>
@@ -843,7 +876,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
             event.remoteMessageId!==data.messageId||event.remoteConversationId!==data.conversationId||
             observation.credential_revision!==scope.credentialRevision||observation.channel_id!==scope.channelId)
             throw new IntegrationError('CHATWOOT_HUMAN_INTENT_NOT_PROVEN',409);
-          verifyHumanIntent(scope.accountId,scope.inboxId,event.senderId,data.newCycleAdmission?observation.created_at:undefined);
+          verifyHumanIntent(scope.accountId,scope.inboxId,event.senderId,
+            data.newCycleAdmission||(resumeScope&&!approvedPending)?observation.created_at:undefined);
           // A canonical GET happens outside this transaction. Re-check the
           // uncertain-mirror proof under the channel lock before any enqueue.
           const isolated=await t.query(`SELECT 1 FROM integration_jobs j
@@ -853,6 +887,11 @@ export function createChatwootWorker(options: ChatwootOptions) {
                 AND blocked.integration_id=j.integration_id AND blocked.status='UNKNOWN') OR (${independentHumanReply}))`,
             [job.organization_id,job.id]);
           if(!isolated.rowCount)throw new IntegrationError('ATTENDANCE_CONTROL_RECONCILIATION_REQUIRED',409);
+          if(resumeScope){
+            const prior=await t.query(`SELECT 1 FROM chatwoot_messages m WHERE m.organization_id=$1 AND m.integration_id=$2
+              AND m.remote_message_id=$3 LIMIT 1`,[job.organization_id,job.integration_id,data.messageId]);
+            if(prior.rowCount)throw new IntegrationError('CHATWOOT_DIRECT_SOURCE_REVIEW',409);
+          }
         }
         const observedGreeting=observation.event.kind==='AUTOMATED_REPLY'&&observation.event.nativeGreeting===true;
         if(observedGreeting!==(data.nativeGreeting===true)||observedGreeting&&(

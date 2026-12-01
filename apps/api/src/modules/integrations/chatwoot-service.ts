@@ -44,6 +44,7 @@ export interface ChatwootOptions extends DirectSourcePolicy {
   humanGroupIngressOrganizations?: ReadonlySet<string>;
   statusReceiptRecoveryOrganizations?: ReadonlySet<string>;
   preDispatchTimeoutOrganizations?: ReadonlySet<string>;
+  humanReplyResumeScopes?: import('./chatwoot-human-intent.js').HumanReplyResumeScopes;
   firstContactIntegrations?: ReadonlySet<string>;
   groupPolicy?:import('../whatsapp-groups/automation-authority.js').GroupPhysicalPolicy;
   baseUrl?: string;
