@@ -124,3 +124,31 @@ test('the engine refuses a ready reference from another capture scope and preser
   const [page]=await journal.history.pending(scope,{runId});
   assert.deepEqual(page.chunk.records.map(r=>r.kind==='GAP'?r.reason:r.kind),['MEDIA_UNAVAILABLE']);
 });
+
+test('pauses retroactive socket capture for one organization while preserving live journal delivery', async () => {
+  const paused = randomUUID();
+  const configure = organizationId => {
+    const binding = { instanceId: randomUUID(), instanceName: randomUUID(), generation: 1, destinationId: randomUUID(), revision: 1 };
+    const scope = { organizationId, channelId: randomUUID(), instanceId: binding.instanceId, engineId: 'synthetic-engine', engineGeneration: 1,
+      sessionGeneration: randomUUID(), bindingFingerprint: bindingFingerprint(binding), identityScopeId: null, historyAccountIdentity: null, ownerFingerprint: null };
+    const journal = createOriginJournal({ pool, encryptionKey: key, history: { maxStagedBytes: 2000000 } });
+    const engine = createOriginEngineComposition({ binding, pool, journal,
+      env: { ...enabled, WHATSAPP_AUTO_HISTORY_PAUSED_ORGANIZATIONS: paused }, history: { scope, runId: randomUUID() },
+      resolveBinding: async () => binding,
+      transport: { endpoint: 'https://broker.invalid/v1/webhooks/whatsapp/' + binding.destinationId, bearerToken: 'synthetic-test-only' },
+    });
+    return { binding, scope, journal, engine };
+  };
+  const event = { key: { id: 'synthetic-live-independent', remoteJid: '15555550000@s.whatsapp.net', fromMe: false },
+    messageTimestamp: 1600000000, message: { conversation: 'Synthetic history and live proof' } };
+  for (const [organizationId, expectedHistory] of [[paused, 0], [randomUUID(), 1]]) {
+    const { binding, scope, journal, engine } = configure(organizationId);
+    const receipt = await engine.capture({
+      'messaging-history.set': { isLatest: true, progress: 100, chats: [], contacts: [], messages: [event] },
+      'messages.upsert': { type: 'notify', messages: [event] },
+    });
+    assert.equal(receipt.captured, 1);
+    assert.equal((await journal.history.pending(scope)).length, expectedHistory);
+    assert.equal((await journal.claim(binding)).body.data.key.id, event.key.id);
+  }
+});

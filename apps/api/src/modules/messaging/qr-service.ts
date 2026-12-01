@@ -30,6 +30,9 @@ export interface QrServiceOptions {
   webhookOrigin: string;
   signingKey: string;
   identity?: ChatwootHealth | undefined;
+  groupPausedOrganizations?: ReadonlySet<string>;
+  autoHistoryPausedOrganizations?: ReadonlySet<string>;
+  qrMedia20Organizations?: ReadonlySet<string>;
   groups?: ReturnType<typeof createWhatsAppGroupEvents> | undefined;
   groupAutomation?: Pick<ReturnType<typeof createGroupAutomationRuntime>, 'ingestWithinTransaction'> | undefined;
   transact<T>(org: string, operation: OrganizationTransaction<T>): Promise<T>;
@@ -182,7 +185,8 @@ export function createQrMessagingService(options: QrServiceOptions) {
         baseUrl: options.baseUrl,
         apiKey: options.apiKey,
         instanceKey: info.upstream_instance_key,
-      })).downloadMedia(messageId,inboundNotice && inboundNoticesEnabled(channel.organizationId,channel.id));
+      })).downloadMedia(messageId,inboundNotice && inboundNoticesEnabled(channel.organizationId,channel.id),
+        options.qrMedia20Organizations?.has(channel.organizationId) === true);
     },
     async ingest(
       channelId: string,
@@ -232,9 +236,15 @@ export function createQrMessagingService(options: QrServiceOptions) {
         if (!channel || !row || channel.instanceId !== binding.instanceId)
           throw error("QR_WEBHOOK_UNAUTHORIZED", 401);
         const historical=String(envelope.event).toLowerCase().replace(/_/gu,'.')==='messages.set';
+        if (historical && options.autoHistoryPausedOrganizations?.has(binding.organizationId)) {
+          if (originReceipt) throw error('QR_HISTORY_OPERATIONS_PAUSED',409);
+          return 'accepted' as const;
+        }
         const groupCustody = groupIngressCustodyScopes.get(binding.organizationId + '/' + channelId);
         let events=historical?normalizeQrHistoryEvent(payload,row.upstream_instance_key):normalizeQrEvent(payload,row.upstream_instance_key,Boolean(groupCustody),
           !originReceipt && inboundNoticesEnabled(binding.organizationId,channelId));
+        const groupOperationsPaused = options.groupPausedOrganizations?.has(binding.organizationId);
+        if (groupOperationsPaused) events = events.filter(event => event.kind !== 'group' && event.kind !== 'group-text' && event.kind !== 'group-media');
         if(authority?.reconciliationOnly&&events.some(event=>!['status','group-status'].includes(event.kind)))throw error('EVOLUTION_ENGINE_DISABLED',409);
         // Receipt and message/projection effects are committed together. A duplicate does not rerun bots or observers.
         if(originReceipt){

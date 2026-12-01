@@ -35,6 +35,9 @@ export function createOriginEngineComposition(options) {
   const historyEnabled = options.env?.HISTORY_SYNC_V2_ENABLED === 'true';
   const historyScope = options.history?.scope ? Object.freeze({ ...options.history.scope }) : null;
   const historyRunId = options.history?.runId;
+  const pausedHistoryOrganizations = new Set((options.env?.WHATSAPP_AUTO_HISTORY_PAUSED_ORGANIZATIONS ?? '')
+    .split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
+  const captureHistory = historyEnabled && !pausedHistoryOrganizations.has(historyScope?.organizationId);
   const resolveMediaReference = options.history?.mediaReference;
   if (historyEnabled && (!enabled || !historyScope || historyScope.instanceId !== (options.history.canonicalInstanceId??binding.instanceId)
     || historyScope.engineGeneration !== binding.generation || historyScope.bindingFingerprint !== (options.history.configurationFingerprint??fingerprint)
@@ -51,7 +54,7 @@ export function createOriginEngineComposition(options) {
     return reference?.persisted === true && reference.scopeKey === historyCaptureScopeKey(historyScope) ? reference : null;
   };
   const snapshot = events => {
-    const historical = historyEnabled && events?.['messaging-history.set']
+    const historical = captureHistory && events?.['messaging-history.set']
       ? options.journal.history.prepare(historyScope, historyRunId, events,
         { provenance: 'SOCKET', captureId: randomUUID(), capturedAt: new Date(), startOrdinal: 0, mediaReference }) : null;
     const mediaToken=historyEnabled&&options.brokerPull===true&&events?.['messages.upsert']?.type==='notify'

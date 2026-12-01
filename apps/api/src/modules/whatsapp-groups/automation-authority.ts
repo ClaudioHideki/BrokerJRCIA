@@ -1,7 +1,7 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
 import {AUTOMATION_ORIGIN} from '@jrc/contracts';
 import {createHmac} from 'node:crypto';
-export interface GroupPhysicalPolicy {encryptionKey:string;configurationScope:string}
+export interface GroupPhysicalPolicy {pausedOrganizations?:ReadonlySet<string>;encryptionKey:string;configurationScope:string}
 export async function currentGroupWebhookBinding(tx:TenantTransaction,org:string,channel:string,policy:GroupPhysicalPolicy){
   const row=(await tx.query<{instance_id:string;upstream_instance_key:string}>(`SELECT c.instance_id,i.upstream_instance_key FROM messaging_channels c JOIN instances i ON i.organization_id=c.organization_id AND i.id=c.instance_id WHERE c.organization_id=$1 AND c.id=$2`,[org,channel])).rows[0];
   return row?createHmac('sha256',Buffer.from(policy.encryptionKey,'base64')).update('whatsapp-group-webhook-binding:v2\0')

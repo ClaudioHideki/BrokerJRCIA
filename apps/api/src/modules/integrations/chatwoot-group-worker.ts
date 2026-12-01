@@ -118,7 +118,7 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
    // Capture the prior operation before any guard hook can record a new phase.
    const protocol=!mapped&&typeof job.payload.remoteMessageId!=='number'
     ?await guarded('GROUP_LIVE_CAPABILITY',false,()=>selectLiveMirrorProtocol({client,scope:liveScope,accountId:current.accountId,inboxId:current.inboxId,
-      recorded:job.payload.mirrorProtocol,hasPriorAttempt,operation:originalOperation})):'GENERIC';
+      recorded:job.payload.mirrorProtocol,hasPriorAttempt,operation:originalOperation,...(media?{mediaBytes:media.bytes.byteLength}:{})})):'GENERIC';
    let map=await tx(org,t=>readGroupRemoteMap(t,current));
    if(current.receptionOnly&&!mapped&&!resumingNative&&protocol!==LIVE_INGRESS_PROTOCOL)throw new IntegrationError('GROUP_NATIVE_INGRESS_REQUIRED',409);
    if(rejectedRetryProof&&(!map||Number(map.remote_conversation_id)!==rejectedRetryProof.conversation_id))
@@ -187,7 +187,7 @@ export function createChatwootGroupWorker(options:ChatwootOptions,hooks:{before(
     try{remoteMessageId=body&&started.proof?await dispatchNativeLiveMirror({client,body,proof:started.proof,accountId:current.accountId,...(media?{file:media}:{}),
      guard:(_operation,mutation,work)=>guarded('GROUP_SEND_MESSAGE',mutation,work),
      pin:async proof=>{await tx(org,t=>assertCurrent(t,job,current,message.provider_scope));await hooks.progress(job,{liveIngressProof:proof});await tx(org,t=>assertCurrent(t,job,current,message.provider_scope));}})
-     :await guarded('GROUP_SEND_MESSAGE',true,()=>media?client.sendMedia(current.accountId,remote,media,{...presentation,presentationText:text})
+     :await guarded('GROUP_SEND_MESSAGE',true,()=>media?client.sendMedia(current.accountId,remote,media,{...presentation,presentationText:text,qr:true})
       :client.sendMessage(current.accountId,remote,{...presentation,text}));}
     catch(error){try{await tx(org,t=>failChatwootMirrorAttempt(t,scope,{attemptId:attempt.id,uncertain:!(error instanceof ChatwootError)||error.uncertain}));}catch{}throw error;}
     try{await tx(org,async t=>{await assertCurrent(t,job,current,message.provider_scope);await confirmChatwootMirrorAttempt(t,scope,{attemptId:attempt.id,remoteMessageId:remoteMessageId!});await t.query('INSERT INTO chatwoot_messages(organization_id,integration_id,message_id,remote_message_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[org,job.integration_id,message.id,remoteMessageId]);});}

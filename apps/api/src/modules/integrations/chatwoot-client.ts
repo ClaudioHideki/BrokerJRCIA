@@ -17,6 +17,8 @@ import {
   mediaKind,
   safeMediaName,
   validateMedia,
+  validateQrMedia,
+  MAX_QR_MEDIA_BYTES,
   type BinaryMedia,
 } from "@jrc/providers";
 
@@ -936,9 +938,9 @@ export class ChatwootClient {
     file: BinaryMedia,
     input: { incoming: boolean; brokerMessageId: string; messageOrigin?:'EXTERNAL_OBSERVED'; dispatchProof?:string;
       /** Internal mirror presentation, separate from the provider caption limit. */
-      presentationText?:string },
+      presentationText?:string; qr?:boolean },
   ): Promise<number> {
-    validateMedia(file);
+    (input.qr ? validateQrMedia : validateMedia)(file);
     if(input.presentationText!==undefined&&!z.string().min(1).max(4096).safeParse(input.presentationText).success)
       throw new ChatwootError('CHATWOOT_MEDIA_PRESENTATION_INVALID');
     const form = new FormData();
@@ -974,6 +976,7 @@ export class ChatwootClient {
     messageId: number,
     attachmentId: number,
     humanReplyProof?:{message:string;recipient:string},
+    qr = false,
   ): Promise<BinaryMedia> {
     // A group display contact has no individual telephone. Download authority
     // comes from the exact scoped conversation/message/attachment, not a phone.
@@ -1078,7 +1081,7 @@ export class ChatwootClient {
         );
       }
       let mimeType = canonicalMediaMime(response.headers.get("content-type") ?? "");
-      const bytes = await readMediaBytes(response);
+      const bytes = await readMediaBytes(response, qr ? MAX_QR_MEDIA_BYTES : undefined);
       if(humanReplyProof&&typeof asset.file_size==='number'&&asset.file_size!==bytes.length)throw new MediaError('MEDIA_CONTEXT_CHANGED');
       // Active Storage identifies Ogg/Opus as audio/opus. Providers consume
       // audio/ogg; normalize only this scoped audio asset with a complete
@@ -1107,7 +1110,7 @@ export class ChatwootClient {
         decodeURIComponent(encodedName),
       );
       const file = { bytes, mimeType, kind, fileName };
-      validateMedia(file);
+      (qr ? validateQrMedia : validateMedia)(file);
       return file;
     }
     throw new MediaError("MEDIA_REDIRECT_LIMIT");

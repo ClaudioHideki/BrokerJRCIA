@@ -9,6 +9,7 @@ import { createPostgresAutomationRepository } from '../modules/automations/repos
 import { workerInstanceId } from '../modules/observability/service.js';
 import { scanOperationalOrganizations } from './automation-worker.js';
 import { automationRuntimeEnabled, recordAutomationHeartbeat } from '../modules/automations/availability.js';
+import {readPausedOrganizations} from '../modules/whatsapp-groups/operational-pause.js';
 import {loadIntegrationConfig} from '../modules/integrations/runtime.js';
 import {createEvolutionFleetRuntime} from '../modules/evolution-fleet/runtime.js';
 
@@ -16,6 +17,7 @@ export async function runSchedulerWorker(environment:NodeJS.ProcessEnv=process.e
   const interval=z.coerce.number().int().min(100).max(60000).default(1000).parse(environment.SCHEDULER_WORKER_INTERVAL_MS),pool=new Pool({connectionString:databaseUrl,...loadDatabasePoolBudget(environment,'SCHEDULER_WORKER'),statement_timeout:30000});
   const transact=<T>(org:string,work:Parameters<typeof withOrganizationTransaction<T>>[2])=>withOrganizationTransaction(pool,org,work),config=loadIntegrationConfig(environment);
   const groupPolicy=config.qr&&environment.INTEGRATION_ENCRYPTION_KEY?{encryptionKey:environment.INTEGRATION_ENCRYPTION_KEY,
+    pausedOrganizations:readPausedOrganizations(environment.WHATSAPP_GROUP_PAUSED_ORGANIZATIONS),
     configurationScope:createEvolutionFleetRuntime(environment,transact).configurationScope(config.qr.webhookOrigin)}:undefined;
   const repository=createPostgresAutomationRepository(groupPolicy);
   const enabled=automationRuntimeEnabled(environment);

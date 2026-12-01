@@ -55,3 +55,13 @@ Um resultado remoto incerto conserva `UNKNOWN` para reconciliação por leitura,
 Após instalar, homologar texto e mídia nos dois sentidos, download autorizado, negativa para outra empresa, reinício com operação pendente e exclusão controlada de dados sintéticos. Readiness e testes locais não comprovam esses resultados no servidor.
 
 O backup precisa conservar banco, objetos privados e chaves da mesma janela. O utilitário de backup anterior não coleta este bucket automaticamente. A automação de backup/restauração de objetos e o ensaio integrado pertencem ao incremento C5; até sua conclusão, registre o procedimento operacional do bucket e teste a restauração isolada.
+
+## Limite QR durante a transição — 01/12/2026
+
+`WHATSAPP_QR_MEDIA_20_MIB_ORGANIZATIONS` recebe UUIDs separados por vírgula. As organizações selecionadas podem receber e enviar mídia QR de atendimento até 20 MiB. As demais conservam o limite de 16 MiB e os limites anteriores por tipo nas novas admissões. A validação da Meta conserva seus tetos por tipo e total. O upload público Partner, o upload de automação e os anexos do importador histórico conservam os limites de seus respectivos fluxos.
+
+A migração `0099_qr_media_20_mib` amplia os CHECKs de `messaging_media.byte_size`, `media_private_objects.plain_byte_size` e `media_private_objects.cipher_byte_length`. Os CHECKs são declarados `NOT VALID` para evitar varrer linhas antigas enquanto as tabelas estão bloqueadas. As novas gravações já passam pela validação e a migração usa um prazo de um segundo para aquisição dos locks. O limite do envelope cifrado suporta o mesmo arquivo em base64, AES-GCM e serialização.
+
+Para voltar à admissão anterior, retire o UUID e reinicie os processos. Mantenha a 0099 aplicada. Os arquivos de 20 MiB já gravados permanecem legíveis com o binário atual. Na preparação da saída QR, um anexo acima do limite vigente fica bloqueado antes de qualquer ação no provedor. Um binário antigo pode restringir a preparação ou o transporte destes arquivos, por isso o retorno operacional compatível é retirar a configuração no binário atual.
+
+O espelhamento nativo consulta o limite do destino antes da primeira tentativa. Se um fluxo exige recibo nativo, o destino deve anunciar suporte a 20 MiB. O ajuste também depende dos limites de corpo dos proxies implantados e do provedor QR efetivo.

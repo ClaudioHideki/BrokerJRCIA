@@ -1,4 +1,5 @@
 import {dispatchTraceOrganizations} from '../evolution-fleet/dispatch-trace.js';
+import {readPausedOrganizations} from '../whatsapp-groups/operational-pause.js';
 import {humanGroupIngressOrganizations} from '../whatsapp-groups/human-ingress.js';
 import {createEvolutionFleetRuntime} from '../evolution-fleet/runtime.js';
 import {createHistoryConnectionAdmission} from '../history-sync/connection-admission.js';
@@ -27,7 +28,7 @@ import {
   readChatwootAccount,
   readChatwootConnection,
 } from "./chatwoot-service.js";
-import { MediaError, EvolutionWorkspaceClient, EvolutionGroupsClient, createEvolutionGroupTextSender, type MetaCloudClient } from "@jrc/providers";
+import { MediaError, validateMedia, validateQrMedia, EvolutionWorkspaceClient, EvolutionGroupsClient, createEvolutionGroupTextSender, type MetaCloudClient } from "@jrc/providers";
 import { randomUUID } from 'node:crypto';
 import { createChatwootHealth } from './chatwoot-health.js';
 import { createChatwootControlService } from './chatwoot-control-service.js';
@@ -139,17 +140,22 @@ export function createIntegrationRuntime(
   control?: { auth: ChatwootControlAuth; instances: InstanceService; pairActionRedis?: PairActionRedisClient },
 ) {
   const config = loadIntegrationConfig(environment);
+  const groupPausedOrganizations = readPausedOrganizations(environment.WHATSAPP_GROUP_PAUSED_ORGANIZATIONS);
+  const historyPausedOrganizations = readPausedOrganizations(environment.WHATSAPP_AUTO_HISTORY_PAUSED_ORGANIZATIONS);
+  const qrMedia20Organizations = readPausedOrganizations(environment.WHATSAPP_QR_MEDIA_20_MIB_ORGANIZATIONS);
   const ingressOrganizations = humanGroupIngressOrganizations(environment.CHATWOOT_HUMAN_GROUP_INGRESS_ORGANIZATIONS);
   const transact: ChatwootOptions["transact"] = (org, operation) =>
     withOrganizationTransaction(pool, org, operation);
   const fleet=config.qr?createEvolutionFleetRuntime(environment,transact):undefined;
   const groupPolicy=config.qr&&environment.INTEGRATION_ENCRYPTION_KEY?{
     encryptionKey:environment.INTEGRATION_ENCRYPTION_KEY,
+    pausedOrganizations:groupPausedOrganizations,
     configurationScope:fleet!.configurationScope(config.qr.webhookOrigin),
   }:undefined;
   const groupCatalogLogger=groupPolicy&&config.qr?createRedactedLogger():undefined;
   const groupCatalog=groupPolicy&&config.qr?createWhatsAppGroupCatalog({
     humanGroupIngressOrganizations: ingressOrganizations,
+    pausedOrganizations:groupPausedOrganizations,
     encryptionKey:groupPolicy.encryptionKey,transact,captureBinding:fleet!.capture,assertBinding:fleet!.assert,
     onRefreshFailure:diagnostic=>groupCatalogLogger!.warn(diagnostic,'WHATSAPP_GROUP_CATALOG_REFRESH_FAILED'),
     async readIdentity(context,key){const snapshot=await fleet!.workspace.read(context,key);
@@ -161,7 +167,7 @@ export function createIntegrationRuntime(
     get boxRouting(){return boxRouting;},
     get media(){return media;},
     sendMedia:(context,instanceKey,recipient,file)=>fleet!.groupMedia(context,instanceKey,recipient,file),
-    ...groupPolicy,transact,captureBinding:fleet!.capture,assertBinding:fleet!.assert,enabled:automationRuntimeEnabled(environment),
+    ...groupPolicy,qrMedia20Organizations,transact,captureBinding:fleet!.capture,assertBinding:fleet!.assert,enabled:automationRuntimeEnabled(environment),
     ...(groupCatalog?{refreshCatalogs:groupCatalog.refreshDueForAutomation}:{}),
     async readIdentity(context,instanceKey){
       const snapshot=await fleet!.workspace.read(context,instanceKey);
@@ -189,6 +195,9 @@ export function createIntegrationRuntime(
         identity,
         groups:environment.INTEGRATION_ENCRYPTION_KEY?createWhatsAppGroupEvents({encryptionKey:environment.INTEGRATION_ENCRYPTION_KEY}):undefined,
         groupAutomation,
+        groupPausedOrganizations,
+        qrMedia20Organizations,
+        autoHistoryPausedOrganizations:historyPausedOrganizations,
         async resolveChannel(id) {
           const row = (
             await pool.query<{ organization_id: string; instance_id: string }>(
@@ -208,6 +217,7 @@ export function createIntegrationRuntime(
   const options: ChatwootOptions | undefined = config.chatwoot
     ? {
         ...config.chatwoot,
+        groupPausedOrganizations,
         humanGroupIngressOrganizations: ingressOrganizations,
         preDispatchTimeoutOrganizations: new Set((environment.CHATWOOT_PRE_DISPATCH_TIMEOUT_ORGANIZATIONS ?? '')
           .split(',').map(value => value.trim()).filter(Boolean).map(id => z.uuid().parse(id))),
@@ -247,6 +257,8 @@ export function createIntegrationRuntime(
   let liveMediaRecovery:ReturnType<typeof createHistoryLiveMediaRecovery>|undefined;
   const media: MediaStore | undefined = environment.INTEGRATION_ENCRYPTION_KEY
     ? createMediaStore({
+        groupPausedOrganizations,
+        qrMedia20Organizations,
         encryptionKey: environment.INTEGRATION_ENCRYPTION_KEY,
         maxStorageBytes: Number(
           environment.MEDIA_STORAGE_BYTES_PER_ORGANIZATION ?? 1073741824,
@@ -307,6 +319,7 @@ export function createIntegrationRuntime(
               Number(asset.descriptor.messageId),
               Number(asset.descriptor.attachmentId),
               humanProof?{message:humanProof,recipient:String(asset.descriptor.recipientProof)}:undefined,
+              channel.provider==='BAILEYS' && qrMedia20Organizations.has(asset.organization_id),
             );
           if(humanProof&&file.kind!==asset.kind)throw new MediaError('MEDIA_CONTEXT_CHANGED');
           if(asset.descriptor.groupReply===true||humanProof){
@@ -344,6 +357,7 @@ export function createIntegrationRuntime(
       ...(content.caption ? { caption: content.caption } : {}),
     };
     if (claim.channel.provider === "BAILEYS") {
+      (qrMedia20Organizations.has(claim.message.organizationId) ? validateQrMedia : validateMedia)(file);
       if (!qr) throw new MediaError("MEDIA_NOT_CONFIGURED");
       const client = await qr.resolveClient(claim.channel,claim);
       // dispatchClaim repeats validateClaim after preparation, immediately
@@ -410,7 +424,7 @@ export function createIntegrationRuntime(
       ...(control.pairActionRedis ? { pairActions: createPairActionStore({ client: control.pairActionRedis, encryptionKey: options.encryptionKey }) } : {}),
     }) : undefined,
     onboarding: control && chatwoot && qr ? createOnboardingService({ transact, ...control, chatwoot, activateQr: qr.activate,
-      ...(environment.HISTORY_SYNC_V2_ENABLED==='true'&&fleet?{admitHistory:createHistoryConnectionAdmission({transact,auth:control.auth,fleet,signingKey:config.qr!.signingKey})}:{}) }) : undefined,
+      ...(environment.HISTORY_SYNC_V2_ENABLED==='true'&&fleet?{admitHistory:createHistoryConnectionAdmission({transact,auth:control.auth,fleet,signingKey:config.qr!.signingKey,groupPausedOrganizations})}:{}) }) : undefined,
     chatwootWorker: options ? createChatwootWorker(options) : undefined,
     provisioner: options ? createChatwootProvisioner(options) : undefined,
     media,

@@ -12,7 +12,7 @@ function abortable(promise,signal) {
     Promise.resolve(promise).then(value=>{signal.removeEventListener('abort',abort);resolve(value);},error=>{signal.removeEventListener('abort',abort);reject(error);});
   });
 }
-export async function collectHistoryMedia(stream,reference,signal) {
+export async function collectHistoryMedia(stream,reference,signal,maxMediaBytes=16*1024*1024) {
   const chunks=[],hash=createHash('sha256');let length=0;
   const iterator=stream[Symbol.asyncIterator]();
   try {
@@ -21,7 +21,7 @@ export async function collectHistoryMedia(stream,reference,signal) {
       const chunk=part.value;
       if(!(chunk instanceof Uint8Array))throw Error('HISTORY_MEDIA_INTEGRITY');
       length+=chunk.byteLength;
-      if(length>reference.byteSize || length>16*1024*1024)throw Error('HISTORY_MEDIA_INTEGRITY');
+      if(length>reference.byteSize || length>maxMediaBytes)throw Error('HISTORY_MEDIA_INTEGRITY');
       const copy=Buffer.from(chunk);chunks.push(copy);hash.update(copy);
     }
     if(length!==reference.byteSize || hash.digest('hex')!==reference.sha256)throw Error('HISTORY_MEDIA_INTEGRITY');

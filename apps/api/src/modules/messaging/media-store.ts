@@ -2,9 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   MediaError,
+  MAX_QR_MEDIA_BYTES,
   MAX_MEDIA_BYTES,
   safeMediaName,
   validateMedia,
+  validateQrMedia,
   validateUploadMedia,
   type BinaryMedia,
   type MediaKind,
@@ -58,6 +60,7 @@ export interface MediaAsset {
   attempts: number;
   lease_token: string;
   last_error: string | null;
+  channel_provider?: string;
 }
 /** Bound reply sources may never be fetched from a replacement destination. */
 export function assertChatwootMediaSnapshot(asset:Pick<MediaAsset,'source'|'descriptor'>,current:{destinationRevision:number|undefined;credentialRevision:number;accountId?:number;inboxId?:number}){
@@ -106,6 +109,8 @@ export async function registerPendingMedia(
 export interface MediaStoreOptions {
   encryptionKey: string;
   maxStorageBytes?: number;
+  groupPausedOrganizations?: ReadonlySet<string>;
+  qrMedia20Organizations?: ReadonlySet<string>;
   transact<T>(org: string, op: OrganizationTransaction<T>): Promise<T>;
   download(asset: MediaAsset): Promise<BinaryMedia>;
   /** Trusted server port; use the same logical quota as this facade. */
@@ -227,22 +232,26 @@ export function createMediaStore(options: MediaStoreOptions) {
       // Inspect/dispatch one durable private operation, then independently
       // service a pending download. UNKNOWN/MISSING does not starve ingress.
       await privateStore?.runOnce(org);
+      const individualDownloads = options.groupPausedOrganizations?.has(org)
+        ? " AND NOT ((source='QR' AND source_key LIKE 'group:%') OR (source='CHATWOOT' AND descriptor @> jsonb_build_object('groupReply',true)))"
+        : "";
+
       const asset = await tx(org, async (t) => {
         if (privateStore && !(await t.query<{ active: boolean }>("SELECT tenant_is_active($1) AS active", [org])).rows[0]!.active) return;
         await t.query(
-          "UPDATE messaging_media SET status='PENDING',lease_token=NULL,lease_expires_at=NULL WHERE organization_id=$1 AND storage_backend='INLINE_V1' AND private_object_id IS NULL AND status='DOWNLOADING' AND lease_expires_at<now()",
+          `UPDATE messaging_media SET status='PENDING',lease_token=NULL,lease_expires_at=NULL WHERE organization_id=$1 AND storage_backend='INLINE_V1' AND private_object_id IS NULL AND status='DOWNLOADING' AND lease_expires_at<now()${individualDownloads}`,
           [org],
         );
         const candidate = (
           await t.query<{ id: string }>(
-            "SELECT id FROM messaging_media WHERE organization_id=$1 AND storage_backend='INLINE_V1' AND private_object_id IS NULL AND status='PENDING' AND source<>'UPLOAD' AND available_at<=now() ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1",
+            `SELECT id FROM messaging_media WHERE organization_id=$1 AND storage_backend='INLINE_V1' AND private_object_id IS NULL AND status='PENDING' AND source<>'UPLOAD' AND available_at<=now()${individualDownloads} ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`,
             [org],
           )
         ).rows[0];
         if (!candidate) return;
         return (
           await t.query<MediaAsset>(
-            "UPDATE messaging_media SET status='DOWNLOADING',attempts=attempts+1,lease_token=$3,lease_expires_at=now()+interval '2 minutes',updated_at=now() WHERE organization_id=$1 AND id=$2 RETURNING *",
+            "UPDATE messaging_media SET status='DOWNLOADING',attempts=attempts+1,lease_token=$3,lease_expires_at=now()+interval '2 minutes',updated_at=now() WHERE organization_id=$1 AND id=$2 RETURNING *, (SELECT c.provider FROM messaging_channels c WHERE c.organization_id=messaging_media.organization_id AND c.id=messaging_media.channel_id) AS channel_provider",
             [org, candidate.id, randomUUID()],
           )
         ).rows[0];
@@ -254,18 +263,20 @@ export function createMediaStore(options: MediaStoreOptions) {
       try {
         descriptor.parse(asset);
         const declared = asset.source==='QR' ? asset.descriptor.declaredBytes : undefined;
-        if(typeof declared==='number' && declared>MAX_MEDIA_BYTES)throw new MediaError('MEDIA_SIZE_LIMIT');
+        const largeQr = options.qrMedia20Organizations?.has(org) === true &&
+          (asset.source==='QR' || asset.source==='CHATWOOT' && asset.channel_provider==='BAILEYS');
+        if(typeof declared==='number' && declared>(largeQr ? MAX_QR_MEDIA_BYTES : MAX_MEDIA_BYTES))throw new MediaError('MEDIA_SIZE_LIMIT');
         measured.requested=true;
         const file = await options.download(asset);
         measured.elapsedMs=Math.round(performance.now()-started);
         measured.decodedBytes=file.bytes.byteLength;
         if(file.downloadResponseBytes!==undefined)measured.responseBytes=file.downloadResponseBytes;
-        validateMedia(file);
+        (largeQr ? validateQrMedia : validateMedia)(file);
         if(typeof declared==='number' && file.bytes.byteLength!==declared)throw new MediaError('MEDIA_LENGTH_MISMATCH',true);
         if(measure)await tx(org,t=>t.query(`UPDATE messaging_media SET descriptor=jsonb_set(descriptor,'{lastDownload}',$4::jsonb)
           WHERE organization_id=$1 AND id=$2 AND lease_token=$3 AND status='DOWNLOADING'`,[org,asset.id,asset.lease_token,JSON.stringify(measured)]));
         if (privateStore) {
-          const staged = await privateStore.stage(org, asset.id, file, { downloadLeaseToken: asset.lease_token });
+          const staged = await privateStore.stage(org, asset.id, file, { downloadLeaseToken: asset.lease_token, qr:largeQr });
           await privateStore.dispatchPut(org, staged.objectId);
           return;
         }

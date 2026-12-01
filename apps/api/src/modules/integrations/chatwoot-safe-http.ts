@@ -137,7 +137,7 @@ export function createChatwootSafeFetch(options: {
           const chunk = await abortable(reader.read(), signal);
           if (chunk.done) break;
           size += chunk.value.length;
-          if (size > 18 * 1024 * 1024) throw new Error('CHATWOOT_REQUEST_LIMIT');
+          if (size > 22 * 1024 * 1024) throw new Error('CHATWOOT_REQUEST_LIMIT');
           chunks.push(chunk.value);
         }
       } finally { await reader.cancel(); }
@@ -147,7 +147,7 @@ export function createChatwootSafeFetch(options: {
     assertPublicAddresses(approvedAddresses);
     const response = await abortable(connect({ target, approvedAddresses, servername: target.hostname,
       rejectUnauthorized: true, headers: Object.fromEntries(headers), method: req.method, body, signal,
-      maxResponseBytes: options.maxResponseBytes ?? 16 * 1024 * 1024 }), signal);
+      maxResponseBytes: options.maxResponseBytes ?? 20 * 1024 * 1024 }), signal);
     if (response.status >= 300 && response.status < 400 && req.redirect !== 'manual') {
       await response.body?.cancel();
       throw new Error('CHATWOOT_REDIRECT_REJECTED');

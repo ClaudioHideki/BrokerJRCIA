@@ -120,6 +120,29 @@ it('mirrors a selected group without an individual contact and returns an authen
  await c.receive({id:902,private:true,content:'PRIVATE NEVER SEND'});await c.run();expect(await t.runtime.dispatchOnce(t.org)).toEqual({processed:false});
  const otherTenant=await fixture();expect((await db.transact(otherTenant.org,tx=>tx.query('SELECT scope_key FROM chatwoot_group_scopes'))).rows).toEqual([]);
 });
+it('leaves group mirror and human reply jobs pending until the organization is resumed',async()=>{
+ const paused=new Set<string>(), t=await fixture(), other=await fixture();
+ const control=await central(t,false,{}, {groupPausedOrganizations:paused});
+ const unaffected=await central(other,false,{}, {groupPausedOrganizations:paused});
+ paused.add(t.org);
+ await t.ingest('Synthetic queued group');await other.ingest('Synthetic unaffected group');
+ expect(await control.run()).toMatchObject([{kind:'MIRROR_MESSAGE',status:'PENDING',last_error:null}]);
+ expect(control.calls).toHaveLength(0);
+ expect(await unaffected.run()).toMatchObject([{kind:'MIRROR_MESSAGE',status:'SUCCEEDED'}]);
+ paused.delete(t.org);
+ expect(await control.run()).toMatchObject([{kind:'MIRROR_MESSAGE',status:'SUCCEEDED'}]);
+ await control.receive();
+ paused.add(t.org);
+ await control.receive({id:902});
+ const replies=(await control.run()).filter(job=>job.kind==='CHATWOOT_REPLY');
+ expect(replies).toMatchObject([{status:'PENDING',last_error:null}]);
+ expect((await db.database.pool.query('SELECT 1 FROM chatwoot_group_replies WHERE organization_id=$1',[t.org])).rowCount).toBe(0);
+ const observation=(await db.database.pool.query("SELECT event,disposition,reply_payload FROM chatwoot_attendance_observations WHERE organization_id=$1 AND event_key='message:902'",[t.org])).rows[0];
+ expect(observation).toMatchObject({event:{groupOperationsPaused:true,mayForwardReply:false},disposition:'IGNORED',reply_payload:null});
+ paused.delete(t.org);
+ await control.receive({id:902});
+ expect((await control.run()).filter(job=>job.kind==='CHATWOOT_REPLY')).toMatchObject([{status:'SUCCEEDED'}]);
+});
 it('keeps a group mirror with an unknown receipt durable across worker restarts without another POST',async()=>{
  const t=await fixture();const c=await central(t,true);await t.ingest('observed only');
  expect(await c.run()).toEqual(expect.arrayContaining([expect.objectContaining({kind:'MIRROR_MESSAGE',status:'UNKNOWN',last_error:'CHATWOOT_OUTCOME_UNKNOWN'})]));
@@ -369,9 +392,9 @@ async function ingestGroupMedia(t:Awaited<ReturnType<typeof fixture>>,kind:keyof
   message:{[kind+'Message']:{fileName:'synthetic-'+kind,mimetype:groupMediaTypes[kind],caption}},messageTimestamp:Math.floor(Date.now()/1000)}},t.instance)[0]!;
  return db.transact(t.org,tx=>t.runtime.ingestWithinTransaction(tx,t.org,t.channel,event as never));
 }
-function groupMediaStore(t:Awaited<ReturnType<typeof fixture>>,kind:keyof typeof groupMediaTypes){
- const bytes=new Uint8Array(Buffer.from('SYNTHETIC-GROUP-BYTES-'+kind));
- const media=createMediaStore({transact:db.transact,encryptionKey:key,download:async asset=>{
+function groupMediaStore(t:Awaited<ReturnType<typeof fixture>>,kind:keyof typeof groupMediaTypes,large?:Uint8Array){
+ const bytes=large??new Uint8Array(Buffer.from('SYNTHETIC-GROUP-BYTES-'+kind));
+ const media=createMediaStore({...(large?{qrMedia20Organizations:new Set([t.org])}:{}),transact:db.transact,encryptionKey:key,download:async asset=>{
   expect(asset.organization_id).toBe(t.org);expect(asset.channel_id).toBe(t.channel);
   return{bytes,mimeType:groupMediaTypes[kind],kind,fileName:'synthetic-'+kind};
  }});return{media,bytes};
@@ -445,9 +468,9 @@ it.each([
  expect(reads).toBe(0);expect(c.calls).toEqual([]);expect(t.sends).toEqual([]);
 });
 
-async function humanGroupMediaFixture(kind:keyof typeof groupMediaTypes='document',lost=false){
- const sent:Array<{recipient:{kind:string;groupJid:string};file:any;intent:any}>=[],t=await fixture(),h=groupMediaStore(t,kind);
- Object.assign(t.options,{media:h.media,sendMedia:async(context:any,_instance:string,recipient:any,file:any)=>{
+async function humanGroupMediaFixture(kind:keyof typeof groupMediaTypes='document',lost=false,large?:Uint8Array){
+ const sent:Array<{recipient:{kind:string;groupJid:string};file:any;intent:any}>=[],t=await fixture(),h=groupMediaStore(t,kind,large);
+ Object.assign(t.options,{...(large?{qrMedia20Organizations:new Set([t.org])}:{}),media:h.media,sendMedia:async(context:any,_instance:string,recipient:any,file:any)=>{
   sent.push({recipient,file,intent:context.engineIntent});if(lost)throw Object.assign(Error('synthetic lost media receipt'),{code:'QR_SEND_UNKNOWN',uncertain:true});return{upstreamMessageId:sent.length===1?'human-group-media-receipt':'human-group-media-receipt-'+sent.length};
  }});
  const c=await central(t,false,{}, {media:h.media});await t.ingest('Human media bootstrap');await c.run();
@@ -460,6 +483,17 @@ async function humanGroupMediaFixture(kind:keyof typeof groupMediaTypes='documen
  const enqueue=async(patch:Record<string,unknown>={})=>c.receive({id:remoteId,content:caption,content_attributes:{jrc_broker_outbound:marker},attachments:[attachment],...patch});
  return{t,h,c,sent,caption,canonical,enqueue};
 }
+it('rechecks the QR byte limit before a queued group attachment can reach the provider after rollback',async()=>{
+ const f=await humanGroupMediaFixture('document',false,new Uint8Array(16*1024*1024+1));
+ await f.enqueue();await f.c.run();await f.h.media.runOnce(f.t.org);
+ const blocked=createGroupAutomationRuntime({...f.t.options,qrMedia20Organizations:new Set()});
+ expect(await blocked.dispatchOnce(f.t.org)).toMatchObject({status:'BLOCKED',code:'MEDIA_SIZE_LIMIT'});
+ expect(f.sent).toHaveLength(0);
+ expect((await db.database.pool.query('SELECT 1 FROM qr_dispatch_attempts WHERE organization_id=$1',[f.t.org])).rowCount).toBe(0);
+ await db.database.pool.query('UPDATE messaging_outbox SET available_at=now() WHERE organization_id=$1',[f.t.org]);
+ expect(await f.t.runtime.dispatchOnce(f.t.org)).toMatchObject({status:'SENT'});
+ expect(f.sent).toHaveLength(1);
+});
 it.each(Object.keys(groupMediaTypes) as Array<keyof typeof groupMediaTypes>)('enqueues and dispatches a proven human group %s attachment once through private custody and the dedicated group media port',async kind=>{
  const f=await humanGroupMediaFixture(kind);await f.enqueue();await f.enqueue();
  expect(await f.c.run()).toEqual(expect.arrayContaining([expect.objectContaining({kind:'CHATWOOT_REPLY',status:'SUCCEEDED'})]));

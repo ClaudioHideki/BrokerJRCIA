@@ -28,6 +28,7 @@ export interface GroupCatalogFailureDiagnostic {
 }
 export interface GroupCatalogOptions {
   humanGroupIngressOrganizations?: ReadonlySet<string>;
+  pausedOrganizations?: ReadonlySet<string>;
   captureBinding?:EvolutionFleetRuntime['capture'];assertBinding?:EvolutionFleetRuntime['assert'];
   encryptionKey: string;
   transact<T>(org: string, work: OrganizationTransaction<T>): Promise<T>;
@@ -149,6 +150,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
   }
   const service={
     async refresh(principal: CatalogPrincipal, channel: string): Promise<WhatsAppGroupCatalogPage> {
+      if (options.pausedOrganizations?.has(principal.organizationId)) throw new GroupCatalogError('GROUP_OPERATIONS_PAUSED');
       // Existing explicit OWNER/ADMIN action also upgrades boxes connected
       // before G2. Configuration confirmation is independent of catalog facts.
       if(!isWorker(principal))await options.ensureEventsConfiguration?.(principal,channel);
@@ -236,6 +238,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
       return pageIn(tx, principal, channel, query, current.connected);
     }),
     async select(principal: GroupCatalogPrincipal, channel: string, input: UpdateWhatsAppGroupSelection): Promise<WhatsAppGroupCatalogPage> {
+      if (options.pausedOrganizations?.has(principal.organizationId)) throw new GroupCatalogError('GROUP_OPERATIONS_PAUSED');
       const parsed = UpdateWhatsAppGroupSelectionSchema.parse(input);
       const check = (row: CatalogRow | undefined, connected: boolean) => {
       if (!row?.snapshot_id) throw new GroupCatalogError('GROUP_CATALOG_NOT_READY', 404);
@@ -299,6 +302,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
   };
   return{...service,refresh:(principal:GroupCatalogPrincipal,channel:string)=>service.refresh(principal,channel),
     async refreshDueForCentral(org:string):Promise<{processed:boolean;channelId?:string;status?:'CURRENT'|'FAILED';code?:string}>{
+      if (options.pausedOrganizations?.has(org)) return {processed:false};
       z.uuid().parse(org);
       const due=await options.transact(org,async tx=>(await tx.query<{channel_id:string}>(`/* GROUP_CENTRAL_CATALOG_DUE */
         SELECT c.id AS channel_id FROM messaging_channels c
@@ -317,6 +321,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
       catch(error){return{processed:true,channelId:due.channel_id,status:'FAILED',code:error instanceof GroupCatalogError?error.code:'GROUP_CATALOG_UNAVAILABLE'};}
     },
     async refreshDueForAutomation(org:string):Promise<{processed:boolean;channelId?:string;status?:'CURRENT'|'FAILED';code?:string}>{
+      if (options.pausedOrganizations?.has(org)) return {processed:false};
       z.uuid().parse(org);
       const due=await options.transact(org,async tx=>(await tx.query<{channel_id:string}>(`/* GROUP_AUTOMATION_CATALOG_DUE */
         SELECT k.channel_id FROM whatsapp_group_catalogs k

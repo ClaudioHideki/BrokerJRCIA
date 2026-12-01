@@ -90,7 +90,14 @@ export function createWhatsAppGroupEvents(options: { encryptionKey: string }) {
       const scope = await lockScope(tx, org, channel, false);
       if (!scope?.identity_fingerprint) return;
       const current = state.connected && state.phone && /^[1-9]\d{6,14}$/u.test(state.phone) ? fingerprint(org, channel, state.phone) : null;
-      if (current === scope.identity_fingerprint) return;
+      if (current === scope.identity_fingerprint) {
+        // Matching physical identity permits receipts while the catalogue still
+        // requires a fresh independent snapshot and selection before dispatch.
+        if(scope.last_error_code==='IDENTITY_CHANGED')await tx.query(`UPDATE whatsapp_group_catalogs
+          SET last_error_code=NULL,valid_until=LEAST(valid_until,GREATEST(observed_at+interval '1 microsecond',clock_timestamp())),
+              updated_at=clock_timestamp() WHERE organization_id=$1 AND channel_id=$2`,[org,channel]);
+        return;
+      }
       await tx.query(`UPDATE whatsapp_group_catalogs SET last_error_code='IDENTITY_CHANGED',lease_token=NULL,lease_expires_at=NULL,
         catalog_revision=catalog_revision+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND channel_id=$2`, [org, channel]);
       await tx.query('UPDATE whatsapp_group_catalog_items SET selected=false WHERE organization_id=$1 AND channel_id=$2', [org, channel]);

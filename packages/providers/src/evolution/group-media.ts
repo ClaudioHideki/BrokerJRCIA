@@ -1,6 +1,6 @@
 import type {EvolutionMessagingClient} from './messaging.js';
 import type {ProviderContext} from '../contracts/types.js';
-import {MediaError,validateMedia,safeMediaName,type BinaryMedia} from '../media.js';
+import {MediaError,validateQrMedia,safeMediaName,type BinaryMedia} from '../media.js';
 type Options=ConstructorParameters<typeof EvolutionMessagingClient>[0];
 const failure=(code:string,uncertain=false)=>Object.assign(new Error(code),{code,uncertain});
 const maximumBytes=1_048_576;
@@ -12,7 +12,7 @@ export function createEvolutionGroupMediaSender(options:Options){
   ||origin.pathname!=='/'||!options.apiKey||!options.instanceKey)throw failure('INVALID_QR_CONFIGURATION');
  return{async sendMedia(context:ProviderContext,recipient:{kind:'GROUP';groupJid:string},input:BinaryMedia){
   if(recipient.kind!=='GROUP'||!/^\d+(?:-\d+)?@g\.us$/u.test(recipient.groupJid)||recipient.groupJid.length>128)throw failure('INVALID_QR_INPUT');
-  try{validateMedia(input);if(input.kind==='sticker'&&input.caption)throw new MediaError('MEDIA_CAPTION_UNSUPPORTED');}
+  try{validateQrMedia(input);if(input.kind==='sticker'&&input.caption)throw new MediaError('MEDIA_CAPTION_UNSUPPORTED');}
   catch(error){throw Object.assign(error as Error,{uncertain:false});}
   const media={...input,bytes:new Uint8Array(input.bytes)};
   const encoded=Buffer.from(media.bytes).toString('base64');

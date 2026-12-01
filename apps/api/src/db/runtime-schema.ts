@@ -18,13 +18,17 @@ import {centralMediaRuntimeSql} from './central-media-runtime-schema.js';
 import {guidedSetupRuntimeSql} from './guided-setup-runtime-schema.js';
 import {boxRoutingRuntimeSql} from './box-routing-runtime-schema.js';
 import {historySyncRuntimeSql} from './history-sync-runtime-schema.js';
-export const RUNTIME_SCHEMA_BASELINE = '0098_human_group_ingress';
+export const RUNTIME_SCHEMA_BASELINE = '0099_qr_media_20_mib';
 
 type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean | null }> }>;
 
 // The app role cannot read drizzle.__drizzle_migrations. This is a structural
 // readiness probe, not a migration journal/hash comparison.
 const requiredObjectsSql = `SELECT
+  EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conrelid=pg_catalog.to_regclass('public.messaging_media') AND conname='messaging_media_byte_size_check'
+      AND position('20971520' in pg_catalog.pg_get_constraintdef(oid))>0)
+  AND
   NOT EXISTS(SELECT 1 FROM (VALUES ('whatsapp_group_ingress_policies'),('whatsapp_group_ingress_exclusions')) v(name)
     WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_policy p ON p.polrelid=c.oid
       WHERE c.oid=pg_catalog.to_regclass('public.'||v.name) AND c.relrowsecurity AND c.relforcerowsecurity

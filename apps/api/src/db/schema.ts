@@ -652,7 +652,7 @@ export const messagingMedia = pgTable(
     ),
     check(
       "messaging_media_byte_size_check",
-      sql`${t.byteSize} BETWEEN 1 AND 16777216`,
+      sql`${t.byteSize} BETWEEN 1 AND CASE WHEN ${t.source}='META' THEN 16777216 ELSE 20971520 END`,
     ),
     check(
       "messaging_media_check",

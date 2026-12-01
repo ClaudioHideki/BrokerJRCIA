@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { MediaError, safeMediaName, validateMedia, type BinaryMedia } from '@jrc/providers';
+import { MediaError, safeMediaName, validateMedia, validateQrMedia, type BinaryMedia } from '@jrc/providers';
 import { createIntegrationSecrets } from '../integrations/secrets.js';
 import type { TenantTransaction } from '../../db/tenant-transaction.js';
 import { requireActiveOrganization } from '../tenancy/operational-limits.js';
@@ -27,6 +27,7 @@ export interface PrivateMediaReadControl {
   authorize?: (tx: Tx) => Promise<void>;
 }
 export interface PrivateMediaStageControl {
+  qr?: boolean;
   authorize?: (tx: Tx) => Promise<void>;
   /** Required for DOWNLOADING; a stale downloader cannot consume a newer claim. */
   downloadLeaseToken?: string;
@@ -98,7 +99,7 @@ export function createDurablePrivateMediaStore(options: DurablePrivateMediaOptio
     await tx.query("UPDATE messaging_media SET status='FAILED',last_error=$2,updated_at=now() WHERE organization_id=$1 AND private_object_id=$3", [row.organization_id, code, row.id]);
   }
   async function stage(org: string, mediaId: string, input: BinaryMedia, inputControl?: PrivateMediaStageControl): Promise<{ objectId: string; state: string }> {
-    const file = { ...input, bytes: new Uint8Array(input.bytes) }; validateMedia(file);
+    const file = { ...input, bytes: new Uint8Array(input.bytes) }; (inputControl?.qr ? validateQrMedia : validateMedia)(file);
     const size = file.bytes.byteLength, digest = hash(file.bytes), name = safeMediaName(file.fileName);
     const ciphertext = vault.encrypt(`${org}:media:${mediaId}`, Buffer.from(file.bytes).toString('base64'));
     const cipher = new Uint8Array(Buffer.from(ciphertext, 'utf8'));

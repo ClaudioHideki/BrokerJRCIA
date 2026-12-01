@@ -1,4 +1,5 @@
 export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+export const MAX_QR_MEDIA_BYTES = 20 * 1024 * 1024;
 export type MediaKind = "image" | "audio" | "video" | "document" | "sticker";
 export interface BinaryMedia {
   bytes: Uint8Array;
@@ -64,11 +65,18 @@ export function safeMediaName(value: string): string {
       .slice(0, 120) || "arquivo"
   );
 }
+/** Meta's existing provider limits remain the default. */
 export function validateMedia(media: BinaryMedia): void {
+  validateMediaForTransport(media, MAX_MEDIA_BYTES);
+}
+export function validateQrMedia(media: BinaryMedia): void {
+  validateMediaForTransport(media, MAX_QR_MEDIA_BYTES);
+}
+function validateMediaForTransport(media: BinaryMedia, maximum: number): void {
   if (
     !(media.bytes instanceof Uint8Array) ||
     !media.bytes.length ||
-    media.bytes.length > MAX_MEDIA_BYTES
+    media.bytes.length > maximum
   )
     throw new MediaError("MEDIA_SIZE_LIMIT");
   if (mediaKind(media.mimeType) !== media.kind)
@@ -80,8 +88,8 @@ export function validateMedia(media: BinaryMedia): void {
   if (mime === "application/zip" && !isZipDocument(media.bytes))
     throw new MediaError("MEDIA_SIGNATURE_MISMATCH");
   if (
-    (media.kind === "image" && media.bytes.length > 5 * 1024 * 1024) ||
-    (media.kind === "sticker" && media.bytes.length > 500 * 1024)
+    maximum === MAX_MEDIA_BYTES && ((media.kind === "image" && media.bytes.length > 5 * 1024 * 1024) ||
+    (media.kind === "sticker" && media.bytes.length > 500 * 1024))
   )
     throw new MediaError("MEDIA_SIZE_LIMIT");
   if (media.caption && media.caption.length > 1024)

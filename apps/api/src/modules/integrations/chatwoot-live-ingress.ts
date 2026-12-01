@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {safeMediaName,validateMedia,type BinaryMedia} from '@jrc/providers';
+import {safeMediaName,validateQrMedia,MAX_QR_MEDIA_BYTES,MAX_MEDIA_BYTES,type BinaryMedia} from '@jrc/providers';
 
 export const LIVE_INGRESS_PROTOCOL='jrc-live-ingress/1' as const;
 const integer=z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -9,7 +9,7 @@ const hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const scopeSchema=z.strictObject({organization_id:z.uuid(),integration_id:z.uuid(),instance_id:z.uuid(),destination_revision:integer});
 export type LiveIngressScope=z.infer<typeof scopeSchema>;
 const mediaSchema=z.strictObject({filename:z.string().min(1).max(255).refine(v=>Buffer.byteLength(v,'utf8')<=255&&!/[\x00-\x1f\x7f/\\]/u.test(v)),
- mime_type:z.string().min(1).max(255),byte_size:integer.max(16*1024*1024),sha256:hash});
+ mime_type:z.string().min(1).max(255),byte_size:integer.max(MAX_QR_MEDIA_BYTES),sha256:hash});
 const envelopeSchema=scopeSchema.extend({protocol:z.literal(LIVE_INGRESS_PROTOCOL),broker_message_id:z.uuid(),conversation_id:integer,
  message_type:z.enum(['incoming','outgoing']),message_origin:z.enum(['LIVE','EXTERNAL_OBSERVED']),
  content:z.string().refine(v=>Buffer.byteLength(v,'utf8')<=65_536),media:mediaSchema.nullable(),occurred_at:sourceTime.optional()})
@@ -35,7 +35,7 @@ const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonica
  ?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,item])=>[key,canonical(item)])):value;
 function fingerprint(value:unknown){return createHash('sha256').update(JSON.stringify(canonical(value)),'utf8').digest('hex');}
 function descriptor(file:BinaryMedia){
- validateMedia(file);
+ validateQrMedia(file);
  const safe=Buffer.from(safeMediaName(file.fileName),'utf8').toString('utf8'),extension=/\.[a-z0-9]{1,16}$/iu.exec(safe)?.[0]??'';
  let filename=safe;
  if(Buffer.byteLength(safe,'utf8')>255){
@@ -73,7 +73,7 @@ export function createLiveIngressConsumer(request:Request,failure:Failure){
    const envelope=envelopeSchema.parse({...scope,...input,protocol:LIVE_INGRESS_PROTOCOL,media:file?descriptor(file):null});
    return {...envelope,request_hash:fingerprint(envelope)};
   },
-  async capability(accountId:number,inboxId:number,input:LiveIngressScope,requireOriginalTime=false):Promise<boolean>{
+  async capability(accountId:number,inboxId:number,input:LiveIngressScope,requireOriginalTime=false, mediaBytes=0):Promise<boolean>{
    const scope=scopeSchema.parse(input);
    let result:unknown;
    try{result=await request('POST',`${path(accountId,inboxId)}/capability`,{protocol:LIVE_INGRESS_PROTOCOL,...scope});}
@@ -83,11 +83,11 @@ export function createLiveIngressConsumer(request:Request,failure:Failure){
    }
    const parsed=scopeSchema.extend({protocol:z.literal(LIVE_INGRESS_PROTOCOL),account_id:integer,inbox_id:integer,
     supports_text:z.literal(true),supports_media:z.literal(true),supports_occurred_at:z.literal(true).optional(),
-    max_media_bytes:integer.min(16*1024*1024)}).safeParse(result);
+    max_media_bytes:integer.min(MAX_MEDIA_BYTES)}).safeParse(result);
    if(!parsed.success||parsed.data.account_id!==accountId||parsed.data.inbox_id!==inboxId
     ||Object.keys(scopeSchema.shape).some(key=>parsed.data[key as keyof LiveIngressScope]!==scope[key as keyof LiveIngressScope]))
     throw failure('CHATWOOT_LIVE_CAPABILITY_UNPROVEN');
-   return !requireOriginalTime||parsed.data.supports_occurred_at===true;
+   return parsed.data.max_media_bytes>=mediaBytes && (!requireOriginalTime||parsed.data.supports_occurred_at===true);
   },
   async persist(accountId:number,inboxId:number,input:LiveIngressRequest,file?:BinaryMedia):Promise<LiveIngressReceipt>{
    const envelope=parseRequest(input);

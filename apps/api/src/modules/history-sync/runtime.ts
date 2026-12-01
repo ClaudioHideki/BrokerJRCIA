@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {readPausedOrganizations} from '../whatsapp-groups/operational-pause.js';
 import type {Pool} from 'pg';
 import type {OrganizationTransaction,TenantTransaction} from '../../db/tenant-transaction.js';
 import type {EvolutionFleetRuntime} from '../evolution-fleet/runtime.js';
@@ -30,6 +31,7 @@ export interface HistorySyncRuntime{
  * is a run selector. Source append and application reads share PostgreSQL/RLS. */
 export async function createHistorySyncRuntime(options:Options):Promise<HistorySyncRuntime|undefined>{
   const env=options.environment;if(env.HISTORY_SYNC_V2_ENABLED!=='true')return undefined;
+  const historyPausedOrganizations=readPausedOrganizations(env.WHATSAPP_AUTO_HISTORY_PAUSED_ORGANIZATIONS);
   const key=Buffer.from(env.HISTORY_SYNC_SOURCE_KEY??'','base64'),brokerKey=Buffer.from(env.INTEGRATION_ENCRYPTION_KEY??'','base64');
   if(key.length!==32||brokerKey.length!==32||!env.QR_WEBHOOK_SIGNING_KEY)throw Error('HISTORY_SYNC_RUNTIME_CONFIG_INVALID');
   // Kept outside the TypeScript build tree so exactly the same inventoried
@@ -134,6 +136,7 @@ export async function createHistorySyncRuntime(options:Options):Promise<HistoryS
     const current=await store.get(org,s.run_id);
     if(!current)throw Error('HISTORY_SYNC_NOT_FOUND');
     // Pausing/finishing history cannot pause the independently durable live lane.
+    if(historyPausedOrganizations.has(org))return{kind:'PAUSED',live};
     if(current.state!=='RUNNING')return{kind:'INACTIVE',state:current.state,live};
     let scope=provisional;
     if(s.owner_proof){

@@ -17,7 +17,7 @@ describe('repository baseline', () => {
       .filter((name) => /manifest.*sha256|sha256.*manifest/iu.test(name))
       .sort();
 
-    expect(migrations.slice(-56)).toEqual([
+    expect(migrations.slice(-57)).toEqual([
       '0043_user_password_reset.sql',
       '0044_attendance_resume_operations.sql',
       '0045_local_attendance_directory.sql',
@@ -74,6 +74,7 @@ describe('repository baseline', () => {
       '0096_chatwoot_live_claim_streak.sql',
       '0097_qr_dispatch_trace.sql',
       '0098_human_group_ingress.sql',
+      '0099_qr_media_20_mib.sql',
     ]);
     expect(rootManifests).toEqual(['MANIFESTO_ARQUIVOS_SHA256.txt']);
   });

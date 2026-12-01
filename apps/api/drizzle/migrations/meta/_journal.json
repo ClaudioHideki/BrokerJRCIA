@@ -687,6 +687,13 @@
       "when": 1796039999000,
       "tag": "0098_human_group_ingress",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796126400000,
+      "tag": "0099_qr_media_20_mib",
+      "breakpoints": true
     }
   ]
 }

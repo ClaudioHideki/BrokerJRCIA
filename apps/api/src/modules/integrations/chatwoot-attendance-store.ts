@@ -114,7 +114,7 @@ async function applyObservation(tx:TenantTransaction,s:ChatwootObservationScope,
 
 /** Authenticated callback admission: no network and no dependency on transport queue progress. */
 export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:ChatwootObservationScope,raw:unknown,guardDirectSource=false,
-  options:{willObserveSignedCallback?:boolean}={}) {
+  options:{willObserveSignedCallback?:boolean;groupRepliesPaused?:boolean}={}) {
   let original=record(raw);
   await lockScope(tx,s,options.willObserveSignedCallback===true && isChatwootAttendanceEventName(original.event));
   if(guardDirectSource && original.event==='message_created'){
@@ -180,6 +180,13 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
   const effectCandidate=await candidateConversationEffect(tx,s,event,raw);
   if(effectCandidate?.confirmed&&event.kind!=='CONVERSATION_CONTROL')event={...event,kind:'BROKER_ECHO',interruptsBot:false,mayForwardReply:false};
   if(markedMirror)event={...event,mayForwardReply:false};
+  const groupOperationsPaused = options.groupRepliesPaused === true && event.mayForwardReply &&
+    Boolean((await tx.query(`SELECT 1 FROM chatwoot_conversations map
+      JOIN messaging_conversations cv ON cv.organization_id=map.organization_id AND cv.id=map.conversation_id
+      WHERE map.organization_id=$1 AND map.integration_id=$2 AND map.remote_conversation_id=$3
+        AND cv.channel_id=$4 AND cv.recipient_kind='GROUP'`,
+      [s.organizationId,s.integrationId,event.remoteConversationId,s.channelId])).rowCount);
+  if (groupOperationsPaused) event={...event,mayForwardReply:false,interruptsBot:false};
   let reply:Record<string,unknown>|null=null;
   if(event.mayForwardReply){
     const attributes={...record(original.content_attributes)};
@@ -200,7 +207,7 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
   }
   const selectedAutomation=(event.kind==='AUTOMATED_REPLY'||event.kind==='EXTERNAL_BOT')&&await mayForwardChatwootAttendanceReply(tx,s,event);
   const nativeCsat=event.kind==='NATIVE_CSAT'&&event.mayForwardReply;
-  const disposition:Disposition=candidate||effectCandidate&&!effectCandidate.confirmed?'ECHO_PENDING':event.kind==='BROKER_ECHO'||!event.interruptsBot&&event.kind!=='CONVERSATION_CONTROL'&&!selectedAutomation&&!nativeCsat?'IGNORED':control?'APPLIED':'WAITING_MAP';
+  const disposition:Disposition=candidate||effectCandidate&&!effectCandidate.confirmed?'ECHO_PENDING':groupOperationsPaused?'IGNORED':event.kind==='BROKER_ECHO'||!event.interruptsBot&&event.kind!=='CONVERSATION_CONTROL'&&!selectedAutomation&&!nativeCsat?'IGNORED':control?'APPLIED':'WAITING_MAP';
   // Only an original signed intent can enter this protocol. Duplicate webhooks
   // return above, so pre-existing waiting jobs never acquire fresh authority.
   const newCycleAdmission=disposition==='WAITING_MAP' && event.kind==='HUMAN_PUBLIC' && event.outboundIntentId && reply &&
@@ -210,7 +217,7 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
     account_id,inbox_id,remote_conversation_id,event_key,event,disposition,mirror_attempt_id,reply_payload,conversation_id,cycle,effect_outbox_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id,event,disposition,reply_payload,conversation_id,cycle`,
     [s.organizationId,randomUUID(),s.integrationId,s.channelId,s.destinationRevision,s.credentialRevision,s.accountId,s.inboxId,event.remoteConversationId,key,
-      JSON.stringify({...event,...(newCycleAdmission?{newCycleAdmission:1}:{}),...(markedMirror?{brokerMirrorMarkerObserved:true}:{})}),disposition,candidate,reply?JSON.stringify(reply):null,control?.conversation_id??null,control?.cycle??null,effectCandidate?.id??null])).rows[0]!;
+      JSON.stringify({...event,...(groupOperationsPaused?{groupOperationsPaused:true}:{}),...(newCycleAdmission?{newCycleAdmission:1}:{}),...(markedMirror?{brokerMirrorMarkerObserved:true}:{})}),disposition,candidate,reply?JSON.stringify(reply):null,control?.conversation_id??null,control?.cycle??null,effectCandidate?.id??null])).rows[0]!;
   if(disposition==='ECHO_PENDING'){
     const effectId=effectCandidate?.id??(candidate?(await tx.query<{outbox_id:string}>(`select e.outbox_id from automation_conversation_effects e
       join chatwoot_mirror_attempts a on a.organization_id=e.organization_id and a.message_id=e.messaging_message_id

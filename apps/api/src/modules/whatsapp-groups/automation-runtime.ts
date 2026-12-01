@@ -2,7 +2,7 @@ import {ordinaryQrReceipt} from '../evolution-fleet/dispatch-trace.js';
 import type {EvolutionFleetRuntime} from '../evolution-fleet/runtime.js';
 import type {OrganizationTransaction,TenantTransaction} from '../../db/tenant-transaction.js';
 import type {QrEvent} from '../messaging/qr-events.js';
-import {MediaError,validateMedia,type BinaryMedia,type ProviderContext} from '@jrc/providers';
+import {MediaError,validateMedia,validateQrMedia,type BinaryMedia,type ProviderContext} from '@jrc/providers';
 import type {MediaStore} from '../messaging/media-store.js';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {lockAttendanceChannel} from '../attendance/repository.js';
@@ -27,6 +27,8 @@ export interface GroupPrincipal {organizationId:string;actorId:string}
 export interface GroupControlInput {groupJid:string;triggerText:string;expectedOwnerRevision:number;expectedBindingId:string;
   expectedBindingRevision:number;expectedIdentityRevision:number;expectedIdentityFingerprint:string;expectedRevision?:number|undefined}
 export interface GroupRuntimeOptions {
+  pausedOrganizations?:ReadonlySet<string>;
+  qrMedia20Organizations?:ReadonlySet<string>;
   boxRouting?:BoxRoutingService|undefined;
   media?:Pick<MediaStore,'read'>|undefined;
   sendMedia?(context:ProviderContext,instanceKey:string,recipient:{kind:'GROUP';groupJid:string},media:BinaryMedia):Promise<{upstreamMessageId:string}>;
@@ -192,6 +194,7 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
         state,nextAction,flow,identity,control:configured,initiatorJid:r.initiator_jid??null,attempts:current.attempts,observations:current.observations});
     },
     async configure(principal:GroupPrincipal,channel:string,input:GroupControlInput){
+      if(options.pausedOrganizations?.has(principal.organizationId))throw new GroupRuntimeError('GROUP_OPERATIONS_PAUSED');
       const org=principal.organizationId,group=jid(input.groupJid);
       if(!input.triggerText.trim()||input.triggerText.length>64)throw new GroupRuntimeError('GROUP_TRIGGER_INVALID');
       if(!await ready(org))throw new GroupRuntimeError('GROUP_RUNTIME_UNAVAILABLE');
@@ -253,6 +256,7 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
       return viewWithin(tx,org,channel,group);
     });},
     async resume(principal:GroupPrincipal,channel:string,group:string,revision:number){
+      if(options.pausedOrganizations?.has(principal.organizationId))throw new GroupRuntimeError('GROUP_OPERATIONS_PAUSED');
       const org=principal.organizationId;if(!await ready(org))throw new GroupRuntimeError('GROUP_RUNTIME_UNAVAILABLE');
       await options.transact(org,tx=>member(tx,principal));const ctx=context(org),instance=await workspace(org,channel),engine=await options.captureBinding?.(org,instance.instance_key),observed=await options.readIdentity(ctx,instance.instance_key);
       if(!await ready(org)||ctx.signal.aborted)throw new GroupRuntimeError('GROUP_RUNTIME_UNAVAILABLE');
@@ -279,7 +283,8 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
       await lockAttendanceChannel(tx,org,channel);jid(event.groupJid);
       if(event.kind==='group-status'){
         await lockMessageStatusKey(tx,org,channel,event.upstreamMessageId);
-        const scope=(await tx.query<{scope:string}>(`SELECT 'g3:'||$3::text||':'||identity_revision::text AS scope FROM whatsapp_group_catalogs WHERE organization_id=$1 AND channel_id=$2`,[org,channel,event.groupJid])).rows[0]?.scope;
+        const scope=(await tx.query<{scope:string}>(`SELECT 'g3:'||$3::text||':'||identity_revision::text AS scope FROM whatsapp_group_catalogs WHERE organization_id=$1 AND channel_id=$2
+          AND last_error_code IS DISTINCT FROM 'IDENTITY_CHANGED'`,[org,channel,event.groupJid])).rows[0]?.scope;
         if(!scope)return{duplicate:false,executionId:null,reason:'GROUP_IDENTITY_REQUIRED'};
         const conversation=(await tx.query<{id:string}>(`SELECT id FROM messaging_conversations WHERE organization_id=$1 AND channel_id=$2 AND recipient_kind='GROUP' AND group_jid=$3`,[org,channel,event.groupJid])).rows[0];
         if(conversation&&await hasAmbiguousGroupProviderId(tx,{organizationId:org,channelId:channel,conversationId:conversation.id,providerId:event.upstreamMessageId,providerScope:scope})){
@@ -351,13 +356,14 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
       return{duplicate:false,executionId:routed.execution.id,reason:null};
     },
     async executeOnce(org:string){if(!await ready(org))return{processed:false};const result=await executor.runOnce(org);
+      if(options.pausedOrganizations?.has(org))return result;
       // The canonical administrative cancellation may happen outside this
       // worker. Mirror only its terminal fact, including an otherwise idle turn.
       await options.transact(org,tx=>tx.query(`UPDATE whatsapp_group_automation_sessions s SET closed_at=clock_timestamp() FROM automation_executions e
         WHERE s.organization_id=$1 AND e.organization_id=s.organization_id AND e.id=s.execution_id AND e.status IN ('COMPLETED','CANCELED','FAILED') AND s.closed_at IS NULL`,[org]));
       return result;
     },
-    async enqueueEffectsOnce(org:string){if(!await ready(org))return{processed:false};return options.transact(org,async tx=>{
+    async enqueueEffectsOnce(org:string){if(options.pausedOrganizations?.has(org)||!await ready(org))return{processed:false};return options.transact(org,async tx=>{
       const token=randomUUID(),item=await automation.claimOutbox(tx,org,token,120000,['SEND_TEXT'],'GROUP');if(!item)return{processed:false};
       const text=String(item.payload.text??'');if(!text||text.length>4096)throw new GroupRuntimeError('GROUP_TEXT_INVALID');
       const idempotencyKey=`automation:${item.id}`,bodyHash=createHash('sha256').update(JSON.stringify({conversationId:item.conversationId,text})).digest('hex');
@@ -369,6 +375,7 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
       return{processed:true,messageId:message.id};
     });},
     async dispatchOnce(org:string){
+      if(options.pausedOrganizations?.has(org))return{processed:false};
       if(options.runtimeReady&&!await options.runtimeReady(org))return{processed:false};
       await options.transact(org,tx=>recoverQrOutboundObservations(tx,org));
       const candidates=await options.transact(org,async tx=>(await tx.query<{id:string;source:string;content:MessageContent;channel_id:string;conversation_id:string;group_jid:string;instance_id:string;instance_key:string}>(`SELECT m.id,m.source,m.content,m.channel_id,m.conversation_id,c.group_jid,i.id AS instance_id,i.upstream_instance_key AS instance_key
@@ -412,7 +419,8 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
         try{
           if(!options.media||!options.sendMedia)throw new MediaError('GROUP_MEDIA_NOT_CONFIGURED');
           const file=await options.media.read(org,content.mediaId,{signal:ctx.signal,deadline:ctx.deadline,authorize:tx=>authorize(tx as TenantTransaction)});
-          preparedMedia={...file,bytes:new Uint8Array(file.bytes),...(content.caption?{caption:content.caption}:{})};validateMedia(preparedMedia);
+          preparedMedia={...file,bytes:new Uint8Array(file.bytes),...(content.caption?{caption:content.caption}:{})};
+          (options.qrMedia20Organizations?.has(org) ? validateQrMedia : validateMedia)(preparedMedia);
           if(preparedMedia.kind==='sticker'&&preparedMedia.caption)throw new MediaError('MEDIA_CAPTION_UNSUPPORTED');
           await options.transact(org,authorize);
         }catch(error){

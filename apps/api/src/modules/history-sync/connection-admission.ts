@@ -7,6 +7,7 @@ import {createHmac} from 'node:crypto';
  * never enables existing channels or changes a selected group policy. */
 export type HistoryConnectionAdmission=(p:ChatwootControlPrincipal,channel:string,request:string,validate:(tx:TenantTransaction)=>Promise<void>)=>Promise<void>;
 export function createHistoryConnectionAdmission(options:{auth:ChatwootControlAuth;fleet:EvolutionFleetRuntime;signingKey:string;
+  groupPausedOrganizations?:ReadonlySet<string>;
   transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>}):HistoryConnectionAdmission{
   return async(p:ChatwootControlPrincipal,channel:string,request:string,validate:(tx:TenantTransaction)=>Promise<void>)=>{
     await options.transact(p.organizationId,async tx=>{
@@ -22,7 +23,7 @@ export function createHistoryConnectionAdmission(options:{auth:ChatwootControlAu
         engine.generation,engine.destinationFingerprint,engine.traditional])).digest('hex');
       await tx.query('SELECT history_sync_enable_connection($1,$2,$3,$4,$5,$6)',[p.organizationId,channel,actor.actorId,request,{...engine,qrBindingFingerprint},
         actor.kind==='API_KEY'?actor.apiKeyId:null]);
-      await tx.query(`INSERT INTO whatsapp_group_catalogs(organization_id,channel_id) VALUES($1,$2) ON CONFLICT(organization_id,channel_id) DO NOTHING`,[p.organizationId,channel]);
+      if(!options.groupPausedOrganizations?.has(p.organizationId))await tx.query(`INSERT INTO whatsapp_group_catalogs(organization_id,channel_id) VALUES($1,$2) ON CONFLICT(organization_id,channel_id) DO NOTHING`,[p.organizationId,channel]);
       await options.auth.audit(tx,p,'HISTORY_SOURCE_ADMITTED',channel);
     });
   };

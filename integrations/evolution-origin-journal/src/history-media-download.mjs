@@ -1,6 +1,5 @@
 import { createDecipheriv,createHmac,hkdfSync,timingSafeEqual } from 'node:crypto';
 
-const maximum=16*1024*1024+26;
 /** Protocol-only derivation for the Broker worker; independently checked against
  * getMediaKeys from the pinned Baileys image. No session library is loaded here. */
 export function deriveHistoryMediaKeys(key,type){
@@ -15,7 +14,8 @@ export function deriveHistoryMediaKeys(key,type){
  * authenticated CBC stream here. No global fetch patch or vendor edit.
  * Protocol reference: github.com/WhiskeySockets/Baileys/blob/v7.0.0-rc.9/src/Utils/messages-media.ts
  */
-export function createBaileysHistoryMediaDownloader({getMediaKeys,fetch:transport=globalThis.fetch}) {
+export function createBaileysHistoryMediaDownloader({getMediaKeys,fetch:transport=globalThis.fetch,maxMediaBytes=16*1024*1024}) {
+  const maximum=maxMediaBytes+26;
   if(typeof getMediaKeys!=='function'||typeof transport!=='function')throw Error('HISTORY_SOURCE_MEDIA_DOWNLOADER_REQUIRED');
   return async(descriptor,{signal})=>{
     signal.throwIfAborted();

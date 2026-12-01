@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto';
+import {MAX_MEDIA_BYTES,MAX_QR_MEDIA_BYTES} from '@jrc/providers';
+import {readPausedOrganizations} from '../whatsapp-groups/operational-pause.js';
 import type {OrganizationTransaction,TenantTransaction} from '../../db/tenant-transaction.js';
 import type {EvolutionFleetRuntime} from '../evolution-fleet/runtime.js';
 import type {MediaAsset,MediaStore} from '../messaging/media-store.js';
@@ -14,12 +16,15 @@ type Session={id:string;run_id:string;scope:HistorySyncScope};
  * materialized as a historical MESSAGE and never depends on the engine cache. */
 export async function createHistoryLiveMediaRecovery(options:Options){
  const env=options.environment;if(env.HISTORY_SYNC_V2_ENABLED!=='true')return undefined;
+ const groupPausedOrganizations=readPausedOrganizations(env.WHATSAPP_GROUP_PAUSED_ORGANIZATIONS);
+ const qrMedia20Organizations=readPausedOrganizations(env.WHATSAPP_QR_MEDIA_20_MIB_ORGANIZATIONS);
  const key=Buffer.from(env.HISTORY_SYNC_SOURCE_KEY??'','base64');if(key.length!==32||!env.QR_WEBHOOK_SIGNING_KEY)throw Error('HISTORY_SYNC_RUNTIME_CONFIG_INVALID');
  const url=(name:string)=>new URL(`../../../../../integrations/evolution-origin-journal/src/${name}.mjs`,import.meta.url).href;
  const {createHistorySourceMedia}=await import(url('history-source-media'));
  const {createBaileysHistoryMediaDownloader,deriveHistoryMediaKeys}=await import(url('history-media-download'));
  const {collectHistoryMedia}=await import(url('history-media-worker'));
  const download=createBaileysHistoryMediaDownloader({getMediaKeys:deriveHistoryMediaKeys});
+ const downloadLarge=createBaileysHistoryMediaDownloader({getMediaKeys:deriveHistoryMediaKeys,maxMediaBytes:MAX_QR_MEDIA_BYTES});
  const authority=createHistoryRuntimeAuthority({fleet:options.fleet,signingKey:env.QR_WEBHOOK_SIGNING_KEY});
  const current=(tx:TenantTransaction,org:string,channel:string)=>tx.query<Session>(`SELECT id,run_id,scope FROM history_source_sessions
   WHERE organization_id=$1 AND channel_id=$2 AND state='ACTIVE'`,[org,channel]).then(r=>r.rows[0]);
@@ -38,6 +43,7 @@ export async function createHistoryLiveMediaRecovery(options:Options){
     const s=await current(tx,org,channel);if(!s)throw Error('HISTORY_SOURCE_SESSION_CHANGED');await assert(tx,s);
     for(const raw of normalizeQrEvent(payload,instanceName)){
      const event=raw.kind==='identity-pending'?raw.event:raw;
+     if(event.kind==='group-media'&&groupPausedOrganizations.has(org))continue;
      if('media'in event){
       // Require the matching encrypted source descriptor before creating a QR
       // download obligation. This separate COMMIT survives an ingress retry.
@@ -49,8 +55,9 @@ export async function createHistoryLiveMediaRecovery(options:Options){
   },
   async download(asset:MediaAsset){
    if(asset.source!=='QR')return undefined;const found=await read(asset);if(!found)return undefined;
-   const signal=AbortSignal.timeout(25000),stream=await download(found.value.descriptor,{signal});
-   const bytes:Buffer=await collectHistoryMedia(stream,found.value.reference,signal);
+   const largeQr=qrMedia20Organizations.has(asset.organization_id);
+   const signal=AbortSignal.timeout(25000),stream=await (largeQr?downloadLarge:download)(found.value.descriptor,{signal});
+   const bytes:Buffer=await collectHistoryMedia(stream,found.value.reference,signal,largeQr?MAX_QR_MEDIA_BYTES:MAX_MEDIA_BYTES);
    try{await options.transact(asset.organization_id,tx=>assert(tx,found.s));}
    catch(error){bytes.fill(0);throw error;}
    return{bytes,mimeType:found.value.reference.mimeType,fileName:asset.file_name,kind:asset.kind};

@@ -1,11 +1,13 @@
 import type { EvolutionFetch } from "./client.js";
 import type { ProviderContext } from '../contracts/types.js';
 import {
+  MAX_QR_MEDIA_BYTES,
   MAX_MEDIA_BYTES,
   MediaError,
   canonicalMediaMime,
   mediaKind,
   safeMediaName,
+  validateQrMedia,
   validateMedia,
   type BinaryMedia,
 } from "../media.js";
@@ -176,10 +178,10 @@ export class EvolutionMessagingClient {
   async listTemplates(): Promise<MetaMessageTemplate[]> {
     return [];
   }
-  async downloadMedia(messageId: string, classifyDownload = false): Promise<BinaryMedia> {
+  async downloadMedia(messageId: string, classifyDownload = false, largeQr = false): Promise<BinaryMedia> {
     const measurement=classifyDownload?{responseBytes:0,decodedBytes:0}:undefined;
     try{
-      const file=await this.readMedia(messageId,measurement);
+      const file=await this.readMedia(messageId,largeQr,measurement);
       return measurement?{...file,downloadResponseBytes:measurement.responseBytes}:file;
     }catch(error){
       if(measurement && error instanceof MediaError){
@@ -189,7 +191,7 @@ export class EvolutionMessagingClient {
       throw error;
     }
   }
-  private async readMedia(messageId:string,measurement?:{responseBytes:number;decodedBytes:number}):Promise<BinaryMedia>{
+  private async readMedia(messageId:string,largeQr:boolean,measurement?:{responseBytes:number;decodedBytes:number}):Promise<BinaryMedia>{
     const classifyDownload=measurement!==undefined;
     if (!messageId || messageId.length > 256)
       throw new MediaError("MEDIA_REFERENCE_INVALID");
@@ -197,7 +199,7 @@ export class EvolutionMessagingClient {
       "chat/getBase64FromMediaMessage",
       { message: { key: { id: messageId } }, convertToMp4: false },
       false,
-      Math.ceil((MAX_MEDIA_BYTES * 4) / 3) + 65536,
+      Math.ceil(((largeQr ? MAX_QR_MEDIA_BYTES : MAX_MEDIA_BYTES) * 4) / 3) + 65536,
       undefined,measurement,
     );
     if (
@@ -217,7 +219,7 @@ export class EvolutionMessagingClient {
       ),
       kind: mediaKind(result.mimetype),
     };
-    validateMedia(media);
+    (largeQr ? validateQrMedia : validateMedia)(media);
     return media;
   }
   async sendMedia(
@@ -225,7 +227,7 @@ export class EvolutionMessagingClient {
     media: BinaryMedia,
   ): Promise<MetaAcceptedMessage> {
     if (!/^[1-9]\d{7,14}$/.test(to)) throw failure("INVALID_QR_INPUT");
-    validateMedia(media);
+    validateQrMedia(media);
     const encoded = Buffer.from(media.bytes).toString("base64");
     const result = await this.post(
       media.kind === "sticker" ? "message/sendSticker" : "message/sendMedia",

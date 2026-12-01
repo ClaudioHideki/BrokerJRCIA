@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { historyCaptureScopeKey, historyProjectionDigest } from './history-projection.mjs';
 
 const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_LIVE_BYTES = 20 * 1024 * 1024;
 const fields = { IMAGE: 'imageMessage', AUDIO: 'audioMessage', VIDEO: 'videoMessage', DOCUMENT: 'documentMessage', STICKER: 'stickerMessage' };
 const supported = { IMAGE:['image/jpeg','image/png'],STICKER:['image/webp'],AUDIO:['audio/aac','audio/mp4','audio/mpeg','audio/amr','audio/ogg'],
   VIDEO:['video/mp4','video/3gpp'],DOCUMENT:['application/pdf','text/plain','application/msword','application/vnd.ms-excel','application/vnd.ms-powerpoint',
@@ -51,11 +52,11 @@ export function createHistorySourceMedia({ pool, encryptionKey, transact }) {
         const k = identity(request); if (snapshots.has(k)) return snapshots.get(k).reference;
         const raw = bodyOf(messages.get(k))?.[fields[request.mediaType]];
         const mediaKey = binary(raw?.mediaKey), sha = binary(raw?.fileSha256), byteSize = size(raw?.fileLength);
-        if (!mediaKey || !sha || !Number.isSafeInteger(byteSize) || byteSize < 1 || byteSize > MAX_BYTES
+        if (!mediaKey || !sha || !Number.isSafeInteger(byteSize) || byteSize < 1 || byteSize > (live ? MAX_LIVE_BYTES : MAX_BYTES)
           || typeof raw.directPath !== 'string' || !/^\/(?!\/)[A-Za-z\d._~!$&'()*+,;=:@%/?-]{1,4000}$/u.test(raw.directPath)
           || typeof raw.mimetype !== 'string' || !/^[a-z\d.+-]+\/[a-z\d.+-]+(?:;\s*codecs=opus)?$/iu.test(raw.mimetype)
           || !supported[request.mediaType]?.includes(raw.mimetype.toLowerCase().split(';')[0].trim())
-          || request.mediaType==='IMAGE'&&byteSize>5*1024*1024 || request.mediaType==='STICKER'&&byteSize>500*1024
+          || !live && (request.mediaType==='IMAGE'&&byteSize>5*1024*1024 || request.mediaType==='STICKER'&&byteSize>500*1024)
           || (raw.caption !== undefined && (typeof raw.caption !== 'string' || raw.caption.length > 4096))) return null;
         const liveSourceKey=live?(request.chatJid.endsWith('@g.us')?`group:${request.chatJid}:${request.providerMessageId}`:request.providerMessageId):null;
         const liveMessageKey=liveSourceKey===null?null:createHash('sha256').update(liveSourceKey).digest('hex');

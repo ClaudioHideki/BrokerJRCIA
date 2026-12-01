@@ -86,6 +86,10 @@ export interface AutomationRepository {
 }
 
 export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):AutomationRepository{
+  const noPausedGroup = (org: string) => policy?.pausedOrganizations?.has(org)
+    ? " AND NOT EXISTS (SELECT 1 FROM messaging_conversations conversation WHERE conversation.organization_id=e.organization_id AND conversation.id=e.conversation_id AND conversation.recipient_kind='GROUP')"
+    : '';
+
   const authority=(tx:TenantTransaction,input:Parameters<typeof runtimeAuthorityAllows>[1],remote=true)=>runtimeAuthorityAllows(tx,input,remote,policy);
   return {
   async listSubflowVersions(tx,org,rootId,options){
@@ -155,8 +159,8 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     await tx.query(`update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now(),admitted_at=clock_timestamp() where organization_id=$1 and id=$2`,[row.org,row.eventId,created.id]);return {execution:created,resumed:false};
   },
   async claimExecution(tx,org,leaseToken,leaseMs){
-    const candidates=(await tx.query<{id:string;channelId:string}>(`select id,channel_id AS "channelId" from automation_executions
-      where organization_id=$1 and ${runtimeTenantActive} and (status='QUEUED' or (status='RUNNING' and lease_expires_at<now()))
+    const candidates=(await tx.query<{id:string;channelId:string}>(`select id,channel_id AS "channelId" from automation_executions e
+      where organization_id=$1 and ${runtimeTenantActive} ${noPausedGroup(org)} and (status='QUEUED' or (status='RUNNING' and lease_expires_at<now()))
       order by updated_at,id limit 50`,[org])).rows;
     for(const channel of [...new Set(candidates.map(row=>row.channelId))].sort())await lockAttendanceChannelRead(tx,org,channel);
     const locked=(await tx.query<ExecutionRow>(`select ${executionColumns} from automation_executions where organization_id=$1 and id=any($2::uuid[])
@@ -237,7 +241,7 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     const inserted=await this.insertEvent(tx,{org:row.org,id:row.eventId,eventKey:row.eventKey,type:'EXPLICIT_RESUME',payload:row.payload});if(!inserted)return true;await tx.query(`update automation_executions set status='QUEUED',input=$3,updated_at=now(),completed_at=null where organization_id=$1 and id=$2`,[row.org,row.id,JSON.stringify({...row.payload,eventType:'RESUME'})]);await tx.query(`update automation_waits set status='RESUMED',resume_event_key=$3,resumed_at=now() where organization_id=$1 and execution_id=$2 and status='WAITING'`,[row.org,row.id,row.eventKey]);await tx.query(`update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2`,[row.org,row.eventId,row.id]);return true;},
   async releaseDueWaits(tx,org,limit){
     // Lock executions before waits, matching cancel/resume. A canceled execution cannot be requeued.
-    const candidates=(await tx.query<{id:string;channelId:string}>(`select e.id,e.channel_id as "channelId" from automation_executions e where e.organization_id=$1 and ${runtimeTenantActive} and e.status='WAITING'
+    const candidates=(await tx.query<{id:string;channelId:string}>(`select e.id,e.channel_id as "channelId" from automation_executions e where e.organization_id=$1 and ${runtimeTenantActive} and e.status='WAITING' ${noPausedGroup(org)}
       and exists(select 1 from automation_waits w where w.organization_id=e.organization_id and w.execution_id=e.id and w.status='WAITING'
         and ((w.kind='DELAY' and w.wake_at<=now()) or (w.kind='EVENT' and w.deadline_at<=clock_timestamp()))) order by e.updated_at,e.id limit $2`,[org,limit])).rows;
     for(const channel of [...new Set(candidates.map(row=>row.channelId))].sort())await lockAttendanceChannelRead(tx,org,channel);

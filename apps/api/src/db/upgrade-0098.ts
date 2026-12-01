@@ -43,7 +43,10 @@ export function sharedInventoryForMode(mode: string | undefined, env: NodeJS.Pro
 }
 
 export async function upgrade0098(target: UpgradeTarget, options: { apply: false } | { apply: true; approved: string[] }) {
-  const expected = await loadExpectedMigrations(folder);
+  const migrations = await loadExpectedMigrations(folder);
+  const targetIndex = migrations.findIndex(migration => migration.name === '0098_human_group_ingress');
+  if (targetIndex < 0) throw new Error('UPGRADE_TARGET_MISMATCH');
+  const expected = migrations.slice(0, targetIndex + 1);
   const hashes = expected.slice(-2).map(migration => migration.hash);
   const client = new Client({ connectionString: target.connectionString, connectionTimeoutMillis: 5000 });
   await client.connect();

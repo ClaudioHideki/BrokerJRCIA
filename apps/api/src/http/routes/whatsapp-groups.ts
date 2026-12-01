@@ -25,6 +25,7 @@ export interface WhatsAppGroupsRouteOptions extends AuthenticationOptions {
 }
 
 const publicErrorCodes = new Set([
+  'GROUP_OPERATIONS_PAUSED',
   'INVALID_REQUEST', 'GROUP_ACCESS_DENIED', 'GROUP_CHANNEL_NOT_FOUND', 'GROUP_CHANNEL_DISCONNECTED',
   'GROUP_CATALOG_NOT_READY', 'GROUP_CATALOG_CHANGED', 'GROUP_CATALOG_REFRESHING', 'GROUP_CATALOG_STALE',
   'GROUP_IDENTITY_CHANGED', 'GROUP_REFRESH_LEASE_LOST', 'GROUP_NOT_IN_CATALOG',
@@ -54,7 +55,7 @@ export async function registerWhatsAppGroupsRoutes(app: FastifyInstance, options
     const operational = tenantOperationalProblem(error, request.id);
     if (operational) return reply.code(operational.status).type('application/problem+json').send(operational);
     if(error instanceof GroupRuntimeError){
-      const codes=new Set(['GROUP_INVALID','GROUP_TRIGGER_INVALID','GROUP_ACCESS_DENIED','GROUP_RUNTIME_UNAVAILABLE',
+      const codes=new Set(['GROUP_OPERATIONS_PAUSED','GROUP_INVALID','GROUP_TRIGGER_INVALID','GROUP_ACCESS_DENIED','GROUP_RUNTIME_UNAVAILABLE',
         'GROUP_TRANSPORT_IGNORED','GROUP_IDENTITY_CHANGED','GROUP_WEBHOOK_CHANGED','GROUP_AUTHORITY_CHANGED',
         'GROUP_NODE_UNSUPPORTED','GROUP_CONTROL_CHANGED','GROUP_SESSION_ACTIVE','GROUP_WORKSPACE_CHANGED',
         'GROUP_CHANNEL_UNAVAILABLE','GROUP_OUTCOME_UNKNOWN','GROUP_NOT_ENABLED','GROUP_ATTEMPT_NOT_FOUND','GROUP_OBSERVATION_NOT_FOUND']);

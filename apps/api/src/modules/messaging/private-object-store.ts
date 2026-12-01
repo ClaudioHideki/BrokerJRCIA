@@ -1,8 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
-import { MAX_MEDIA_BYTES } from '@jrc/providers';
+import { MAX_QR_MEDIA_BYTES } from '@jrc/providers';
 
 /** The unchanged v1 envelope encodes base64 plaintext and then base64url ciphertext. */
-export const MAX_PRIVATE_OBJECT_BYTES = 4 * Math.ceil((4 * Math.ceil(MAX_MEDIA_BYTES / 3)) / 3) + 64;
+export const MAX_PRIVATE_OBJECT_BYTES = 4 * Math.ceil((4 * Math.ceil(MAX_QR_MEDIA_BYTES / 3)) / 3) + 64;
 const MAX_CONTROL_BYTES = 32 * 1024;
 type ObjectCode = 'OBJECT_INVALID_CONFIG' | 'OBJECT_INVALID_REF' | 'OBJECT_INVALID_CIPHERTEXT'
   | 'OBJECT_DEADLINE_EXCEEDED' | 'OBJECT_ABORTED' | 'OBJECT_PREFLIGHT_UNVERIFIED'

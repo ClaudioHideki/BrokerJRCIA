@@ -63,3 +63,9 @@ Nenhuma execução funcional é iniciada por este bootstrap. As frentes já em a
 - Entrega independente de mensagens individuais novas com histórico incerto. Implementação e teste de regressão em PostgreSQL registrados na ADR 0007 e em `chatwoot-live-receipts.test.ts`. O aceite operacional exige conferir uma entrada real única na conversa vinculada.
 
 Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arquivo e limite. Só mover para Concluído com a prova correspondente; não converter publicação de imagem em aceite operacional.
+
+## Pausa de grupos e de histórico automático e mídia QR — 01/12/2026
+
+- [x] Preparar candidata local sobre a revisão Broker 0298185, com pausas explícitas por UUID e admissão QR de 20 MiB limitada às organizações selecionadas.
+- [x] Conservar o histórico e as filas canônicas existentes. Verificar isolamento do tráfego individual, outro tenant, retenção de respostas de grupos e importação manual em PostgreSQL descartável.
+- [ ] Verificar CI do SHA final, publicação, aplicação da 0099 e aceitação operacional nas imagens efetivas da API, workers e JRC Conversas.

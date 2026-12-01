@@ -10,6 +10,7 @@ import {Pool} from 'pg';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {createPostgresAutomationRepository} from '../../src/modules/automations/repository.js';
 import {createEventRouter,createExecutionService} from '../../src/modules/automations/service.js';
+import {persistQrHistoryPage} from '../../src/modules/history-import/qr-writer.js';
 import {ensureQrChannel} from '../../src/modules/messaging/qr-service.js';
 const roleUrl=(connection:string,role:'jrc_platform'|'jrc_lifecycle')=>{const url=new URL(connection);url.username=role;return url.toString();};
 const key=Buffer.alloc(32,13).toString('base64'),configurationScope='synthetic-g3-scope',phone='5511999990999',group='120363999000001@g.us',author='5511999990001@s.whatsapp.net',other='5511999990002@s.whatsapp.net';
@@ -160,4 +161,105 @@ it('authenticates two companies into the existing GROUP engine, opt-in view, out
     expect((await db.database.pool.query('SELECT count(*)::int AS n FROM messaging_bot_jobs WHERE organization_id=$1',[t.org])).rows[0]!.n).toBe(0);
   }
   expect(await b.runtime.inspect(b.principal,b.channel,group)).toMatchObject({state:'UNKNOWN',nextAction:'RECONCILE_OUTCOME',initiatorJid:author});
+});
+
+it('holds group ingestion and existing group sends by organization while individual traffic continues', async () => {
+  const a = await fixture(), b = await fixture();
+  await a.runtime.configure(a.principal, a.channel, a.input);
+  await b.runtime.configure(b.principal, b.channel, b.input);
+  await a.ingest('/iniciar', 'queued-before-pause');
+  expect(await a.runtime.executeOnce(a.org)).toMatchObject({ status: 'WAITING' });
+  expect(await a.runtime.enqueueEffectsOnce(a.org)).toMatchObject({ processed: true });
+  const groupPausedOrganizations = new Set([a.org]);
+  const groupRuntime = createGroupAutomationRuntime({ ...a.options, pausedOrganizations: groupPausedOrganizations });
+  const signingKey = 'synthetic-scope-pause-signing-key';
+  const ingress = createQrMessagingService({ baseUrl: 'https://engine.invalid', apiKey: 'synthetic',
+    webhookOrigin: 'https://broker.invalid', signingKey, transact: db.transact, groupAutomation: groupRuntime,
+    groupPausedOrganizations, resolveChannel: async channel => {
+      const t = [a, b].find(item => item.channel === channel);
+      return t && { organizationId: t.org, instanceId: t.instance };
+    },
+  });
+  const send = (t: typeof a, id: string, remoteJid: string) => ingress.ingest(t.channel,
+    'Bearer '+createHmac('sha256', signingKey).update('qr-webhook\0'+t.org+'\0'+t.channel).digest('base64url'),
+    { instance: t.instance, event: 'messages.upsert', sender: phone+'@s.whatsapp.net',
+      data: { key: { id, remoteJid, fromMe: false, ...(remoteJid===group ? { participant: author } : {}) },
+        message: { conversation: '/iniciar' }, messageTimestamp: Math.floor(Date.now()/1000) } });
+  await send(a, 'paused-group', group);
+  await send(a, 'same-tenant-individual', author);
+  await send(b, 'other-tenant-group', group);
+  const facts = await db.database.pool.query<{ upstream_message_id: string }>(
+    'SELECT upstream_message_id FROM messaging_messages WHERE upstream_message_id=ANY($1::text[]) ORDER BY upstream_message_id',
+    [['paused-group', 'same-tenant-individual', 'other-tenant-group']]);
+  expect(facts.rows.map(row => row.upstream_message_id)).toEqual(['other-tenant-group', 'same-tenant-individual']);
+  expect(await groupRuntime.dispatchOnce(a.org)).toEqual({ processed: false });
+  expect(a.sends).toHaveLength(0);
+  expect((await db.database.pool.query(
+    `SELECT o.attempt_count FROM messaging_outbox o JOIN messaging_messages m ON m.organization_id=o.organization_id AND m.id=o.message_id
+     WHERE o.organization_id=$1 AND m.source='AUTOMATION'`, [a.org])).rows).toEqual([{ attempt_count: 0 }]);
+  expect(await a.runtime.dispatchOnce(a.org)).toMatchObject({ processed: true });
+  expect(a.sends).toHaveLength(1);
+});
+
+it('holds unsolicited retroactive callbacks while preserving manual history and another tenant', async () => {
+  const paused = await fixture(), other = await fixture(), signingKey = 'synthetic-history-pause-signing-key';
+  const ingress = createQrMessagingService({ baseUrl: 'https://engine.invalid', apiKey: 'synthetic',
+    webhookOrigin: 'https://broker.invalid', signingKey, transact: db.transact,
+    autoHistoryPausedOrganizations: new Set([paused.org]), resolveChannel: async channel => {
+      const t = [paused, other].find(item => item.channel === channel);
+      return t && { organizationId: t.org, instanceId: t.instance };
+    },
+  });
+  const messageTimestamp = Math.floor(Date.now()/1000) - 300;
+  const callback = async (t: typeof paused, id: string) => ingress.ingest(t.channel,
+    'Bearer '+createHmac('sha256', signingKey).update('qr-webhook\0'+t.org+'\0'+t.channel).digest('base64url'),
+    { instance: t.instance, event: 'messages.set', data: [{ key: { id, remoteJid: author, fromMe: false },
+      message: { conversation: 'Synthetic historical text' }, messageTimestamp }] });
+  await callback(paused, 'automatic-paused');
+  await callback(other, 'automatic-other');
+  expect(await db.transact(paused.org, tx => persistQrHistoryPage(tx, paused.org, paused.channel, [{
+    providerMessageId: 'manual-paused-tenant', fromMe: false, remoteJid: author, text: 'Synthetic manual history',
+    displayName: null, messageTimestamp,
+  }]))).toEqual({ imported: 1, duplicates: 0 });
+  const facts = await db.database.pool.query(
+    'SELECT upstream_message_id,is_historical FROM messaging_messages WHERE upstream_message_id=ANY($1::text[]) ORDER BY upstream_message_id',
+    [['automatic-paused', 'automatic-other', 'manual-paused-tenant']]);
+  expect(facts.rows).toEqual([
+    { upstream_message_id: 'automatic-other', is_historical: true },
+    { upstream_message_id: 'manual-paused-tenant', is_historical: true },
+  ]);
+});
+
+it('invalidates group identity during a pause and refuses an old provider receipt after owner rotation',async()=>{
+ const t=await fixture(),signingKey='synthetic-rotated-group-signing-key';
+ await t.runtime.configure(t.principal,t.channel,t.input);
+ await t.ingest('/iniciar','group-before-owner-rotation');
+ await t.runtime.executeOnce(t.org);
+ await t.runtime.enqueueEffectsOnce(t.org);
+ expect(await t.runtime.dispatchOnce(t.org)).toMatchObject({status:'SENT'});
+ const n=await db.database.pool.query<{last_error_code:string|null}>(
+  'SELECT last_error_code FROM whatsapp_group_catalogs WHERE organization_id=$1 AND channel_id=$2',[t.org,t.channel]);
+ expect(n.rows[0]!.last_error_code).toBeNull();
+ const ingress=createQrMessagingService({baseUrl:'https://engine.invalid',apiKey:'synthetic',webhookOrigin:'https://broker.invalid',
+   signingKey,transact:db.transact,groups:createWhatsAppGroupEvents({encryptionKey:key}),groupAutomation:t.runtime,
+   groupPausedOrganizations:new Set([t.org]),resolveChannel:async()=>({organizationId:t.org,instanceId:t.instance})});
+ const token='Bearer '+createHmac('sha256',signingKey).update('qr-webhook\0'+t.org+'\0'+t.channel).digest('base64url');
+ const clock=Date.now()-3000;
+ const changeConnection=(step:number,data:Record<string,unknown>)=>ingress.ingest(t.channel,token,
+   {instance:t.instance,event:'connection.update',date_time:new Date(clock+step*1000).toISOString(),data});
+ await changeConnection(0,{state:'close'});
+ await changeConnection(1,{state:'open',wuid:phone+'@s.whatsapp.net'});
+ expect((await db.database.pool.query('SELECT last_error_code,valid_until<=clock_timestamp() AS stale FROM whatsapp_group_catalogs WHERE organization_id=$1 AND channel_id=$2',
+   [t.org,t.channel])).rows[0]).toEqual({last_error_code:null,stale:true});
+ const reconciled=await db.transact(t.org,tx=>t.runtime.ingestWithinTransaction(tx,t.org,t.channel,
+   {kind:'group-status',groupJid:group,upstreamMessageId:'provider-1',state:'DELIVERED'}));
+ expect(reconciled.reason).toBeNull();
+ await changeConnection(2,{state:'open',wuid:'5511999990888@s.whatsapp.net'});
+ expect((await db.database.pool.query('SELECT last_error_code FROM whatsapp_group_catalogs WHERE organization_id=$1 AND channel_id=$2',
+   [t.org,t.channel])).rows[0]).toEqual({last_error_code:'IDENTITY_CHANGED'});
+ const receipt=await db.transact(t.org,tx=>t.runtime.ingestWithinTransaction(tx,t.org,t.channel,
+   {kind:'group-status',groupJid:group,upstreamMessageId:'provider-1',state:'READ'}));
+ expect(receipt.reason).toBe('GROUP_IDENTITY_REQUIRED');
+ expect((await db.database.pool.query('SELECT state FROM messaging_messages WHERE organization_id=$1 AND upstream_message_id=$2',
+   [t.org,'provider-1'])).rows).toEqual([{state:'DELIVERED'}]);
 });

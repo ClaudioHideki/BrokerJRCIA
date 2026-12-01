@@ -16,7 +16,7 @@ import {createPostgresMessagingRepository} from '../../src/modules/messaging/rep
 import {lockAttendanceChannel} from '../../src/modules/attendance/repository.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {createQrMessagingService} from '../../src/modules/messaging/qr-service.js';
-import {MAX_MEDIA_BYTES,MediaError} from '@jrc/providers';
+import {MAX_QR_MEDIA_BYTES,MediaError} from '@jrc/providers';
 import {IntegrationJobsSchema} from '@jrc/contracts';
 import {inspectMirrorQueue,reviewPendingMirror} from '../../src/modules/integrations/review-pending-mirror.js';
 import {reviewPreDispatchMirror} from '../../src/modules/integrations/review-pre-dispatch-mirror.js';
@@ -96,15 +96,15 @@ it('records one safely rendered public contact-card arrival for concurrent webho
   expect((await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1',[t.org])).rowCount).toBe(0);
  }finally{vi.unstubAllEnvs();}
 });
-it.each(['below','above','absent','underdeclared','temporarily-unavailable'] as const)('enforces incoming media custody for %s file length',async mode=>{
- const t=await fixture(), key=randomUUID(), limit=MAX_MEDIA_BYTES;
- const declarations={below:limit-1,above:limit+1,absent:undefined,underdeclared:12,'temporarily-unavailable':13};
+it.each(['at-limit','above','absent','underdeclared','temporarily-unavailable'] as const)('enforces incoming media custody for %s file length',async mode=>{
+ const t=await fixture(), key=randomUUID(), limit=MAX_QR_MEDIA_BYTES;
+ const declarations={'at-limit':limit,above:limit+1,absent:undefined,underdeclared:12,'temporarily-unavailable':13};
  const declaredBytes=declarations[mode];
- const size=mode==='below'?limit-1:mode==='absent'?limit+1:13;
+ const size=mode==='at-limit'?limit:mode==='absent'?limit+1:13;
  const id=await db.transact(t.org,tx=>registerPendingMedia(tx,t.org,t.channel,{source:'QR',sourceKey:key,kind:'document',fileName:'synthetic.pdf',
    descriptor:{messageId:key,inboundNotice:true,...(declaredBytes===undefined?{}:{declaredBytes})}}));
  let downloads=0;
- const media=createMediaStore({encryptionKey:t.options.encryptionKey,transact:t.options.transact,download:async()=>{
+ const media=createMediaStore({qrMedia20Organizations:new Set([t.org]),encryptionKey:t.options.encryptionKey,transact:t.options.transact,download:async()=>{
    downloads++;
    if(mode==='temporarily-unavailable'&&downloads===1)throw new MediaError('MEDIA_DOWNLOAD_FAILED',true);
    const bytes=new Uint8Array(size);bytes.set(new TextEncoder().encode('%PDF-1.4'));
@@ -112,7 +112,17 @@ it.each(['below','above','absent','underdeclared','temporarily-unavailable'] as 
  }});
  const state=async()=>(await db.database.pool.query("SELECT status,last_error,byte_size,sha256,descriptor->'lastDownload' AS measured FROM messaging_media WHERE id=$1",[id])).rows[0];
  await media.runOnce(t.org);
- if(mode==='below')expect(await state()).toMatchObject({status:'READY',byte_size:limit-1,sha256:expect.stringMatching(/^[a-f0-9]{64}$/)});
+ if(mode==='at-limit'){
+   expect(await state()).toMatchObject({status:'READY',byte_size:limit,sha256:expect.stringMatching(/^[a-f0-9]{64}$/)});
+   const rollback=createMediaStore({encryptionKey:t.options.encryptionKey,transact:t.options.transact,download:async()=>{throw Error('unexpected download');}});
+   expect((await rollback.read(t.org,id)).bytes.byteLength).toBe(limit);
+   const outside=await fixture(),key=randomUUID();
+   const rejected=await db.transact(outside.org,tx=>registerPendingMedia(tx,outside.org,outside.channel,{source:'QR',sourceKey:key,kind:'document',fileName:'synthetic.pdf',
+     descriptor:{messageId:key,declaredBytes:limit}}));
+   await media.runOnce(outside.org);
+   expect((await db.database.pool.query('SELECT status,last_error FROM messaging_media WHERE id=$1',[rejected])).rows[0])
+     .toMatchObject({status:'FAILED',last_error:'MEDIA_SIZE_LIMIT'});
+ }
  if(mode==='above'||mode==='absent')expect(await state()).toMatchObject({status:'FAILED',last_error:'MEDIA_SIZE_LIMIT',sha256:null});
  if(mode==='underdeclared')expect(await state()).toMatchObject({status:'PENDING',last_error:'MEDIA_LENGTH_MISMATCH',sha256:null});
  if(mode==='temporarily-unavailable'){
