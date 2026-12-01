@@ -7,7 +7,7 @@ class GroupEventError extends Error {
   readonly status = 404; readonly code = 'GROUP_CHANNEL_NOT_FOUND';
   constructor() { super('GROUP_CHANNEL_NOT_FOUND'); }
 }
-interface Scope { identity_revision: string; identity_fingerprint: string | null; last_error_code: string | null; snapshot_id: string | null }
+interface Scope { identity_revision: string; identity_fingerprint: string | null; last_error_code: string | null; snapshot_id: string | null; fresh_snapshot: boolean }
 async function lockScope(tx: TenantTransaction, org: string, channel: string, requireConnected = true): Promise<Scope | undefined> {
   // Same inbound policy as resolve_qr_channel: suspension is not deletion.
   // Channel write triggers still fence durable lifecycle requests.
@@ -18,7 +18,9 @@ async function lockScope(tx: TenantTransaction, org: string, channel: string, re
     AND c.provider='BAILEYS' AND c.deleting_at IS NULL AND i.archived_at IS NULL
     AND (NOT $3::boolean OR i.status='CONNECTED')`, [org, channel, requireConnected])).rows[0];
   if (!row) throw new GroupEventError();
-  return (await tx.query<Scope>('SELECT identity_revision,identity_fingerprint,last_error_code,snapshot_id FROM whatsapp_group_catalogs WHERE organization_id=$1 AND channel_id=$2 FOR UPDATE', [org, channel])).rows[0];
+  return (await tx.query<Scope>(`SELECT identity_revision,identity_fingerprint,last_error_code,snapshot_id,
+    valid_until>clock_timestamp() AS fresh_snapshot FROM whatsapp_group_catalogs
+    WHERE organization_id=$1 AND channel_id=$2 FOR UPDATE`, [org, channel])).rows[0];
 }
 /** A successful independent whole-catalog read is the only path which asserts
  * current participation. Webhook ADD/UPSERT is an observation, never a grant.
@@ -43,7 +45,7 @@ export function createWhatsAppGroupEvents(options: { encryptionKey: string }) {
       const result = { accepted: 0, duplicates: 0, ignored: 0 };
       for (const event of events) {
         const phone = /^([1-9]\d{6,14})@s\.whatsapp\.net$/u.exec(event.senderJid)?.[1];
-        if (!scope?.snapshot_id || !scope.identity_fingerprint || !phone || scope.last_error_code === 'IDENTITY_CHANGED'
+        if (!scope?.snapshot_id || !scope.fresh_snapshot || !scope.identity_fingerprint || !phone || scope.last_error_code === 'IDENTITY_CHANGED'
           || fingerprint(org, channel, phone) !== scope.identity_fingerprint) { result.ignored++; continue; }
         const participants = [...event.participants].sort();
         const eventKey = createHmac('sha256', key).update('whatsapp-group-event:v1\0').update(JSON.stringify({
@@ -91,11 +93,11 @@ export function createWhatsAppGroupEvents(options: { encryptionKey: string }) {
       if (!scope?.identity_fingerprint) return;
       const current = state.connected && state.phone && /^[1-9]\d{6,14}$/u.test(state.phone) ? fingerprint(org, channel, state.phone) : null;
       if (current === scope.identity_fingerprint) {
-        // Matching physical identity permits receipts while the catalogue still
-        // requires a fresh independent snapshot and selection before dispatch.
-        if(scope.last_error_code==='IDENTITY_CHANGED')await tx.query(`UPDATE whatsapp_group_catalogs
+        // The same owner can reconcile prior receipts. Participation and
+        // dispatch still require an independently renewed catalog.
+        if (scope.last_error_code === 'IDENTITY_CHANGED') await tx.query(`UPDATE whatsapp_group_catalogs
           SET last_error_code=NULL,valid_until=LEAST(valid_until,GREATEST(observed_at+interval '1 microsecond',clock_timestamp())),
-              updated_at=clock_timestamp() WHERE organization_id=$1 AND channel_id=$2`,[org,channel]);
+              updated_at=clock_timestamp() WHERE organization_id=$1 AND channel_id=$2`, [org, channel]);
         return;
       }
       await tx.query(`UPDATE whatsapp_group_catalogs SET last_error_code='IDENTITY_CHANGED',lease_token=NULL,lease_expires_at=NULL,

@@ -201,6 +201,10 @@ it('invalidates participation on disconnect and allows a subsequent authenticate
   await qr.ingest(h.channel, `Bearer ${scopedToken}`, { instance: h.upstreamKey, event: 'connection.update', data: { state: 'open', wuid: '15550000001@s.whatsapp.net' } });
   expect((await db.database.pool.query('SELECT status FROM instances WHERE id=$1', [h.instance])).rows[0].status).toBe('CONNECTED');
   expect(await h.ingest()).toEqual({ accepted: 0, duplicates: 0, ignored: 1 });
+  expect((await h.read()).events).toHaveLength(0);
+  await h.catalog.refresh(h.principal, h.channel);
+  expect((await h.read()).selected).toBe(false);
+  expect(await h.ingest()).toEqual({ accepted: 1, duplicates: 0, ignored: 0 });
 });
 it('keeps identical group JIDs independent on two channels of the same company', async () => {
   const h = await fixture();
