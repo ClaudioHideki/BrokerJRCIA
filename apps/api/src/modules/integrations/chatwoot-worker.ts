@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from 'node:timers/promises';
+import { DatabaseError } from 'pg';
 import {inboundNoticesEnabled,readTerminalInboundMedia,unavailableMediaText} from '../messaging/inbound-notices.js';
 import {createChatwootGroupWorker} from './chatwoot-group-worker.js';
 import { z } from "zod";
@@ -1281,8 +1283,58 @@ export function createChatwootWorker(options: ChatwootOptions) {
             AND (${noUnknown} OR (${independentMirror}))`,[org,job.id,c.id,message.id]);
         if (!isolated.rowCount) throw new IntegrationError('CHATWOOT_MIRROR_ISOLATION_CHANGED',409);
       };
-      const started=await tx(org,async t=>{
-        await assertChatwootMirrorContext(t,a,c,message.instance_id);
+      const allowLockRetry = options.preDispatchTimeoutOrganizations?.has(org) && externalObserved && !historical &&
+        message.direction === 'OUTGOING' && message.content.type === 'TEXT' && !media &&
+        !job.mirrorLane && job.kind === 'MIRROR_MESSAGE' && job.attempts === 1 && originalMirrorOperation === undefined &&
+        !message.has_mirror_attempt && previousNativeProof === undefined && job.payload.mirrorProtocol === undefined;
+      let serverTimeout: DatabaseError | undefined;
+      const start = (retrying: boolean) => tx(org,async t=>{
+        try {
+          await assertChatwootMirrorContext(t,a,c,message.instance_id);
+        } catch (error) {
+          // Only a server cancellation in this read/lock guard can be retried. A failed
+          // COMMIT, failed ROLLBACK, connection loss or later dispatch cannot match it.
+          if (allowLockRetry && error instanceof DatabaseError && error.code === '57014' &&
+              error.message === 'canceling statement due to statement timeout') serverTimeout = error;
+          throw error;
+        }
+        if (retrying) {
+          // These FKs take KEY SHARE on the canonical message when inserting a
+          // job, attempt or map. Lock the parent first, then read the family in
+          // a fresh READ COMMITTED statement to see any insert we waited for.
+          const current = await t.query<{state:string}>(`SELECT m.state FROM integration_jobs j
+            JOIN messaging_messages m ON m.organization_id=j.organization_id AND m.id=j.message_id
+            JOIN messaging_conversations cv ON cv.organization_id=m.organization_id AND cv.channel_id=m.channel_id AND cv.id=m.conversation_id
+            JOIN chatwoot_conversations cm ON cm.organization_id=j.organization_id AND cm.integration_id=j.integration_id AND cm.conversation_id=cv.id
+            JOIN qr_outbound_observations o ON o.organization_id=m.organization_id AND o.message_id=m.id
+              AND o.channel_id=m.channel_id AND o.conversation_id=cv.id AND o.provider_message_id=m.upstream_message_id
+            WHERE j.organization_id=$1 AND j.id=$2 AND j.integration_id=$3 AND j.message_id=$4 AND j.lease_token=$5
+              AND j.kind='MIRROR_MESSAGE' AND j.status='RUNNING' AND j.attempts=1 AND j.lease_expires_at>clock_timestamp()+interval '20 seconds'
+              AND j.dedupe_key='message:'||m.id::text||':SENT' AND j.payload->>'operation'='SEND_MESSAGE'
+              AND j.payload-ARRAY['operation','contactId','conversationId','sourceId']='{}'::jsonb
+              AND (NOT(j.payload ? 'contactId') OR j.payload->>'contactId'=cm.contact_id::text)
+              AND (NOT(j.payload ? 'conversationId') OR j.payload->>'conversationId'=cm.remote_conversation_id::text)
+              AND (NOT(j.payload ? 'sourceId') OR j.payload->>'sourceId'=cm.source_id)
+              AND m.channel_id=$6 AND m.conversation_id=$7 AND cm.remote_conversation_id=$8 AND cm.contact_id=$9 AND cm.source_id=$10
+              AND cv.recipient_kind='INDIVIDUAL' AND cv.remote_conversation_key IS NULL AND m.direction='OUTGOING' AND m.source='EXTERNAL_OBSERVED'
+              AND m.state IN ('SENT','DELIVERED','READ') AND chatwoot_channel_identity_ready(j.organization_id,m.channel_id)
+              AND NOT m.is_historical AND m.provider_scope='' AND m.content=$11::jsonb AND m.content->>'type'='TEXT'
+              AND o.provider_scope='' AND o.disposition='EXTERNAL_OBSERVED' AND NOT o.blocking AND o.content=m.content
+            FOR UPDATE OF j,m FOR SHARE OF cv,cm,o`, [org,job.id,c.id,message.id,job.lease_token,c.channel_id,message.conversation_id,
+              map!.remote_conversation_id,map!.contact_id,map!.source_id,JSON.stringify(message.content)]);
+          if (current.rowCount!==1) throw new ChatwootError('CHATWOOT_LIVE_CONTEXT_CHANGED',false,true);
+          const untouched = await t.query(`WITH siblings AS MATERIALIZED (
+            SELECT (integration_id=$3 AND kind='MIRROR_MESSAGE' AND status='PENDING' AND attempts=0 AND payload='{}'::jsonb
+              AND lease_token IS NULL AND lease_expires_at IS NULL AND last_error IS NULL AND (
+                (dedupe_key='message:'||message_id::text||':DELIVERED' AND $5 IN ('DELIVERED','READ')) OR
+                (dedupe_key='message:'||message_id::text||':READ' AND $5='READ'))) AS pristine
+            FROM integration_jobs WHERE organization_id=$1 AND message_id=$4 AND id<>$2 ORDER BY id FOR UPDATE)
+            SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM siblings WHERE pristine IS NOT TRUE)
+              AND NOT EXISTS(SELECT 1 FROM chatwoot_mirror_attempts WHERE organization_id=$1 AND (message_id=$4 OR job_id=$2))
+              AND NOT EXISTS(SELECT 1 FROM chatwoot_messages WHERE organization_id=$1 AND message_id=$4)`,
+            [org,job.id,c.id,message.id,current.rows[0]!.state]);
+          if (!untouched.rowCount) throw new ChatwootError('CHATWOOT_LIVE_CONTEXT_CHANGED',false,true);
+        }
         if(job.mirrorLane)await verifyPilotConnection(t,job.mirrorLane);
         await assertInboxTarget(t);
         if(previousNativeProof!==undefined){
@@ -1312,6 +1364,23 @@ export function createChatwootWorker(options: ChatwootOptions) {
         if(!saved.rowCount)throw new IntegrationError('INTEGRATION_LEASE_LOST',409);
         return {attempt:value,patch};
       });
+      const acquireAttempt = async () => {
+        const backoff = [100, 400];
+        for (let tries = 0; ; tries++) {
+          serverTimeout = undefined;
+          try {
+            return await start(tries > 0);
+          } catch (error) {
+            if (tries > 0 && error instanceof IntegrationError) {
+              throw new ChatwootError(error.code,false,true);
+            }
+            const wait = backoff[tries];
+            if (!serverTimeout || error !== serverTimeout || wait === undefined) throw error;
+            await delay(wait);
+          }
+        }
+      };
+      const started = await acquireAttempt();
       const attempt=started.attempt;Object.assign(job.payload,started.patch);
       const assertCurrent=async(t:TenantTransaction,beforePost=false)=>{
         await assertChatwootMirrorContext(t,a,c,message.instance_id);

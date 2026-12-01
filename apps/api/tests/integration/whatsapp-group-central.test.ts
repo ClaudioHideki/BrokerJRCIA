@@ -571,8 +571,9 @@ it('keeps native GROUP media custody pending with one pinned receipt and no POST
  await c.restart();expect(c.calls.filter(x=>x.path.includes('/live-ingress/v1/messages'))).toHaveLength(1);
  expect((await db.database.pool.query('SELECT count(*)::int AS n FROM chatwoot_messages WHERE organization_id=$1',[t.org])).rows).toEqual([{n:0}]);
 });
-it('does not upgrade a legacy unknown GROUP mirror after native capability is installed',async()=>{
- const t=await fixture(),c=await central(t,true);await t.ingest('Legacy unknown group');await c.run();c.enableNative();await c.restart();
+it.each([false,true])('does not upgrade a legacy unknown GROUP mirror after native capability is installed, individual timeout retry=%s',async retry=>{
+ const t=await fixture(),c=await central(t,true,{}, {preDispatchTimeoutOrganizations:new Set(retry?[t.org]:[])});
+ await t.ingest('Legacy unknown group');await c.run();c.enableNative();await c.restart();
  expect(c.calls.filter(x=>x.path.includes('/live-ingress/v1/messages'))).toEqual([]);
  expect(c.calls.filter(x=>x.path==='/api/v1/accounts/7/conversations/51/messages')).toHaveLength(1);
  const payload=(await db.database.pool.query('SELECT payload FROM integration_jobs WHERE organization_id=$1',[t.org])).rows[0]!.payload;expect(payload.mirrorProtocol).toBe('GENERIC');expect(payload.liveIngressProof).toBeUndefined();

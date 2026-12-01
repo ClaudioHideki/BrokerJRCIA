@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
 import { withOrganizationTransaction } from '../../src/db/tenant-transaction.js';
 import { createOrganization, runInAdminTransaction } from '../../src/modules/organizations/repository.js';
@@ -20,6 +20,7 @@ import { withGlobalRoleLock } from './helpers/global-role-lock.js';
 import * as observations from '../../src/modules/messaging/qr-outbound-observation.js';
 import { createChatwootService, type ChatwootOptions } from '../../src/modules/integrations/chatwoot-service.js';
 import { createChatwootWorker } from '../../src/modules/integrations/chatwoot-worker.js';
+import { liveIngressLookup } from '../../src/modules/integrations/chatwoot-live-ingress.js';
 import { createMediaStore } from '../../src/modules/messaging/media-store.js';
 import {readChatwootAttendanceGate} from '../../src/modules/attendance/control-service.js';
 
@@ -704,6 +705,7 @@ describe('P4.1 saída QR observada no PostgreSQL isolado', () => {
 
   async function mirror(h:Awaited<ReturnType<typeof harness>>) {
     const sent:Array<{text:string;bytes?:Uint8Array;attributes:unknown}>=[];
+    const patches:Array<{status:string;remoteId:number;hasMap:boolean}>=[];
     let nextMessageId=60;
     const options:ChatwootOptions={baseUrl:`https://${h.org}.example.test`,publicOrigin:'https://broker.example.test',encryptionKey:Buffer.alloc(32,11).toString('base64'),
       controlEnabled:false,embedEnabled:false,transact:(org,work)=>withOrganizationTransaction(pool,org,work),resolveIntegration:async()=>h.org,
@@ -722,7 +724,12 @@ describe('P4.1 saída QR observada no PostgreSQL isolado', () => {
         if(path.endsWith('/contact_inboxes'))return Response.json({source_id:'synthetic-source'});
         if(path.endsWith('/conversations'))return Response.json({id:51});
         if(path.endsWith('/messages')&&method==='POST'){sent.push({text:body.content,attributes:body.content_attributes});return Response.json({id:++nextMessageId});}
-        if(method==='PATCH')return Response.json({});
+        if(method==='PATCH'){
+          const remoteId=Number(path.split('/').at(-1));
+          const map=await h.transact(tx=>tx.query('SELECT 1 FROM chatwoot_messages WHERE organization_id=$1 AND remote_message_id=$2',[h.org,remoteId]));
+          patches.push({status:body.status,remoteId,hasMap:map.rowCount===1});
+          return Response.json({});
+        }
         throw new Error('Unexpected synthetic mirror route '+path);
       }};
     const media=createMediaStore({encryptionKey:options.encryptionKey,transact:options.transact,async download(){return {bytes:new Uint8Array([1,2,3]),mimeType:'image/png',kind:'image' as const,fileName:'synthetic.png'};}});
@@ -730,8 +737,143 @@ describe('P4.1 saída QR observada no PostgreSQL isolado', () => {
     const service=createChatwootService(options);
     await service.bindAccount(h.org,{accountId:1,token:'synthetic-account-token'});
     await service.connect(h.org,{channelId:h.channel,name:'P4'});
-    return {sent,media,worker:createChatwootWorker(options)};
+    return {sent,patches,media,options,worker:createChatwootWorker(options)};
   }
+  it.each([
+    { stage: 'before', enabled: true, holds: 1, status: 'SUCCEEDED', sends: 1 },
+    { stage: 'before', enabled: false, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'after', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'posted', enabled: true, holds: 1, status: 'UNKNOWN', sends: 1 },
+    { stage: 'media', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'delivered', enabled: true, holds: 1, status: 'SUCCEEDED', sends: 1 },
+    { stage: 'nativeDelivered', enabled: true, holds: 1, status: 'SUCCEEDED', sends: 1 },
+    { stage: 'attemptedSibling', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'changedMap', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'destinationChanged', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'priorAttempt', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'priorMap', enabled: true, holds: 1, status: 'UNKNOWN', sends: 0 },
+    { stage: 'replacedLease', enabled: true, holds: 1, status: 'RUNNING', sends: 0 },
+    { stage: 'before', enabled: true, holds: 3, status: 'UNKNOWN', sends: 0 },
+  ])('handles a server statement timeout $stage the first mirror ledger, enabled=$enabled, holds=$holds', async scenario => {
+    const h = await harness(), m = await mirror(h);
+    await h.qr.ingest(h.channel, h.auth, h.payload('synthetic-timeout', true,
+      scenario.stage==='media'?{imageMessage:{caption:'Synthetic media'}}:undefined));
+    if(scenario.stage==='media')await m.media.runOnce(h.org);
+    const native=scenario.stage==='nativeDelivered', receiptId=randomUUID();
+    if(native){
+      // Count actual loopback message requests independently from the worker.
+      const receiver=createServer(async (req,res)=>{
+        const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));
+        const envelope=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        res.setHeader('Content-Type','application/json');
+        if(req.url?.endsWith('/capability'))res.end(JSON.stringify({...envelope,account_id:1,inbox_id:31,
+          supports_text:true,supports_media:true,supports_occurred_at:true,max_media_bytes:16777216}));
+        else if(req.method==='POST' && req.url?.endsWith('/messages')){
+          m.sent.push({text:envelope.content,attributes:envelope.message_origin});
+          res.end(JSON.stringify({...liveIngressLookup(envelope),account_id:1,inbox_id:31,
+            receipt_id:receiptId,state:'PERSISTED',message_id:61}));
+        }else{res.statusCode=404;res.end('{}');}
+      });
+      receiver.listen(0,'127.0.0.1');
+      await once(receiver,'listening');
+      onTestFinished(()=>new Promise<void>((resolve,reject)=>receiver.close(err=>err?reject(err):resolve())));
+      const address=receiver.address();if(!address||typeof address==='string')throw Error('Synthetic receiver unavailable');
+      const stock=m.options.fetch!;
+      m.options.fetch=(input,init)=>{
+        const path=new URL(String(input)).pathname;
+        return path.includes('/live-ingress/v1/')?fetch(`http://127.0.0.1:${address.port}${path}`,init):stock(input,init);
+      };
+    }
+    const hasSibling=scenario.stage==='delivered'||native||scenario.stage==='attemptedSibling';
+    if(hasSibling){
+      await h.qr.ingest(h.channel,h.auth,{event:'messages.update',instance:h.upstreamKey,
+        data:{status:'DELIVERY_ACK',key:{id:'synthetic-timeout',fromMe:true,remoteJid:'15550000001@s.whatsapp.net'}}});
+      expect((await h.outgoing()).rows[0].state).toBe('DELIVERED');
+      const sibling=await h.transact(t=>t.query(`SELECT attempts,status,lease_token,lease_expires_at,payload FROM integration_jobs
+        WHERE organization_id=$1 AND dedupe_key='message:'||message_id::text||':DELIVERED'`,[h.org]));
+      expect(sibling.rows).toEqual([{attempts:0,status:'PENDING',lease_token:null,lease_expires_at:null,payload:{}}]);
+      if(scenario.stage==='attemptedSibling')await h.transact(t=>t.query(`UPDATE integration_jobs SET attempts=1
+        WHERE organization_id=$1 AND dedupe_key='message:'||message_id::text||':DELIVERED'`,[h.org]));
+    }
+    const timeouts: string[] = [];
+    const contender = createChatwootWorker(m.options);
+    const options: ChatwootOptions = {
+      ...m.options, preDispatchTimeoutOrganizations: new Set(scenario.enabled ? [h.org] : []),
+      transact: (org, work) => m.options.transact(org, async tx => {
+        const wrapped = new Proxy(tx, { get(target, prop) {
+          if (prop !== 'query') return Reflect.get(target, prop);
+          return async (sql: string, args?: unknown[]) => {
+            if (!sql.includes('from messaging_channels where organization_id=$1 and id=$2 for no key update') ||
+                timeouts.length >= scenario.holds) return target.query(sql, args);
+            const phase = await database.pool.query(`SELECT
+              EXISTS(SELECT 1 FROM chatwoot_mirror_attempts a WHERE a.organization_id=j.organization_id AND a.job_id=j.id) AS started
+              FROM integration_jobs j WHERE j.organization_id=$1 AND j.status='RUNNING' AND j.payload->>'operation'='SEND_MESSAGE'`, [org]);
+            const postIntent=scenario.stage==='after'||scenario.stage==='posted';
+            if (!phase.rowCount || phase.rows[0].started !== postIntent ||
+                (scenario.stage==='posted' && m.sent.length===0)) return target.query(sql, args);
+            const holder = await database.pool.connect();
+            try {
+              await holder.query('BEGIN');
+              await holder.query('SELECT id FROM messaging_channels WHERE organization_id=$1 AND id=$2 FOR NO KEY UPDATE', [org,h.channel]);
+              await target.query("SET LOCAL statement_timeout='90ms'");
+              return await target.query(sql, args);
+            } catch (error) {
+              timeouts.push((error as { code: string }).code);
+              throw error;
+            } finally {
+              await holder.query('ROLLBACK');
+              holder.release();
+              if (timeouts.length === 1) {
+                await contender.runOnce(org);
+                if(scenario.stage==='changedMap')await database.pool.query(
+                  'UPDATE chatwoot_conversations SET remote_conversation_id=remote_conversation_id+100 WHERE organization_id=$1',[org]);
+                if(scenario.stage==='destinationChanged')await database.pool.query(
+                  "UPDATE chatwoot_destinations SET approval_status='REVOKED' WHERE organization_id=$1",[org]);
+                if(scenario.stage==='priorMap')await database.pool.query(`INSERT INTO chatwoot_messages(organization_id,integration_id,message_id,remote_message_id)
+                  SELECT organization_id,integration_id,message_id,737 FROM integration_jobs WHERE organization_id=$1 AND status='RUNNING'`,[org]);
+                if(scenario.stage==='priorAttempt')await database.pool.query(`INSERT INTO chatwoot_mirror_attempts
+                  (organization_id,integration_id,channel_id,destination_revision,account_id,inbox_id,conversation_id,remote_conversation_id,
+                   cycle,message_id,job_id,lease_token,state)
+                  SELECT j.organization_id,j.integration_id,$2,1,1,31,$3,51,1,j.message_id,j.id,j.lease_token,'UNKNOWN'
+                  FROM integration_jobs j WHERE j.organization_id=$1 AND j.status='RUNNING'`,[org,h.channel,h.conversation]);
+                if(scenario.stage==='replacedLease')await database.pool.query(
+                  "UPDATE integration_jobs SET lease_token=$2 WHERE organization_id=$1 AND status='RUNNING'",[org,receiptId]);
+                if(hasSibling)expect((await database.pool.query(`SELECT status FROM integration_jobs WHERE organization_id=$1
+                  AND dedupe_key='message:'||message_id::text||':DELIVERED'`,[org])).rows).toEqual([{status:'PENDING'}]);
+              }
+            }
+          };
+        } });
+        return work(wrapped);
+      }),
+    };
+    await createChatwootWorker(options).runOnce(h.org);
+    expect(timeouts).toEqual(Array(scenario.holds).fill('57014'));
+    expect((await database.pool.query("SELECT status,attempts FROM integration_jobs WHERE organization_id=$1 AND dedupe_key='message:'||message_id::text||':SENT'", [h.org])).rows)
+      .toEqual([{ status: scenario.status, attempts: 1 }]);
+    if(scenario.stage==='delivered'||native){
+      await contender.runOnce(h.org);
+      expect((await database.pool.query(`SELECT status,attempts FROM integration_jobs WHERE organization_id=$1
+        AND dedupe_key='message:'||message_id::text||':DELIVERED'`,[h.org])).rows).toEqual([{status:'SUCCEEDED',attempts:1}]);
+      expect(m.patches).toEqual(Array(2).fill({status:'delivered',remoteId:61,hasMap:true}));
+      if(native){
+        const proof=await database.pool.query(`SELECT j.payload->>'mirrorProtocol' AS protocol,
+          j.payload->'liveIngressProof'->>'receipt_id' AS receipt,a.state,a.remote_message_id::int AS message
+          FROM integration_jobs j JOIN chatwoot_mirror_attempts a ON a.organization_id=j.organization_id AND a.job_id=j.id
+          WHERE j.organization_id=$1`,[h.org]);
+        expect(proof.rows).toEqual([{protocol:'jrc-live-ingress/1',receipt:receiptId,state:'CONFIRMED',message:61}]);
+      }
+    }
+    expect(m.sent).toHaveLength(scenario.sends);
+    const durable = await database.pool.query(`SELECT
+      (SELECT count(*)::int FROM chatwoot_mirror_attempts WHERE organization_id=$1) AS attempts,
+      (SELECT count(*)::int FROM chatwoot_messages WHERE organization_id=$1) AS mapped,
+      (SELECT count(*)::int FROM messaging_outbox WHERE organization_id=$1) AS whatsapp`, [h.org]);
+    expect(durable.rows[0]).toEqual({ attempts: ['after','priorAttempt'].includes(scenario.stage)?1:scenario.sends,
+      mapped: scenario.status==='SUCCEEDED'||scenario.stage==='priorMap'?1:0, whatsapp: 0 });
+    if(scenario.stage==='replacedLease')expect((await database.pool.query(
+      'SELECT lease_token FROM integration_jobs WHERE organization_id=$1',[h.org])).rows).toEqual([{lease_token:receiptId}]);
+  });
   it('espelha saída externa em Chatwoot com origem explícita e sem outbox WhatsApp',async()=>{
     const h=await harness(),m=await mirror(h);
     await h.qr.ingest(h.channel,h.auth,h.payload('mirror-external-text'));
