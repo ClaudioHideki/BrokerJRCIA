@@ -16,6 +16,9 @@ import { createAttendanceResumeWorker } from '../modules/attendance/resume-worke
 import { createLocalHandoffService } from '../modules/attendance/local-handoff.js';
 import type { OrganizationTransaction } from '../db/tenant-transaction.js';
 import { lockAttendanceChannel } from '../modules/attendance/repository.js';
+import { greetingProtocol } from '../modules/automations/attendance-greeting.js';
+import type { AccountRow } from '../modules/integrations/chatwoot-context.js';
+import type { ChatwootClient } from '../modules/integrations/chatwoot-client.js';
 import { reserveCentralAutomationSend } from '../modules/messaging/central-dispatcher.js';
 import {createConversationEffectRuntime} from '../modules/automations/conversation-runtime.js';
 
@@ -44,6 +47,7 @@ export async function scanOperationalOrganizations(
 export function createAutomationEffectDispatcher(options:{
   transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;
   messaging:MessagingRepository;handoff?:Pick<ReturnType<typeof createNativeHandoffService>,'dispatch'>;
+  greetingClient?:(account:AccountRow)=>ChatwootClient;
 }):ExternalEffectDispatcher {
   const {transact,messaging}=options;
   const localHandoff=createLocalHandoffService({transact});
@@ -56,9 +60,15 @@ export function createAutomationEffectDispatcher(options:{
       return {kind:'FAILED',error:'AUTOMATION_HANDOFF_UNAVAILABLE'};
     }
     try{
-      const text=typeof item.payload.text==='string'?item.payload.text:'';if(!text)return {kind:'FAILED',error:'AUTOMATION_TEXT_REQUIRED'};
+      const originalText=typeof item.payload.text==='string'?item.payload.text:'';if(!originalText)return {kind:'FAILED',error:'AUTOMATION_TEXT_REQUIRED'};
       const queued=await transact(item.organizationId,async tx=>{
         await lockAttendanceChannel(tx,item.organizationId,item.channelId);
+        let text=originalText;
+        if(item.payload.jrcAttendanceProtocol===true){
+          if(!options.greetingClient)throw new Error('ATTENDANCE_GREETING_CLIENT_UNAVAILABLE');
+          const protocol=await greetingProtocol(tx,item,options.greetingClient);
+          text=`${originalText}\nSeu protocolo de atendimento é ${protocol}.`;
+        }
         const transport=(await tx.query<{transport:string}>('SELECT transport FROM messaging_channels WHERE organization_id=$1 AND id=$2',[item.organizationId,item.channelId])).rows[0]?.transport;
         const queued=await messaging.enqueueOutgoing(tx,{id:randomUUID(),organizationId:item.organizationId,channelId:item.channelId,conversationId:item.conversationId!,source:'AUTOMATION',content:{type:'TEXT',text},idempotencyKey:`automation:${item.id}`,bodyHash:createHash('sha256').update(text).digest('hex'),policy:{requireOptIn:false}});
         if(transport==='CENTRAL_TRANSPORT')await reserveCentralAutomationSend(tx,item,queued.message);
@@ -79,7 +89,8 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
   const resume=createAttendanceResumeWorker({transact,...(integrations.dashboardClient?{client:integrations.dashboardClient}:{})});
   const handoff=integrations.dashboardClient&&integrations.chatwoot?createNativeHandoffService({transact,client:integrations.dashboardClient,
     attendanceService:{validateTarget:integrations.chatwoot.validateHumanDestination,catalog:integrations.chatwoot.attendanceCatalog}}):undefined;
-  const outbox=createOutboxDispatcher({transact,repository,enabled},createAutomationEffectDispatcher({transact,messaging:createPostgresMessagingRepository(),...(handoff?{handoff}:{})}));
+  const outbox=createOutboxDispatcher({transact,repository,enabled},createAutomationEffectDispatcher({transact,messaging:createPostgresMessagingRepository(),
+    ...(integrations.dashboardClient ? { greetingClient: integrations.dashboardClient } : {}),...(handoff?{handoff}:{})}));
   const conversationEffects=integrations.conversationEffects??createConversationEffectRuntime({transact,...(integrations.media?{media:integrations.media}:{}),
     ...(integrations.dashboardClient?{client:integrations.dashboardClient}:{})});
   const conversationOutbox=createOutboxDispatcher({transact,repository,enabled},conversationEffects.dispatcher,['IO_CONVERSATION','SEND_MEDIA']);

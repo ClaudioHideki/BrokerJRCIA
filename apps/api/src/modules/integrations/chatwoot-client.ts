@@ -758,6 +758,14 @@ export class ChatwootClient {
   async pendingAttendanceConversation(accountId:number,conversationId:number) {
     await this.request('POST',this.account(accountId)+`/conversations/${integer.parse(conversationId)}/toggle_status`,{status:'pending'});
   }
+  async attendanceForGreeting(accountId: number, conversationId: number) {
+    const response = await this.request('GET', this.account(accountId) + `/conversations/${integer.parse(conversationId)}`);
+    return z.object({ id: integer, account_id: integer, inbox_id: integer,
+      meta: z.object({ sender: z.object({ id: integer }) }),
+      branef_resolution: z.object({ enabled: z.boolean(), state: z.string().nullable(), protocol: z.string().nullable() }).optional(),
+    }).parse(response);
+  }
+
   async conversation(accountId: number, conversationId: number) {
     return z
       .object({

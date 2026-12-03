@@ -295,7 +295,11 @@ export async function executeAutomation(
       return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:node.id,waitId,...(deadlineAt===undefined?{}:{deadlineAt:new Date(deadlineAt)})}});
     }
     if(node.type==='message'){
-      const text=renderFlowText(node.data.text,variables);record.output={text};effects.push({nodeId:node.id,ordinal:effects.length,kind:'SEND_TEXT',payload:{text}});
+      const text=renderFlowText(node.data.text,variables);
+      const includeProtocol = freshStart && input.eventType === 'MESSAGE' && node.data.jrcAttendanceProtocol === true &&
+        published === root && !effects.some(effect => effect.kind === 'SEND_TEXT');
+      record.output={text};
+      effects.push({nodeId:node.id,ordinal:effects.length,kind:'SEND_TEXT',payload:includeProtocol ? {text, jrcAttendanceProtocol:true} : {text}});
     }
     if(node.type==='input'||node.type==='menu'){
       if(menuNavigation&&node.type==='menu'){
