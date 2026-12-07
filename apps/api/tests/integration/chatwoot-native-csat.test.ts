@@ -1,11 +1,12 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {afterAll,beforeAll,describe,expect,it} from 'vitest';
+import {afterAll,beforeAll,describe,expect,it,vi} from 'vitest';
 import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
 import {initializeChatwootAttendanceMap,recordChatwootAttendanceEvent} from '../../src/modules/integrations/chatwoot-attendance-store.js';
 import {createChatwootWorker} from '../../src/modules/integrations/chatwoot-worker.js';
 import {probeRequiredRuntimeSchema} from '../../src/db/runtime-schema.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
+import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-cycle-fence.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -32,11 +33,11 @@ describe('native CSAT durable transport without attendance control',()=>{
       conversation:(await db.database.pool.query('select mode,remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows,
       events:(await db.database.pool.query('select event_key from automation_events where organization_id=$1',[t.org])).rows,
     });
+    const remoteReads=vi.fn(async()=>{throw Error('A mapped CSAT must not create or reopen a remote conversation');});
     const worker=createChatwootWorker({baseUrl:`https://${t.org}.example.test`,publicOrigin:'https://broker.example.test',
       encryptionKey:Buffer.alloc(32,6).toString('base64'),transact:db.transact,
-      resolveIntegration:async id=>id===t.integration?t.org:undefined,
-      fetch:async()=>{throw Error('A mapped CSAT must not create or reopen a remote conversation');}});
-    return {...t,scope,invitation,record,attendance,worker};
+      resolveIntegration:async id=>id===t.integration?t.org:undefined,fetch:remoteReads});
+    return {...t,scope,invitation,record,attendance,worker,remoteReads};
   }
   async function closePhysicalCycle(t:Awaited<ReturnType<typeof fixture>>,enabled=true){
     await db.database.pool.query('insert into flow_features(organization_id,enabled) values($1,true)',[t.org]);
@@ -57,11 +58,30 @@ describe('native CSAT durable transport without attendance control',()=>{
     }
     const before=await t.attendance();
     const cyclesBefore=(await db.database.pool.query('select id,mode,attendance_revision,remote_conversation_key from messaging_conversations where organization_id=$1 order by id',[t.org])).rows;
-    await t.record();await t.record();await t.worker.runOnce(t.org);await t.worker.runOnce(t.org);
+    await t.record();await t.record();
+    const evidence=(await db.database.pool.query("select reply_payload,event->>'nativeCsatContentSha256' as hash from chatwoot_attendance_observations where organization_id=$1 and event->>'kind'='NATIVE_CSAT'",[t.org])).rows[0];
+    expect(evidence).toEqual({reply_payload:null,hash:createHash('sha256').update(t.invitation.content,'utf8').digest('hex')});
+    await t.worker.runOnce(t.org);await t.worker.runOnce(t.org);
     expect((await db.database.pool.query("select status,last_error from integration_jobs where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org])).rows).toEqual([{status:'SUCCEEDED',last_error:null}]);
     expect((await db.database.pool.query('select content,conversation_id from messaging_messages where organization_id=$1',[t.org])).rows).toEqual([{content:{type:'TEXT',text:t.invitation.content},conversation_id:t.conversation}]);
     expect(await t.attendance()).toEqual(before);
     expect((await db.database.pool.query('select id,mode,attendance_revision,remote_conversation_key from messaging_conversations where organization_id=$1 order by id',[t.org])).rows).toEqual(cyclesBefore);
+    if(replacement){
+      const next=cyclesBefore.find(cycle=>cycle.id!==t.conversation);
+      expect(await db.transact(t.org,tx=>hasHistoricalHumanSend(tx,t.org,next.id))).toBe(false);
+    }
+  });
+  it.each(['content','hash','credential','destination','message'])('rejects delayed survey with changed %s proof',async changed=>{
+    const t=await fixture();await closePhysicalCycle(t);await t.record();
+    if(changed==='content')await db.database.pool.query("update integration_jobs set payload=jsonb_set(payload,'{content,text}','\"Not the signed survey\"') where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org]);
+    if(changed==='hash')await db.database.pool.query("update chatwoot_attendance_observations set event=jsonb_set(event,'{nativeCsatContentSha256}',to_jsonb($2::text)) where organization_id=$1 and event->>'kind'='NATIVE_CSAT'",[t.org,'b'.repeat(64)]);
+    if(changed==='credential')await db.database.pool.query('update chatwoot_accounts set credential_version=credential_version+1 where organization_id=$1',[t.org]);
+    if(changed==='destination')await db.database.pool.query('update chatwoot_destinations set revision=revision+1 where organization_id=$1',[t.org]);
+    if(changed==='message')await db.database.pool.query("update integration_jobs set payload=payload||'{\"messageId\":62}' where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org]);
+    const before=await t.attendance();await t.worker.runOnce(t.org);
+    expect((await db.database.pool.query("select status from integration_jobs where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org])).rows).toEqual([{status:'FAILED'}]);
+    expect((await db.database.pool.query('select count(*) from messaging_messages where organization_id=$1',[t.org])).rows[0].count).toBe('0');
+    expect(await t.attendance()).toEqual(before);expect(t.remoteReads).not.toHaveBeenCalled();
   });
   it('preserves the previous superseded-cycle barrier without explicit survey opt-in',async()=>{
     const t=await fixture();await closePhysicalCycle(t,false);

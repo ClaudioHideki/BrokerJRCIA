@@ -1,4 +1,5 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
+import {nativeCsatProofJoinsSql,nativeCsatProofPredicateSql} from '../integrations/chatwoot-native-csat-proof.js';
 
 export const SUPERSEDED_PHYSICAL_CYCLE_PREFIX='chatwoot-cycle:';
 export async function isSupersededPhysicalCycle(tx:TenantTransaction,org:string,conversation:string):Promise<boolean>{
@@ -19,7 +20,10 @@ export async function hasHistoricalHumanSend(tx:TenantTransaction,org:string,con
   WHERE current.organization_id=$1 AND current.id=$2 AND current.remote_conversation_key IS NULL
    AND old.remote_conversation_key LIKE 'chatwoot-cycle:%'
    AND (EXISTS(SELECT 1 FROM messaging_messages m WHERE m.organization_id=old.organization_id AND m.conversation_id=old.id
-     AND m.source='OPERATOR' AND m.direction='OUTGOING' AND m.state IN ('ACCEPTED','SENDING','UNKNOWN'))
+     AND m.source='OPERATOR' AND m.direction='OUTGOING' AND m.state IN ('ACCEPTED','SENDING','UNKNOWN')
+     AND NOT EXISTS(SELECT 1 FROM integration_jobs job ${nativeCsatProofJoinsSql}
+      WHERE job.organization_id=m.organization_id AND job.message_id=m.id AND job.status='SUCCEEDED'
+       AND mapping.conversation_id=m.conversation_id AND job.payload->'content'=m.content AND ${nativeCsatProofPredicateSql}))
     OR EXISTS(SELECT 1 FROM chatwoot_conversations cm JOIN integration_jobs j ON j.organization_id=cm.organization_id AND j.integration_id=cm.integration_id
      WHERE cm.organization_id=old.organization_id AND cm.conversation_id=old.id AND j.kind='CHATWOOT_REPLY'
       AND j.status IN ('PENDING','RUNNING','UNKNOWN') AND j.payload->>'attendanceKind'='HUMAN_PUBLIC'

@@ -17,3 +17,9 @@ O protocolo pertence ao ciclo de atendimento no JRC. Construir um número no Bro
 ## Validação
 
 Regressões: `attendance-protocol.test.ts`, `protocol-greeting.test.ts`, `automation-worker-handoff.test.ts`, `resolved-handoff-proof.test.ts` e PostgreSQL em `attendance-resolved-reentry.test.ts`. O laboratório também preserva a regressão do catálogo de ações sem definição de atributo. Ativar somente a configuração Branef após imagem verificada; os demais fluxos permanecem sem opt-in.
+
+## Pesquisa recebida depois da resolução
+
+A revisão encontrou que uma pesquisa nativa tardia era recusada pelo bloqueio de ciclo antigo. O opt-in nativeCsatAfterResolutionVersion=1 permite somente essa mensagem tipada, com observação autenticada, hash UTF-8 derivado na entrada e preservado após consumir a fila, escopo e credenciais atuais, lease vigente e texto idêntico. A pesquisa mantém o mapa e a chave idempotente antigos; não é tratada como resposta humana e não interrompe o novo bot. Jobs e mensagens sem prova continuam bloqueados. Isso exige atualizar a API que registra a prova e o worker que entrega a mensagem, além do executor de automação; manter os demais serviços nos digests existentes. A imagem atual de mensagens/API tem proveniência 0910063, ancestral da base 6a1f417.
+
+RED PostgreSQL: a revisão de teste cf40970 reproduziu duas recusas CONVERSATION_SUPERSEDED; 25 cenários passaram. GREEN e aceite físico ainda dependem da nova CI e implantação.
