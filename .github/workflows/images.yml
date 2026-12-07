@@ -34,7 +34,7 @@ permissions:
 jobs:
   images:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     environment: ghcr-release
     env:
       # Preserve excluded routines without triggering them indirectly during a release.

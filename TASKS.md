@@ -86,3 +86,10 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - [x] Preparar candidata local sobre a revisão Broker 0298185, com pausas explícitas por UUID e admissão QR de 20 MiB limitada às organizações selecionadas.
 - [x] Conservar o histórico e as filas canônicas existentes. Verificar isolamento do tráfego individual, outro tenant, retenção de respostas de grupos e importação manual em PostgreSQL descartável.
 - [ ] Verificar CI do SHA final, publicação, aplicação da 0099 e aceitação operacional nas imagens efetivas da API, workers e JRC Conversas.
+
+### Reviewed image publication deadline (2026-12-07)
+
+- Candidate 0775727 passed complete CI run 47844725337, including the Branef regressions.
+- Publication run 47852931661 passed 4,668 unit/contract/HTTP tests and 2,220 PostgreSQL tests (8 skipped), then exhausted the 40-minute job deadline before image construction. No candidate image was published by that run.
+- Raise only the image job deadline to 60 minutes. All verification, approval, recovery exclusion, provenance and signature gates remain unchanged. The cancelled publication is the observed RED case; the next exact-SHA publication must complete before deployment.
+- JRC and NICO runtime publication and physical WhatsApp acceptance remain separate evidence.
