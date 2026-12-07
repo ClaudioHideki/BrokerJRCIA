@@ -33,4 +33,4 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test -- apps/api/tests/unit/automation-menu-back.test.ts apps/api/tests/unit/attendance-protocol.test.ts apps/api/tests/unit/protocol-greeting.test.ts apps/api/tests/unit/resolved-handoff-proof.test.ts apps/api/tests/unit/automation-worker-handoff.test.ts apps/web/src/automations/node-editors/EntryEditor.reentry.test.tsx tests/security-history-batches.test.ts --maxWorkers=2
-      - run: npm run test:integration -- apps/api/tests/integration/attendance-resolved-reentry.test.ts apps/api/tests/integration/attendance-protocol-greeting.test.ts apps/api/tests/integration/automation-conversation-central.test.ts --maxWorkers=1
+      - run: npm run test:integration -- apps/api/tests/integration/attendance-resolved-reentry.test.ts apps/api/tests/integration/attendance-protocol-greeting.test.ts apps/api/tests/integration/chatwoot-native-csat.test.ts apps/api/tests/integration/automation-conversation-central.test.ts --maxWorkers=1
