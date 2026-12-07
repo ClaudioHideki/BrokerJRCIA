@@ -202,8 +202,11 @@ export function createPostgresHandoffRepository():HandoffRepository {
       if(!row)throw new NativeHandoffError('HANDOFF_PHASE_CHANGED');return row;
     },
     async fail(tx,op,error,uncertain) {
-      await tx.query(`UPDATE attendance_handoff_operations SET state=$3,last_error=$4,updated_at=now(),next_check_at=now()+interval '30 seconds'
-        WHERE organization_id=$1 AND id=$2 AND state<>'APPLIED'`,[op.organizationId,op.id,uncertain?'UNKNOWN':'ACTION_REQUIRED',error]);
+      const changed=await tx.query(`UPDATE attendance_handoff_operations SET state=$3,last_error=$4,updated_at=now(),next_check_at=now()+interval '30 seconds'
+        WHERE organization_id=$1 AND id=$2 AND state=$5 AND phase=$6 AND state<>'APPLIED'
+        AND NOT (state='ACTION_REQUIRED' AND last_error='HANDOFF_CYCLE_ENDED') RETURNING id`,
+        [op.organizationId,op.id,uncertain?'UNKNOWN':'ACTION_REQUIRED',error,op.state,op.phase]);
+      if(!changed.rowCount)return;
       await tx.query(`UPDATE automation_outbox SET last_error=$3,status=CASE WHEN $4 THEN status ELSE 'FAILED' END,
         lease_token=CASE WHEN $4 THEN lease_token ELSE NULL END,lease_expires_at=CASE WHEN $4 THEN lease_expires_at ELSE NULL END,updated_at=now()
         WHERE organization_id=$1 AND id=$2 AND status='UNKNOWN'`,[op.organizationId,op.outboxId,error,uncertain]);

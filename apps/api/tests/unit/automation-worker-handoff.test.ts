@@ -26,4 +26,23 @@ describe('automation worker native handoff dispatch',()=>{
     const h=setup();expect(await h.dispatcher.dispatch({...item,kind:'SEND_TEXT',payload:{text:'Oi'}})).toEqual({kind:'SENT',remoteReference:'queued'});
     expect(h.messaging.enqueueOutgoing).toHaveBeenCalledOnce();
   });
+  it('does not send a protocol greeting when its canonical reader is unavailable',async()=>{
+    const h=setup();
+    expect(await h.dispatcher.dispatch({...item,kind:'SEND_TEXT',payload:{text:'Welcome',jrcAttendanceProtocolVersion:1}})).toMatchObject({kind:'NOT_SENT'});
+    expect(h.messaging.enqueueOutgoing).not.toHaveBeenCalled();
+  });
+  it('queues the canonical protocol greeting only after authority is revalidated',async()=>{
+    const enqueueOutgoing=vi.fn(async()=>({message:{id:'queued'}})),validate=vi.fn(async()=>{});
+    const prepare=vi.fn(async()=>({text:'Protocol JRC-51-101\nWelcome',validate}));
+    const query=vi.fn(async()=>({rowCount:1,rows:[{transport:'BROKER_TRANSPORT'}]}));
+    const dispatcher=createAutomationEffectDispatcher({transact:async(_org,work)=>work({query} as never),
+      messaging:{enqueueOutgoing} as never,protocolGreeting:{prepare}});
+    const effect={...item,kind:'SEND_TEXT' as const,payload:{text:'Welcome',jrcAttendanceProtocolVersion:1}};
+    expect(await dispatcher.dispatch(effect)).toEqual({kind:'SENT',remoteReference:'queued'});
+    expect(prepare).toHaveBeenCalledWith(effect);expect(validate).toHaveBeenCalledOnce();
+    expect(enqueueOutgoing.mock.calls[0]?.[1]).toMatchObject({content:{type:'TEXT',text:'Protocol JRC-51-101\nWelcome'},idempotencyKey:'automation:effect'});
+    validate.mockRejectedValueOnce(Error('AUTHORITY_CHANGED'));
+    expect(await dispatcher.dispatch(effect)).toMatchObject({kind:'NOT_SENT',error:'AUTHORITY_CHANGED'});
+    expect(enqueueOutgoing).toHaveBeenCalledOnce();
+  });
 });

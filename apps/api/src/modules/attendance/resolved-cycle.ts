@@ -4,7 +4,9 @@ import {SUPERSEDED_PHYSICAL_CYCLE_PREFIX} from './conversation-cycle-fence.js';
 
 // Closing a physical cycle never resumes it, sends text, changes a JRC assignee,
 // or replays a queued message. The next live ingress creates its own conversation.
-const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversation_id
+const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversation_id,
+ co.account_id,co.inbox_id,cm.contact_id,observation.id AS observation_id,
+ co.observed_remote_updated_at AS remote_updated_at,account.credential_version AS credential_revision,account.base_url AS origin
  FROM messaging_conversations m
  JOIN messaging_channels c ON c.organization_id=m.organization_id AND c.id=m.channel_id
  JOIN organizations tenant ON tenant.id=c.organization_id AND tenant.status='ACTIVE'
@@ -34,6 +36,8 @@ const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversatio
   AND (observation.event->>'remoteUpdatedAt')::double precision=co.observed_remote_updated_at
   AND EXISTS(SELECT 1 FROM jsonb_array_elements(v.graph->'nodes') node WHERE node->>'type'='start'
    AND node->'data'->>'entryConfigVersion'='1' AND node->'data'->>'reentry'='ALWAYS' AND node->'data'->>'restartAfterResolution'='true')
+  AND (NOT $3::boolean OR EXISTS(SELECT 1 FROM jsonb_array_elements(v.graph->'nodes') node WHERE node->>'type'='start'
+   AND node->'data'->>'resolvedHandoffRecoveryVersion'='1'))
   AND NOT EXISTS(SELECT 1 FROM messaging_messages pending WHERE pending.organization_id=m.organization_id AND pending.conversation_id=m.id
    AND pending.direction='OUTGOING' AND pending.state IN ('ACCEPTED','SENDING','UNKNOWN'))
   AND NOT EXISTS(SELECT 1 FROM messaging_bot_jobs job WHERE job.organization_id=m.organization_id AND job.conversation_id=m.id AND job.status IN ('RUNNING','UNKNOWN'))
@@ -41,18 +45,33 @@ const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversatio
    WHERE job.organization_id=m.organization_id AND job.integration_id=co.integration_id AND job.status IN ('PENDING','RUNNING','UNKNOWN')
     AND (message.conversation_id=m.id OR job.payload->>'conversationId'=co.remote_conversation_id::text))
   AND NOT EXISTS(SELECT 1 FROM attendance_handoff_operations operation WHERE operation.organization_id=m.organization_id AND operation.conversation_id=m.id
-   AND (operation.state IN ('PENDING','UNKNOWN') OR operation.state='ACTION_REQUIRED' AND operation.phase<>'PREPARED'))
+   AND (operation.state IN ('PENDING','UNKNOWN') OR operation.state='ACTION_REQUIRED' AND operation.phase<>'PREPARED')
+   AND (EXISTS(SELECT 1 FROM jsonb_array_elements(v.graph->'nodes') node WHERE node->>'type'='start' AND node->'data'->>'resolvedHandoffRecoveryVersion'='1')
+    AND operation.phase='OPEN_DISPATCHED'
+    AND operation.snapshot#>>'{scope,integrationId}'=co.integration_id::text
+    AND operation.snapshot#>>'{scope,accountId}'=co.account_id::text
+    AND operation.snapshot#>>'{scope,inboxId}'=co.inbox_id::text
+    AND operation.snapshot->>'remoteConversationId'=co.remote_conversation_id::text
+    AND ((operation.state='ACTION_REQUIRED' AND operation.last_error='HANDOFF_CYCLE_ENDED'
+      AND operation.snapshot#>>'{resolvedCycle,observationId}'=observation.id::text)
+     OR ($3::boolean AND operation.state='UNKNOWN' AND operation.created_at<observation.created_at
+      AND EXISTS(SELECT 1 FROM automation_outbox effect WHERE effect.organization_id=operation.organization_id AND effect.id=operation.outbox_id
+       AND effect.status='UNKNOWN' AND (effect.lease_expires_at IS NULL OR effect.lease_expires_at<=clock_timestamp()))))) IS NOT TRUE)
   AND NOT EXISTS(SELECT 1 FROM attendance_resume_operations operation WHERE operation.organization_id=m.organization_id AND operation.conversation_id=m.id
    AND (operation.state IN ('PENDING','UNKNOWN') OR operation.state='ACTION_REQUIRED' AND operation.phase<>'PREPARED'))
   AND NOT EXISTS(SELECT 1 FROM nico_takeover_operations operation WHERE operation.organization_id=m.organization_id AND operation.conversation_id=m.id AND operation.state='OPEN')`;
 
-type Cycle={id:string;channel_id:string;integration_id:string;remote_conversation_id:string};
+type Cycle={id:string;channel_id:string;integration_id:string;remote_conversation_id:string;
+ account_id:string;inbox_id:string;contact_id:string;observation_id:string;remote_updated_at:number;credential_revision:number;origin:string};
+export async function readResolvedCycleCandidates(tx:TenantTransaction,org:string,conversationId?:string,reviewInterrupted=false,lock=false):Promise<Cycle[]>{
+ return (await tx.query<Cycle>(`${eligible} ORDER BY m.channel_id,m.id LIMIT 25${lock?' FOR UPDATE OF m,co':''}`,[org,conversationId??null,reviewInterrupted])).rows;
+}
 export async function settleResolvedPhysicalCycles(tx:TenantTransaction,org:string,conversationId?:string):Promise<number>{
- const candidates=(await tx.query<Cycle>(`${eligible} ORDER BY m.channel_id,m.id LIMIT 25`,[org,conversationId??null])).rows;
+ const candidates=await readResolvedCycleCandidates(tx,org,conversationId);
  let closed=0;
  for(const candidate of candidates){
   await lockAttendanceChannel(tx,org,candidate.channel_id);
-  const row=(await tx.query<Cycle>(`${eligible} FOR UPDATE OF m,co`,[org,candidate.id])).rows[0];
+  const row=(await readResolvedCycleCandidates(tx,org,candidate.id,false,true))[0];
   if(!row)continue;
   await tx.query(`UPDATE messaging_conversations SET remote_conversation_key=$3,attendance_revision=attendance_revision+1,updated_at=now()
    WHERE organization_id=$1 AND id=$2 AND remote_conversation_key IS NULL`,[org,row.id,`${SUPERSEDED_PHYSICAL_CYCLE_PREFIX}${row.integration_id}:${row.remote_conversation_id}`]);

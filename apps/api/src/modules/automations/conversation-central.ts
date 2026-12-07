@@ -58,7 +58,7 @@ export function createConversationCentralAdapter(options:Options){
     const row=(await tx.query<{id:string}>(`insert into automation_action_resources(organization_id,channel_id,source,kind,name,key,revision,definition,remote_id)
      values($1,$2,'CENTRAL',$3,$4,$5,$6,$7::jsonb,$8) on conflict(organization_id,channel_id,source,kind,key)
      do update set name=excluded.name,revision=excluded.revision,definition=excluded.definition,remote_id=excluded.remote_id,status='ACTIVE',updated_at=now()
-     returning id`,[org,channel,resource.kind,resource.name,resource.key,resource.revision,JSON.stringify(resource.definition),resource.id])).rows[0]!;
+     returning id`,[org,channel,resource.kind,resource.name,resource.key,resource.revision,resource.definition,resource.id])).rows[0]!;
     ids.push(row.id);
    }
    await tx.query("update automation_action_resources set status='REVOKED',updated_at=now() where organization_id=$1 and channel_id=$2 and source='CENTRAL' and not(id=any($3::uuid[]))",[org,channel,ids]);

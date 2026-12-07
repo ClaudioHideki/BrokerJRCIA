@@ -1,0 +1,41 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import type {OutboxRow} from '../../src/modules/automations/repository.js';
+const mocks=vi.hoisted(()=>({scope:{organizationId:'org',channelId:'box',integrationId:'integration',destinationRevision:1,accountId:7,inboxId:9},
+ credential:1,revision:1,allowed:true,remote:'51',saved:null as string|null,lease:true}));
+vi.mock('../../src/modules/attendance/repository.js',()=>({lockAttendanceChannel:vi.fn(async()=>{}),resolveAttendanceScope:vi.fn(async()=>mocks.scope)}));
+vi.mock('../../src/modules/attendance/runtime-authority.js',()=>({runtimeAuthorityAllows:vi.fn(async()=>true)}));
+vi.mock('../../src/modules/attendance/control-service.js',()=>({readChatwootAttendanceGate:vi.fn(async()=>({allowed:mocks.allowed,revision:mocks.revision,cycle:1}))}));
+vi.mock('../../src/modules/integrations/chatwoot-context.js',()=>({readChatwootAccount:vi.fn(async()=>({status:'READY',credential_version:mocks.credential,base_url:'https://central.example.test'}))}));
+import {createProtocolGreeting} from '../../src/modules/automations/protocol-greeting.js';
+const item={id:'effect',organizationId:'org',executionId:'execution',channelId:'box',conversationId:'conversation',nodeId:'hello',
+ kind:'SEND_TEXT',leaseToken:'lease',payload:{text:'Welcome',jrcAttendanceProtocolVersion:1}} as OutboxRow;
+const query=vi.fn(async(sql:string)=>{
+ if(sql.includes('content->>'))return {rows:mocks.saved?[{text:mocks.saved}]:[],rowCount:0};
+ if(sql.includes('from automation_outbox'))return {rows:[],rowCount:mocks.lease?1:0};
+ if(sql.includes('from automation_executions'))return {rows:[{automationId:'flow',version:1}],rowCount:1};
+ if(sql.includes('from chatwoot_conversations'))return {rows:[{remoteId:mocks.remote,contactId:'41'}],rowCount:1};
+ throw Error('Unexpected SQL');
+});
+const tx={query} as never;
+const protocol=vi.fn(async()=> 'JRC-51-101');
+const service=()=>createProtocolGreeting({transact:async(_org,work)=>work(tx),client:()=>({attendanceProtocol:protocol}) as never});
+beforeEach(()=>{Object.assign(mocks,{credential:1,revision:1,allowed:true,remote:'51',saved:null,lease:true});vi.clearAllMocks();});
+it('binds the greeting to the existing JRC connection and rechecks it before queueing',async()=>{
+ const prepared=await service().prepare(item);
+ expect(prepared.text).toBe('Seu protocolo de atendimento é JRC-51-101.\n\nWelcome');
+ expect(protocol).toHaveBeenCalledWith(7,9,51,41);await prepared.validate(tx);
+ mocks.revision++;await expect(prepared.validate(tx)).rejects.toThrow('ATTENDANCE_PROTOCOL_AUTHORITY_LOST');
+});
+it.each(['credential','mapping','human','lease'])('refuses queueing after %s changes',async change=>{
+ const prepared=await service().prepare(item);
+ if(change==='credential')mocks.credential++;
+ if(change==='mapping')mocks.remote='52';
+ if(change==='human')mocks.allowed=false;
+ if(change==='lease')mocks.lease=false;
+ await expect(prepared.validate(tx)).rejects.toThrow();
+});
+it('reuses the exact persisted content after a crash without consulting a later attendance',async()=>{
+ mocks.saved='Seu protocolo de atendimento é JRC-51-100.\n\nWelcome';
+ const prepared=await service().prepare(item);expect(prepared.text).toBe(mocks.saved);
+ expect(protocol).not.toHaveBeenCalled();await prepared.validate(tx);
+});

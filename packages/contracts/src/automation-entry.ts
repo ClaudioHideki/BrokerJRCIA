@@ -5,6 +5,7 @@ export const AutomationEntryConfigSchema=z.object({
   entryConfigVersion:z.literal(1),trigger:z.literal('MESSAGE_RECEIVED'),
   reentry:z.enum(['ALWAYS','ONCE_PER_CONVERSATION']),
   restartAfterResolution:z.boolean().optional(),
+  resolvedHandoffRecoveryVersion:z.literal(1).optional(),
   menuNavigationVersion:z.literal(1).optional(),
   keywords:z.strictObject({
     mode:z.enum(['EXACT','CONTAINS','STARTS_WITH','ENDS_WITH']),

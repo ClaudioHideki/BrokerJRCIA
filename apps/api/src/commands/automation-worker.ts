@@ -18,6 +18,8 @@ import type { OrganizationTransaction } from '../db/tenant-transaction.js';
 import { lockAttendanceChannel } from '../modules/attendance/repository.js';
 import { reserveCentralAutomationSend } from '../modules/messaging/central-dispatcher.js';
 import {createConversationEffectRuntime} from '../modules/automations/conversation-runtime.js';
+import {createProtocolGreeting,type ProtocolGreeting} from '../modules/automations/protocol-greeting.js';
+import {createResolvedHandoffReconciler} from '../modules/attendance/resolved-handoff.js';
 
 export function loadAutomationWorkerConfig(environment:NodeJS.ProcessEnv){const databaseUrl=z.string().url().parse(environment.DATABASE_URL);
   if(new URL(databaseUrl).username!=='jrc_app')throw new Error('AUTOMATION_WORKER_REQUIRES_APP_ROLE');return {databaseUrl,intervalMs:z.coerce.number().int().min(100).max(60000).default(1000).parse(environment.AUTOMATION_WORKER_INTERVAL_MS)};}
@@ -44,6 +46,7 @@ export async function scanOperationalOrganizations(
 export function createAutomationEffectDispatcher(options:{
   transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;
   messaging:MessagingRepository;handoff?:Pick<ReturnType<typeof createNativeHandoffService>,'dispatch'>;
+  protocolGreeting?:ProtocolGreeting;
 }):ExternalEffectDispatcher {
   const {transact,messaging}=options;
   const localHandoff=createLocalHandoffService({transact});
@@ -56,9 +59,12 @@ export function createAutomationEffectDispatcher(options:{
       return {kind:'FAILED',error:'AUTOMATION_HANDOFF_UNAVAILABLE'};
     }
     try{
-      const text=typeof item.payload.text==='string'?item.payload.text:'';if(!text)return {kind:'FAILED',error:'AUTOMATION_TEXT_REQUIRED'};
+      const greeting=item.payload.jrcAttendanceProtocolVersion===1
+        ?await (()=>{if(!options.protocolGreeting)throw Error('ATTENDANCE_PROTOCOL_UNAVAILABLE');return options.protocolGreeting.prepare(item);})():undefined;
+      const text=greeting?.text??(typeof item.payload.text==='string'?item.payload.text:'');if(!text)return {kind:'FAILED',error:'AUTOMATION_TEXT_REQUIRED'};
       const queued=await transact(item.organizationId,async tx=>{
         await lockAttendanceChannel(tx,item.organizationId,item.channelId);
+        await greeting?.validate(tx);
         const transport=(await tx.query<{transport:string}>('SELECT transport FROM messaging_channels WHERE organization_id=$1 AND id=$2',[item.organizationId,item.channelId])).rows[0]?.transport;
         const queued=await messaging.enqueueOutgoing(tx,{id:randomUUID(),organizationId:item.organizationId,channelId:item.channelId,conversationId:item.conversationId!,source:'AUTOMATION',content:{type:'TEXT',text},idempotencyKey:`automation:${item.id}`,bodyHash:createHash('sha256').update(text).digest('hex'),policy:{requireOptIn:false}});
         if(transport==='CENTRAL_TRANSPORT')await reserveCentralAutomationSend(tx,item,queued.message);
@@ -79,13 +85,15 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
   const resume=createAttendanceResumeWorker({transact,...(integrations.dashboardClient?{client:integrations.dashboardClient}:{})});
   const handoff=integrations.dashboardClient&&integrations.chatwoot?createNativeHandoffService({transact,client:integrations.dashboardClient,
     attendanceService:{validateTarget:integrations.chatwoot.validateHumanDestination,catalog:integrations.chatwoot.attendanceCatalog}}):undefined;
-  const outbox=createOutboxDispatcher({transact,repository,enabled},createAutomationEffectDispatcher({transact,messaging:createPostgresMessagingRepository(),...(handoff?{handoff}:{})}));
+  const protocolGreeting=integrations.dashboardClient?createProtocolGreeting({transact,client:integrations.dashboardClient}):undefined;
+  const resolvedHandoffs=integrations.dashboardClient?createResolvedHandoffReconciler({transact,client:integrations.dashboardClient}):undefined;
+  const outbox=createOutboxDispatcher({transact,repository,enabled},createAutomationEffectDispatcher({transact,messaging:createPostgresMessagingRepository(),...(handoff?{handoff}:{}),...(protocolGreeting?{protocolGreeting}:{})}));
   const conversationEffects=integrations.conversationEffects??createConversationEffectRuntime({transact,...(integrations.media?{media:integrations.media}:{}),
     ...(integrations.dashboardClient?{client:integrations.dashboardClient}:{})});
   const conversationOutbox=createOutboxDispatcher({transact,repository,enabled},conversationEffects.dispatcher,['IO_CONVERSATION','SEND_MEDIA']);
   const abort=new AbortController(),stop=()=>abort.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),
-    async org=>{await transact(org,tx=>recordAutomationHeartbeat(tx,org,'AUTOMATION_WORKER',instanceId,enabled));if(enabled)await integrations.groupAutomation?.refreshCatalogsOnce?.(org);if(enabled)await resume.runOnce(org);await execution.runOnce(org);if(enabled&&handoff)await handoff.reconcileOnce(org);if(enabled)await integrations.groupAutomation?.enqueueEffectsOnce(org);await outbox.runOnce(org);if(enabled)await conversationEffects.reconcileOnce(org);await conversationOutbox.runOnce(org);},abort.signal,
+    async org=>{await transact(org,tx=>recordAutomationHeartbeat(tx,org,'AUTOMATION_WORKER',instanceId,enabled));if(enabled)await integrations.groupAutomation?.refreshCatalogsOnce?.(org);if(enabled)await resume.runOnce(org);if(enabled)await resolvedHandoffs?.runOnce(org);await execution.runOnce(org);if(enabled&&handoff)await handoff.reconcileOnce(org);if(enabled)await integrations.groupAutomation?.enqueueEffectsOnce(org);await outbox.runOnce(org);if(enabled)await conversationEffects.reconcileOnce(org);await conversationOutbox.runOnce(org);},abort.signal,
     (_error,org)=>process.stderr.write(JSON.stringify({event:'AUTOMATION_WORKER_ORGANIZATION_FAILED',organizationId:org})+'\n'));
     if(watch&&!abort.signal.aborted)await setTimeout(config.intervalMs,undefined,{signal:abort.signal}).catch(()=>undefined);
   }while(watch&&!abort.signal.aborted);}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);await pool.end();}}

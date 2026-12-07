@@ -741,6 +741,16 @@ export class ChatwootClient {
       })
       .parse(result.payload);
   }
+  async attendanceProtocol(accountId:number,inboxId:number,conversationId:number,contactId:number):Promise<string> {
+    const value=parseCatalog(z.object({id:integer,account_id:integer,inbox_id:integer,status:z.enum(['pending','open']),
+      meta:z.object({sender:z.object({id:integer})}),
+      branef_resolution:z.object({enabled:z.literal(true),protocol:z.string().max(100),state:z.literal('open')})}),
+      await this.request('GET',this.account(accountId)+`/conversations/${integer.parse(conversationId)}`));
+    if(value.id!==conversationId||value.account_id!==accountId||value.inbox_id!==inboxId||value.meta.sender.id!==contactId||
+      !new RegExp(`^JRC-${conversationId}-[1-9][0-9]*$`).test(value.branef_resolution.protocol))
+      throw new ChatwootError('CHATWOOT_BINDING_MISMATCH');
+    return value.branef_resolution.protocol;
+  }
   async attendanceConversation(accountId:number,conversationId:number) {
     const result=parseCatalog(z.object({id:integer,account_id:integer,inbox_id:integer,status:z.enum(['pending','open','resolved','snoozed']),
       updated_at:z.number().finite().nonnegative().optional(),

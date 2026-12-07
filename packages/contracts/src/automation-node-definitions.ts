@@ -44,7 +44,7 @@ const define = (type: string, label: string, category: string, schema: z.ZodType
 // Availability controls the creation palette only; it must never gate a published executor.
 export const AUTOMATION_NODE_DEFINITIONS: readonly AutomationNodeDefinition[] = [
   define('start', 'Mensagem recebida', 'TRIGGERS', compatibleAutomationEntrySchema(config())),
-  define('message', 'Enviar texto', 'CONVERSATION', config({ text })),
+  define('message', 'Enviar texto', 'CONVERSATION', config({ text, jrcAttendanceProtocolVersion:z.literal(1).optional() })),
   define('directory-menu','Atendentes da caixa','INPUTS',DirectoryMenuSchema,node=>['selected','back','exhausted',...(node.data.timeoutSeconds===undefined?[]:['timeout'])]),
   define('input', 'Capturar resposta', 'INPUTS', compatibleInputCaptureSchema(config({ variable: safeKey,
     text: z.unknown().refine(input => value(input).length <= 4096, 'Pergunta muito longa.').optional(),

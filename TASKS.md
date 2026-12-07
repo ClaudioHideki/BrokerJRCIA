@@ -1,6 +1,23 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Protocolo canônico e reentrada Branef — 07/12/2026
+
+- [x] Main remota conferida: `029818594b846ed0314d54c79d38239ddf5ec65a`. A imagem ativa do executor tem proveniência `6a1f4178f767ce380f4c9e11c75aeb12a3a73757`, descendente dessa main e com proteções adicionais. Checkout novo baseado na revisão ativa, preservando esses incrementos e o patch local do catálogo central.
+- [x] Reproduzir ausência da leitura canônica e da propagação do opt-in na saudação. Adicionar validação de identidade, leitura fora de transação, revalidação antes do enqueue e reutilização do conteúdo idempotente persistido.
+- [x] Implementar revisão opt-in de OPEN_DISPATCHED interrompido, após resolução autenticada e nova leitura canônica idêntica. Preservar fase e incerteza histórica; não executar novamente a transferência antiga.
+- [x] Testes unitários direcionados e typecheck locais. Bateria geral no checkout anterior: 4.670 aprovados, 2 falhas e 2 suítes não iniciadas por infraestrutura local (submódulo ausente, OpenSSL e link da dependência). Não registrar como aprovação. Integração local não iniciou por ausência de TEST_DATABASE_ADMIN_URL, sem testes PostgreSQL executados nesta tentativa. Gates da candidata em CI são obrigatórios.
+- [x] Checkout da revisão ativa: 114 testes direcionados aprovados, typecheck e diff check. Atualizar somente minimatch para 11.0.10 após reproduzir duas falhas em escape literal e a auditoria reprovada; auditoria após atualização: zero vulnerabilidades.
+- [ ] CI PostgreSQL e regressões completas no SHA exato, imagem e assinatura, atualização controlada do executor compartilhado e ativação apenas no fluxo Branef.
+- [ ] Aceite físico: protocolo na entrada, Resolver/CSAT, histórico, chamado único e reentrada. Categoria GLPI de inatividade continua pendente da Branef, sem rota inventada.
+
+Decisão: [ADR 0008](docs/adr/0008-canonical-attendance-protocol-and-resolved-handoff.md). Autorização do usuário permite atualizar o executor compartilhado com ativação exclusiva Branef; não autoriza alterar configurações dos demais clientes ou executar backup, dump ou restore.
+
+## Catálogo central de etiquetas e atributos — 04/12/2026
+
+- [x] Na revisão `0298185`, uma etiqueta fazia a atualização do catálogo inteiro falhar na restrição `automation_action_resources_check`. O adaptador enviava o texto JSON `null` para a coluna `definition`. A correção local passa a definição ao driver PostgreSQL, que grava SQL `NULL` para etiquetas e JSONB para atributos. O teste de integração `automation-conversation-central.test.ts` reproduziu a falha e conferiu os dois valores gravados. A suíte passou com seis testes no PostgreSQL descartável.
+- [ ] CI, imagem e implantação da correção aguardam uma tarefa de publicação.
+
 ## Nome de anexos redirecionados — 30/11/2026
 
 - [x] Reproduzir com PDF sintético a substituição do nome pela chave do objeto S3. O cliente Chatwoot passa a preservar o nome da URL canônica do anexo. A regressão verifica nome, extensão, MIME e bytes em `apps/api/tests/unit/media-integration.test.ts`.

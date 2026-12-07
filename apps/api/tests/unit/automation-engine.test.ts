@@ -7,6 +7,14 @@ import {simulateConversation} from '../../src/modules/automations/simulation.js'
 const handoffConfig={handoffVersion:1,destination:{integrationId:'22222222-2222-4222-8222-222222222222',destinationRevision:2,accountId:4,inboxId:8,credentialRevision:3},target:{teamId:7,agentId:null}};
 const node=(id:string,type:string,data:Record<string,unknown>={})=>({id,type,label:id,position:{x:0,y:0},data});
 describe('automation runtime v2 engine',()=>{
+  it('carries an explicitly enabled canonical attendance protocol on the greeting only',async()=>{
+    const graph={nodes:[node('start','start'),node('hello','message',{text:'Welcome',jrcAttendanceProtocolVersion:1}),node('end','end')],
+      edges:[{id:'s',source:'start',target:'hello',port:'next'},{id:'e',source:'hello',target:'end',port:'next'}]};
+    expect(validateAutomationGraph(graph)).toEqual([]);
+    const result=await executeAutomation({automationId:'11111111-1111-4111-8111-111111111111',version:1,graph},
+      {text:'hello',eventType:'MESSAGE',now:new Date()},async()=>{throw Error('unexpected');});
+    expect(result.effects).toMatchObject([{kind:'SEND_TEXT',payload:{text:'Welcome',jrcAttendanceProtocolVersion:1}}]);
+  });
   it('routes business hours by the supplied clock and configured timezone, with date exceptions',async()=>{
     const graph={nodes:[node('start','start'),node('hours','schedule',{timezone:'America/Sao_Paulo',weekly:[{day:2,start:'09:00',end:'18:00'}],exceptions:[{date:'2030-01-01',intervals:[]}]}),node('open','message',{text:'Aberto'}),node('closed','message',{text:'Fechado'}),node('end','end')],edges:[{id:'s',source:'start',target:'hours',port:'next'},{id:'o',source:'hours',target:'open',port:'open'},{id:'c',source:'hours',target:'closed',port:'closed'},{id:'oe',source:'open',target:'end',port:'next'},{id:'ce',source:'closed',target:'end',port:'next'}]};
     const root={automationId:'11111111-1111-4111-8111-111111111111',version:1,graph,runtimeStateVersion:2 as const};

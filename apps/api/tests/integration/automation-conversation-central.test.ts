@@ -3,6 +3,8 @@ import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
 import {createAutomationService,createEventRouter,createExecutionService,createOutboxDispatcher} from '../../src/modules/automations/service.js';
 import {createConversationEffectRuntime} from '../../src/modules/automations/conversation-runtime.js';
+import {createConversationCentralAdapter} from '../../src/modules/automations/conversation-central.js';
+import {createConversationResourceService} from '../../src/modules/automations/conversation-resources.js';
 import {ChatwootClient} from '../../src/modules/integrations/chatwoot-client.js';
 import {conversationEffectRequestHash,type ConversationEffectRequest} from '../../src/modules/automations/conversation-effect-protocol.js';
 import {recordChatwootAttendanceEvent,initializeChatwootAttendanceMap} from '../../src/modules/integrations/chatwoot-attendance-store.js';
@@ -65,6 +67,27 @@ describe('protocol2 central effects with real tenant transactions',()=>{
    hook:(value:()=>Promise<void>)=>{hook=value;},loseAck:()=>{lost=true;},humanRevision:()=>{revision++;},counts:()=>({posts,gets}),
    expire:()=>db.database.pool.query("update automation_outbox set lease_expires_at=now()-interval '1 second' where organization_id=$1",[t.org])};
  }
+ it('loads a mixed central catalog with SQL NULL for the label and the typed definition for the attribute',async()=>{
+  const t=await seedAttendanceTenant(db.database),origin=`https://${t.org}.example.test`;
+  await db.database.pool.query('insert into flow_features(organization_id,enabled) values($1,true)',[t.org]);
+  const definition={valueType:'enum',maxLength:24,allowedValues:['low','high']};
+  const client=new ChatwootClient({baseUrl:origin,token:'synthetic',fetch:async url=>{
+   if(!new URL(String(url)).pathname.endsWith('/jrc_flow_effects/capabilities'))return new Response(null,{status:404});
+   return Response.json({protocol:'jrc-conversation-effects/2',account_id:7,inbox_id:9,control_revision_supported:true,
+    operations:['tag','attribute'],resources:[
+     {id:1,kind:'LABEL',name:'Review',key:'review',revision:'a'.repeat(64),definition:null},
+     {id:2,kind:'ATTRIBUTE',name:'Priority',key:'priority',revision:'b'.repeat(64),definition},
+    ]});
+  }});
+  const {catalog}=createConversationCentralAdapter({transact:db.transact,client:()=>client});
+  const service=createConversationResourceService({transact:db.transact,conversationCatalog:catalog});
+  const page=await service.actionCatalog(t.org,t.automation,t.channel);
+  expect(page.profile).toBe('CENTRAL');
+  expect(page.data.map(({kind})=>kind).sort()).toEqual(['ATTRIBUTE','LABEL']);
+  const rows=await db.transact(t.org,tx=>tx.query(`select kind,definition,definition is null as sql_null
+   from automation_action_resources where organization_id=$1 and channel_id=$2 and source='CENTRAL' order by kind`,[t.org,t.channel]));
+  expect(rows.rows).toEqual([{kind:'ATTRIBUTE',definition,sql_null:false},{kind:'LABEL',definition:null,sql_null:true}]);
+ });
  it('correlates the private note callback with the receipt without treating metadata as authority',async()=>{
   const t=await fixture();t.hook(async()=>{expect(await t.callback()).toMatchObject({disposition:'ECHO_PENDING'});});
   expect(await t.dispatch()).toMatchObject({status:'SENT'});

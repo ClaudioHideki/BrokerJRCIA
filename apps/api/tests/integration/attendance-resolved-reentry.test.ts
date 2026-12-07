@@ -4,6 +4,9 @@ import {attendanceDatabase} from './helpers/attendance.js';
 import {resumeFixture} from './helpers/attendance-resume.js';
 import {settleResolvedPhysicalCycles} from '../../src/modules/attendance/resolved-cycle.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
+import {createResolvedHandoffReconciler} from '../../src/modules/attendance/resolved-handoff.js';
+import {createPostgresHandoffRepository} from '../../src/modules/attendance/handoff-repository.js';
+import type {HandoffOperation} from '../../src/modules/attendance/handoff-types.js';
 
 describe('opt-in reentry after a resolved JRC attendance',()=>{
  let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -16,6 +19,56 @@ describe('opt-in reentry after a resolved JRC attendance',()=>{
    [t.org,JSON.stringify({entryConfigVersion:1,trigger:'MESSAGE_RECEIVED',reentry:'ALWAYS',restartAfterResolution:enabled})]);
   return t;
  }
+ async function interrupted(recover=true,phase='OPEN_DISPATCHED'){
+  const t=await fixture(),execution=randomUUID(),outbox=randomUUID();
+  if(recover)await db.database.pool.query(`update automation_versions set graph=jsonb_set(graph,'{nodes,0,data,resolvedHandoffRecoveryVersion}','1') where organization_id=$1`,[t.org]);
+  const binding=(await db.database.pool.query('select id from automation_bindings where organization_id=$1',[t.org])).rows[0].id;
+  await db.database.pool.query(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,status)
+   values($1,$2,$3,1,$4,$5,$6,'synthetic',$7,'HANDOFF')`,[t.org,execution,t.automation,binding,t.channel,t.conversation,randomUUID()]);
+  await db.database.pool.query(`insert into automation_outbox(organization_id,id,execution_id,node_id,ordinal,kind,payload,status,attempts,lease_token,lease_expires_at)
+   values($1,$2,$3,'handoff',0,'HANDOFF','{}','UNKNOWN',1,$4,now()-interval '1 minute')`,[t.org,outbox,execution,randomUUID()]);
+  await db.database.pool.query(`insert into attendance_handoff_operations(organization_id,outbox_id,execution_id,channel_id,conversation_id,integration_id,lease_token,snapshot,state,phase,last_error)
+   values($1,$2,$3,$4,$5,$6,$7,$8,'UNKNOWN',$9,'HANDOFF_HUMAN_CONTROL_CHANGED')`,[t.org,outbox,execution,t.channel,t.conversation,t.integration,randomUUID(),JSON.stringify({scope:t.scope,remoteConversationId:51}),phase]);
+  t.canonical.status='resolved';t.canonical.updated_at++;await t.record();
+  return t;
+ }
+ it('retires only a canonically resolved interrupted open with explicit opt-in, preserving uncertainty and sending nothing',async()=>{
+  const t=await interrupted();
+  expect(await db.transact(t.org,tx=>settleResolvedPhysicalCycles(tx,t.org))).toBe(0);
+  const reconciler=createResolvedHandoffReconciler({transact:db.transact,client:t.client});
+  expect(await reconciler.runOnce(t.org)).toBe(1);
+  expect(await reconciler.runOnce(t.org)).toBe(0);
+  const operation=(await db.database.pool.query('select state,phase,last_error,snapshot from attendance_handoff_operations where organization_id=$1',[t.org])).rows[0];
+  expect(operation).toMatchObject({state:'ACTION_REQUIRED',phase:'OPEN_DISPATCHED',last_error:'HANDOFF_CYCLE_ENDED',
+   snapshot:{resolvedCycle:{originalError:'HANDOFF_HUMAN_CONTROL_CHANGED',unknownOutcomePreserved:true,observationId:expect.any(String)}}});
+  expect(t.writes).toEqual([]);
+  expect((await db.database.pool.query('select count(*) from messaging_messages where organization_id=$1',[t.org])).rows[0].count).toBe('0');
+  expect((await db.database.pool.query('select status from automation_outbox where organization_id=$1',[t.org])).rows[0].status).toBe('UNKNOWN');
+ });
+ it('does not resurrect an interrupted handoff when an older reconciliation fails after canonical closure',async()=>{
+  const t=await interrupted();
+  const before=(await db.database.pool.query('select * from attendance_handoff_operations where organization_id=$1',[t.org])).rows[0];
+  const stale={id:before.id,organizationId:t.org,outboxId:before.outbox_id,phase:before.phase,state:before.state} as HandoffOperation;
+  expect(await createResolvedHandoffReconciler({transact:db.transact,client:t.client}).runOnce(t.org)).toBe(1);
+  await db.transact(t.org,tx=>createPostgresHandoffRepository().fail(tx,stale,'HANDOFF_LEASE_LOST',true));
+  const after=(await db.database.pool.query('select state,last_error,snapshot from attendance_handoff_operations where organization_id=$1',[t.org])).rows[0];
+  expect(after).toMatchObject({state:'ACTION_REQUIRED',last_error:'HANDOFF_CYCLE_ENDED',snapshot:{resolvedCycle:{originalError:'HANDOFF_HUMAN_CONTROL_CHANGED',unknownOutcomePreserved:true}}});
+  expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
+  expect(t.writes).toEqual([]);
+ });
+ it('preserves unconfigured tenants and uncertain assignments',async()=>{
+  for(const t of [await interrupted(false),await interrupted(true,'ASSIGNMENT_DISPATCHED')]){
+   expect(await createResolvedHandoffReconciler({transact:db.transact,client:t.client}).runOnce(t.org)).toBe(0);
+   expect((await db.database.pool.query('select state from attendance_handoff_operations where organization_id=$1',[t.org])).rows[0].state).toBe('UNKNOWN');
+   expect(t.writes).toEqual([]);
+  }
+ });
+ it('preserves the original fence if a canonical read is newer or not resolved',async()=>{
+  const t=await interrupted();t.canonical.status='open';t.canonical.updated_at++;
+  expect(await createResolvedHandoffReconciler({transact:db.transact,client:t.client}).runOnce(t.org)).toBe(0);
+  expect((await db.database.pool.query('select state from attendance_handoff_operations where organization_id=$1',[t.org])).rows[0].state).toBe('UNKNOWN');
+  expect(t.writes).toEqual([]);
+ });
  it('preserves the resolved mapping and starts a fresh bot conversation only on the next incoming message',async()=>{
   const t=await fixture();t.canonical.status='resolved';t.canonical.updated_at++;await t.record();
   expect(await db.transact(t.org,tx=>settleResolvedPhysicalCycles(tx,t.org))).toBe(0);
