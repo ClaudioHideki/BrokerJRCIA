@@ -6,6 +6,7 @@ import {settleResolvedPhysicalCycles} from '../../src/modules/attendance/resolve
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {createResolvedHandoffReconciler} from '../../src/modules/attendance/resolved-handoff.js';
 import {createPostgresHandoffRepository} from '../../src/modules/attendance/handoff-repository.js';
+import {transitionChannelOwner} from '../../src/modules/attendance/transition.js';
 import type {HandoffOperation} from '../../src/modules/attendance/handoff-types.js';
 
 describe('opt-in reentry after a resolved JRC attendance',()=>{
@@ -54,6 +55,19 @@ describe('opt-in reentry after a resolved JRC attendance',()=>{
   const after=(await db.database.pool.query('select state,last_error,snapshot from attendance_handoff_operations where organization_id=$1',[t.org])).rows[0];
   expect(after).toMatchObject({state:'ACTION_REQUIRED',last_error:'HANDOFF_CYCLE_ENDED',snapshot:{resolvedCycle:{originalError:'HANDOFF_HUMAN_CONTROL_CHANGED',unknownOutcomePreserved:true}}});
   expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
+  expect(t.writes).toEqual([]);
+ });
+ it('reconciles an old closed cycle only with an explicitly selected published recovery revision, then upgrades without resending UNKNOWN work',async()=>{
+  const t=await interrupted(false);
+  await db.database.pool.query(`insert into automation_versions(organization_id,automation_id,version,graph,checksum)
+   select organization_id,automation_id,2,jsonb_set(graph,'{nodes,0,data,resolvedHandoffRecoveryVersion}','1'),$2 from automation_versions where organization_id=$1 and version=1`,[t.org,'b'.repeat(64)]);
+  const reconciler=createResolvedHandoffReconciler({transact:db.transact,client:t.client});
+  expect(await reconciler.runOnce(t.org)).toBe(0);
+  expect(await reconciler.runOnce(t.org,{conversationId:t.conversation,recoveryVersion:2})).toBe(1);
+  const result=await db.transact(t.org,tx=>transitionChannelOwner(tx,t.org,{channelId:t.channel,botPublicId:t.automation,
+   botOriginReference:'jrc-automation-v2',version:2,expectedOwnerRevision:1}));
+  expect(result.binding?.version).toBe(2);
+  expect((await db.database.pool.query('select status from automation_outbox where organization_id=$1',[t.org])).rows[0].status).toBe('UNKNOWN');
   expect(t.writes).toEqual([]);
  });
  it('preserves unconfigured tenants and uncertain assignments',async()=>{
