@@ -93,3 +93,10 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - Publication run 47852931661 passed 4,668 unit/contract/HTTP tests and 2,220 PostgreSQL tests (8 skipped), then exhausted the 40-minute job deadline before image construction. No candidate image was published by that run.
 - Raise only the image job deadline to 60 minutes. All verification, approval, recovery exclusion, provenance and signature gates remain unchanged. The cancelled publication is the observed RED case; the next exact-SHA publication must complete before deployment.
 - JRC and NICO runtime publication and physical WhatsApp acceptance remain separate evidence.
+
+## Branef attendance upgrade - 2026-12-08
+
+- Reproduced: active older graph lacks recovery opt-in; a reviewed new graph cannot activate while the old OPEN remains UNKNOWN.
+- Candidate: explicit per-conversation recovery using a published opted-in graph, followed by a proof-bound owner transition. UNKNOWN is preserved and no remote POST is replayed.
+- Unit gates: 67 tests passed. PostgreSQL regression reproduced the blocked upgrade; fixed regression, CI, image and deployment pending.
+- Production category for unattended URA remains pending Branef administrator; no replacement category or ID invented.

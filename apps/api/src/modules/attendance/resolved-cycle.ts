@@ -15,7 +15,7 @@ const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversatio
  JOIN automation_bindings b ON b.organization_id=c.organization_id AND b.channel_id=c.id AND b.status='ACTIVE'
   AND b.automation_id=own.automation_id AND b.version=own.version
  JOIN automation_definitions definition ON definition.organization_id=b.organization_id AND definition.id=b.automation_id AND definition.lifecycle_status='PUBLISHED'
- JOIN automation_versions v ON v.organization_id=b.organization_id AND v.automation_id=b.automation_id AND v.version=b.version
+ JOIN automation_versions v ON v.organization_id=b.organization_id AND v.automation_id=b.automation_id AND v.version=coalesce($4::integer,b.version)
  JOIN chatwoot_attendance_controls co ON co.organization_id=m.organization_id AND co.conversation_id=m.id AND co.channel_id=c.id
  JOIN chatwoot_conversations cm ON cm.organization_id=co.organization_id AND cm.conversation_id=m.id
   AND cm.integration_id=co.integration_id AND cm.remote_conversation_id=co.remote_conversation_id
@@ -63,15 +63,15 @@ const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversatio
 
 type Cycle={id:string;channel_id:string;integration_id:string;remote_conversation_id:string;
  account_id:string;inbox_id:string;contact_id:string;observation_id:string;remote_updated_at:number;credential_revision:number;origin:string};
-export async function readResolvedCycleCandidates(tx:TenantTransaction,org:string,conversationId?:string,reviewInterrupted=false,lock=false):Promise<Cycle[]>{
- return (await tx.query<Cycle>(`${eligible} ORDER BY m.channel_id,m.id LIMIT 25${lock?' FOR UPDATE OF m,co':''}`,[org,conversationId??null,reviewInterrupted])).rows;
+export async function readResolvedCycleCandidates(tx:TenantTransaction,org:string,conversationId?:string,reviewInterrupted=false,lock=false,recoveryVersion?:number):Promise<Cycle[]>{
+ return (await tx.query<Cycle>(`${eligible} ORDER BY m.channel_id,m.id LIMIT 25${lock?' FOR UPDATE OF m,co':''}`,[org,conversationId??null,reviewInterrupted,recoveryVersion??null])).rows;
 }
-export async function settleResolvedPhysicalCycles(tx:TenantTransaction,org:string,conversationId?:string):Promise<number>{
- const candidates=await readResolvedCycleCandidates(tx,org,conversationId);
+export async function settleResolvedPhysicalCycles(tx:TenantTransaction,org:string,conversationId?:string,recoveryVersion?:number):Promise<number>{
+ const candidates=await readResolvedCycleCandidates(tx,org,conversationId,false,false,recoveryVersion);
  let closed=0;
  for(const candidate of candidates){
   await lockAttendanceChannel(tx,org,candidate.channel_id);
-  const row=(await readResolvedCycleCandidates(tx,org,candidate.id,false,true))[0];
+  const row=(await readResolvedCycleCandidates(tx,org,candidate.id,false,true,recoveryVersion))[0];
   if(!row)continue;
   await tx.query(`UPDATE messaging_conversations SET remote_conversation_key=$3,attendance_revision=attendance_revision+1,updated_at=now()
    WHERE organization_id=$1 AND id=$2 AND remote_conversation_key IS NULL`,[org,row.id,`${SUPERSEDED_PHYSICAL_CYCLE_PREFIX}${row.integration_id}:${row.remote_conversation_id}`]);

@@ -91,7 +91,20 @@ export async function transitionChannelOwner(tx:TenantTransaction,org:string,inp
   }
   await tx.query('select id from automation_executions where organization_id=$1 and channel_id=$2 order by id for no key update',[org,input.channelId]);
   const uncertain=await tx.query(`select 1 from automation_outbox o join automation_executions e on e.organization_id=o.organization_id and e.id=o.execution_id
-    where e.organization_id=$1 and e.channel_id=$2 and o.status in ('UNKNOWN','SENDING') limit 1`,[org,input.channelId]);
+    where e.organization_id=$1 and e.channel_id=$2 and o.status in ('UNKNOWN','SENDING')
+    and not (o.status='UNKNOWN' and o.kind='HANDOFF' and exists (
+      select 1 from attendance_handoff_operations h
+      join messaging_conversations m on m.organization_id=h.organization_id and m.id=h.conversation_id
+      join chatwoot_attendance_observations proof on proof.organization_id=h.organization_id
+        and proof.id::text=h.snapshot#>>'{resolvedCycle,observationId}'
+      where h.organization_id=o.organization_id and h.outbox_id=o.id and h.execution_id=e.id and h.channel_id=e.channel_id
+        and h.state='ACTION_REQUIRED' and h.phase='OPEN_DISPATCHED' and h.last_error='HANDOFF_CYCLE_ENDED'
+        and h.snapshot#>>'{resolvedCycle,unknownOutcomePreserved}'='true'
+        and m.remote_conversation_key='chatwoot-cycle:'||h.integration_id::text||':'||(h.snapshot->>'remoteConversationId')
+        and proof.integration_id=h.integration_id and proof.conversation_id=m.id and proof.disposition='APPLIED'
+        and proof.event->>'kind'='CONVERSATION_CONTROL' and proof.event->>'status'='resolved'
+        and proof.event->>'remoteUpdatedAt'=h.snapshot#>>'{resolvedCycle,remoteUpdatedAt}'
+    )) limit 1`,[org,input.channelId]);
   if(uncertain.rowCount&&executor!=='NONE')throw new AttendanceError('ATTENDANCE_WORK_RECONCILIATION_REQUIRED',409);
   const uncertainLegacy=await tx.query("select 1 from messaging_messages where organization_id=$1 and channel_id=$2 and source='AUTOMATION' and direction='OUTGOING' and state in ('SENDING','UNKNOWN') limit 1",[org,input.channelId]);
   if(uncertainLegacy.rowCount&&executor!=='NONE')throw new AttendanceError('ATTENDANCE_WORK_RECONCILIATION_REQUIRED',409);

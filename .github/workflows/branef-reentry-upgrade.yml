@@ -72,6 +72,7 @@ jobs:
       - name: Install the locked dependency graph
         run: npm ci
 
+      - run: npm run build
       - name: Reentry and preserved delivery receipts
-        run: npm run test:integration -- apps/api/tests/integration/attendance-resolved-reentry.test.ts apps/api/tests/integration/chatwoot-live-receipts.test.ts
+        run: npm run test:integration -- apps/api/tests/integration/attendance-resolved-reentry.test.ts apps/api/tests/integration/chatwoot-live-receipts.test.ts --maxWorkers=1
       - run: git diff --check

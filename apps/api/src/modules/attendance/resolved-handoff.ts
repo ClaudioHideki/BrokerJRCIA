@@ -14,8 +14,9 @@ export function resolvedHandoffProof(expected:ProofScope,value:{id:number;accoun
 // A terminal, read-only reconciliation of an interrupted OPEN, never a claim
 // that its unknown HTTP request succeeded. Retain its phase and original error.
 export function createResolvedHandoffReconciler(options:{transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;client(account:AccountRow):ChatwootClient}){
- return {async runOnce(org:string){
-  const candidates=await options.transact(org,tx=>readResolvedCycleCandidates(tx,org,undefined,true));
+ return {async runOnce(org:string,selection?:{conversationId:string;recoveryVersion:number}){
+  if(selection&&(!selection.conversationId||!Number.isSafeInteger(selection.recoveryVersion)||selection.recoveryVersion<1))throw Error('RESOLVED_RECOVERY_SELECTION_INVALID');
+  const candidates=await options.transact(org,tx=>readResolvedCycleCandidates(tx,org,selection?.conversationId,true,false,selection?.recoveryVersion));
   let closed=0;
   for(const candidate of candidates){
    const account=await options.transact(org,tx=>readChatwootAccount(tx,org));
@@ -26,7 +27,7 @@ export function createResolvedHandoffReconciler(options:{transact<T>(org:string,
      contactId:Number(candidate.contact_id),remoteUpdatedAt:candidate.remote_updated_at},canonical))continue;
     closed+=await options.transact(org,async tx=>{
      await lockAttendanceChannel(tx,org,candidate.channel_id);
-     const current=(await readResolvedCycleCandidates(tx,org,candidate.id,true,true))[0];
+     const current=(await readResolvedCycleCandidates(tx,org,candidate.id,true,true,selection?.recoveryVersion))[0];
      const currentAccount=await readChatwootAccount(tx,org);
      if(!current||current.observation_id!==candidate.observation_id||current.credential_revision!==candidate.credential_revision||
       !currentAccount||currentAccount.base_url!==account.base_url||currentAccount.credential_version!==account.credential_version) return 0;
@@ -34,7 +35,7 @@ export function createResolvedHandoffReconciler(options:{transact<T>(org:string,
       snapshot=jsonb_set(snapshot,'{resolvedCycle}',jsonb_build_object('observationId',$3::text,'remoteUpdatedAt',$4::double precision,
        'originalError',last_error,'unknownOutcomePreserved',true)),last_error='HANDOFF_CYCLE_ENDED',updated_at=now()
       where organization_id=$1 and conversation_id=$2 and state='UNKNOWN' and phase='OPEN_DISPATCHED'`,[org,candidate.id,current.observation_id,current.remote_updated_at]);
-     const settled=await settleResolvedPhysicalCycles(tx,org,candidate.id);
+     const settled=await settleResolvedPhysicalCycles(tx,org,candidate.id,selection?.recoveryVersion);
      if(settled!==1)throw Error('RESOLVED_CYCLE_EVIDENCE_CHANGED');
      return settled;
     });
