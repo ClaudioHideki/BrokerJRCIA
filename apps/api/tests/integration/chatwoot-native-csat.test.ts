@@ -101,7 +101,10 @@ describe('native CSAT durable transport without attendance control',()=>{
           if(path.endsWith('/capability'))return Response.json({...body,account_id:7,inbox_id:9,supports_text:true,supports_media:true,supports_occurred_at:true,max_media_bytes:16*1024*1024});
           if(path.includes('/live-ingress/v1/messages')){
             bodies.push(body);
-            return Response.json({...body,account_id:7,inbox_id:9,message_id:901,receipt_id:randomUUID(),state:'PERSISTED'});
+            return Response.json({protocol:body.protocol,organization_id:body.organization_id,integration_id:body.integration_id,
+              instance_id:body.instance_id,destination_revision:body.destination_revision,broker_message_id:body.broker_message_id,
+              conversation_id:body.conversation_id,request_hash:body.request_hash,account_id:7,inbox_id:9,
+              message_id:901,receipt_id:randomUUID(),state:'PERSISTED'});
           }
           if(init?.method==='PATCH'&&path.endsWith('/messages/61'))return Response.json({});
           throw Error(`Unexpected survey endpoint: ${path}`);
