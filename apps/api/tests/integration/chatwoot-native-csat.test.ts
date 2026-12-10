@@ -83,7 +83,7 @@ describe('native CSAT durable transport without attendance control',()=>{
     const t=await fixture(),instance=randomUUID();
     const provider=(await db.database.pool.query('select provider_account_id from messaging_channels where id=$1',[t.channel])).rows[0].provider_account_id;
     await db.database.pool.query("update provider_accounts set provider='BAILEYS' where id=$1",[provider]);
-    await db.database.pool.query("insert into instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) values($1,$2,$3,'Synthetic survey',$1::text,'CONNECTED')",[instance,t.org,provider]);
+    await db.database.pool.query("insert into instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) values($1::uuid,$2,$3,'Synthetic survey',$1::text,'CONNECTED')",[instance,t.org,provider]);
     await db.database.pool.query("update messaging_channels set provider='BAILEYS',instance_id=$2,phone_number_id=null,waba_id=null where id=$1",[t.channel,instance]);
     await closePhysicalCycle(t);
     const previous=process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;
