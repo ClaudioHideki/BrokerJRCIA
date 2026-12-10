@@ -9,6 +9,7 @@ import {createPostgresMessagingRepository} from '../../src/modules/messaging/rep
 import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-cycle-fence.js';
 import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
+import {chatwootEnvironment} from '../../src/modules/integrations/chatwoot-service.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -76,6 +77,51 @@ describe('native CSAT durable transport without attendance control',()=>{
       expect(await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,{...input,providerMessageId:'synthetic-next',content:{type:'TEXT',text:'oi'}}))).toBeUndefined();
       expect((await db.database.pool.query('select count(*) from messaging_conversations where organization_id=$1',[t.org])).rows[0].count).toBe('1');
       expect((await db.database.pool.query('select count(*) from messaging_bot_jobs where organization_id=$1',[t.org])).rows[0].count).toBe('0');
+    }finally{if(previous===undefined)delete process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;else process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS=previous;}
+  });
+  it('mirrors the score once to the original JRC conversation through its native persistence receipt',async()=>{
+    const t=await fixture(),instance=randomUUID();
+    const provider=(await db.database.pool.query('select provider_account_id from messaging_channels where id=$1',[t.channel])).rows[0].provider_account_id;
+    await db.database.pool.query("update provider_accounts set provider='BAILEYS' where id=$1",[provider]);
+    await db.database.pool.query("insert into instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) values($1,$2,$3,'Synthetic survey',$1::text,'CONNECTED')",[instance,t.org,provider]);
+    await db.database.pool.query("update messaging_channels set provider='BAILEYS',instance_id=$2,phone_number_id=null,waba_id=null where id=$1",[t.channel,instance]);
+    await closePhysicalCycle(t);
+    const previous=process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;
+    process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS=t.integration;
+    try{
+      await t.record({...t.invitation,content_attributes:{branef_csat_chat:true,branef_protocol:'JRC-51-70',branef_attendance_id:4}});
+      await t.worker.runOnce(t.org);
+      await db.database.pool.query("update messaging_messages set state='SENT' where organization_id=$1 and direction='OUTGOING'",[t.org]);
+      const bodies:Record<string,unknown>[]=[];
+      const options={baseUrl:`https://${t.org}.example.test`,publicOrigin:'https://broker.example.test',
+        encryptionKey:Buffer.alloc(32,6).toString('base64'),transact:db.transact,resolveIntegration:async(id:string)=>id===t.integration?t.org:undefined,
+        async fetch(url:URL|string|Request,init?:RequestInit){
+          const path=new URL(String(url)).pathname;
+          const body=JSON.parse(String(init?.body??'{}'));
+          if(path.endsWith('/capability'))return Response.json({...body,account_id:7,inbox_id:9,supports_text:true,supports_media:true,supports_occurred_at:true,max_media_bytes:16*1024*1024});
+          if(path.includes('/live-ingress/v1/messages')){
+            bodies.push(body);
+            return Response.json({...body,account_id:7,inbox_id:9,message_id:901,receipt_id:randomUUID(),state:'PERSISTED'});
+          }
+          if(init?.method==='PATCH'&&path.endsWith('/messages/61'))return Response.json({});
+          throw Error(`Unexpected survey endpoint: ${path}`);
+        }};
+      const vault=chatwootEnvironment(options).vault;
+      await db.database.pool.query('update chatwoot_accounts set encrypted_token=$2 where organization_id=$1',[t.org,vault.encrypt(`${t.org}:chatwoot-account`,'synthetic')]);
+      const identity=(await db.database.pool.query('select external_id from messaging_contacts where organization_id=$1',[t.org])).rows[0];
+      const event={kind:'message' as const,upstreamMessageId:'synthetic-native-score',externalId:identity.external_id,
+        displayName:null,content:{type:'TEXT' as const,text:'4'},occurredAt:new Date()};
+      for(let n=0;n<2;n++)await db.transact(t.org,async tx=>{
+        const channel=(await createPostgresMessagingRepository().findChannel(tx,t.org,t.channel))!;
+        await persistQrContactEvent(tx,channel,event);
+      });
+      const worker=createChatwootWorker(options);
+      for(let n=0;n<4;n++)await worker.runOnce(t.org);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toMatchObject({conversation_id:51,message_type:'incoming',content:'4'});
+      expect((await db.database.pool.query("select status from integration_jobs where organization_id=$1 and kind='MIRROR_MESSAGE' and payload->>'operation'='SEND_MESSAGE'",[t.org])).rows)
+        .toContainEqual({status:'SUCCEEDED'});
+      expect((await db.database.pool.query('select count(*) from messaging_conversations where organization_id=$1',[t.org])).rows[0].count).toBe('1');
     }finally{if(previous===undefined)delete process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;else process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS=previous;}
   });
   it.each([false,true])('delivers one delayed survey after physical closure without changing either cycle (replacement=%s)',async replacement=>{

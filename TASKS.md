@@ -1,6 +1,10 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## CSAT no chat — 10/12/2026
+
+- [ ] Preservar o ciclo encerrado para nota de convite nativo confirmado, com opt-in por integracao. Contratos dirigidos passaram; PostgreSQL, regressao, imagem e aceite fisico continuam gates separados. Ver [decisao](docs/adr/0010-in-chat-csat-closed-attendance.md).
+
 ## Protocolo canônico e reentrada Branef — 07/12/2026
 
 - [x] Main remota conferida: `029818594b846ed0314d54c79d38239ddf5ec65a`. A imagem ativa do executor tem proveniência `6a1f4178f767ce380f4c9e11c75aeb12a3a73757`, descendente dessa main e com proteções adicionais. Checkout novo baseado na revisão ativa, preservando esses incrementos e o patch local do catálogo central.
