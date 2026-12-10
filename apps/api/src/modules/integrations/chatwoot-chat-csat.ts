@@ -40,7 +40,7 @@ export async function findChatCsatReplyConversation(tx:TenantTransaction,input:{
   AND sent.conversation_id=c.id AND sent.direction='OUTGOING' AND sent.state IN ('SENT','DELIVERED','READ')
  WHERE o.organization_id=$1 AND c.channel_id=$2 AND c.contact_id=$3 AND o.integration_id=ANY($6::uuid[])
   AND o.disposition='APPLIED' AND o.event->>'kind'='NATIVE_CSAT' AND o.event ? 'nativeChatCsat'
-  AND control.remote_conversation_id=map.remote_conversation_id AND control.state='HUMAN' AND c.mode='HUMAN'
+  AND control.remote_conversation_id=map.remote_conversation_id AND control.state IN ('HUMAN','PAUSED') AND c.mode='HUMAN'
   AND closed.disposition='APPLIED' AND closed.event->>'kind'='CONVERSATION_CONTROL' AND closed.event->>'status'='resolved'
   AND (o.event->>'nativeChatCsatReplyProviderId'=$4 OR (NOT(o.event ? 'nativeChatCsatReplyProviderId')
    AND o.created_at>$5::timestamptz-interval '24 hours' AND o.created_at<=$5::timestamptz+interval '1 second'
