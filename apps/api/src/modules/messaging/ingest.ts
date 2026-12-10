@@ -5,6 +5,7 @@ import type { MessagingRepository } from "./repository.js";
 import { registerPendingMedia } from "./media-store.js";
 import type { MessageContent } from "./types.js";
 import { safeMediaName } from "@jrc/providers";
+import {findChatCsatReplyConversation} from '../integrations/chatwoot-chat-csat.js';
 
 const incomingBase = z.object({
   id: z.string().min(1).max(256),
@@ -148,7 +149,10 @@ export function createMetaIngestor(options: MetaIngestOptions) {
               consentStatus: "UNKNOWN",
               consentUpdatedAt: null,
             });
-            const conversation =
+            const survey=message.type==='text'?await findChatCsatReplyConversation(tx,{
+              organizationId:binding.organizationId,channelId:channel.id,contactId:contact.id,providerMessageId:message.id,
+              content:{type:'TEXT',text:message.text.body},occurredAt}):undefined;
+            const conversation = survey?(await options.repository.findConversation(tx,binding.organizationId,survey))!:
               await options.repository.getOrCreateConversation(tx, {
                 id: randomUUID(),
                 organizationId: binding.organizationId,
@@ -214,6 +218,7 @@ export function createMetaIngestor(options: MetaIngestOptions) {
               upstreamMessageId: message.id,
               content,
               occurredAt,
+              ...(survey?{scheduleBot:false}:{}),
             });
           }
           for (const status of change.value.statuses) {

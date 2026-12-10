@@ -15,6 +15,7 @@ import { classifyChatwootAttendanceEvent, isChatwootAttendanceEventName, type Ch
 import { parseChatwootReply } from './chatwoot-events.js';
 import { nativeGreetingEnabled } from './chatwoot-native-greeting.js';
 import {candidateConversationEffect,recordEffectControlStep} from '../automations/conversation-effect-proof.js';
+import {chatCsatInvitation} from './chatwoot-chat-csat.js';
 
 export type ChatwootObservationScope=AttendanceScope & {credentialRevision:number};
 type Disposition='WAITING_MAP'|'ECHO_PENDING'|'APPLIED'|'IGNORED'|'RECONCILE';
@@ -222,7 +223,9 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
     account_id,inbox_id,remote_conversation_id,event_key,event,disposition,mirror_attempt_id,reply_payload,conversation_id,cycle,effect_outbox_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id,event,disposition,reply_payload,conversation_id,cycle`,
     [s.organizationId,randomUUID(),s.integrationId,s.channelId,s.destinationRevision,s.credentialRevision,s.accountId,s.inboxId,event.remoteConversationId,key,
-      JSON.stringify({...event,...(nativeCsatContentSha256?{nativeCsatContentSha256}:{}),...(groupOperationsPaused?{groupOperationsPaused:true}:{}),...(newCycleAdmission?{newCycleAdmission:1}:{}),...(markedMirror?{brokerMirrorMarkerObserved:true}:{})}),disposition,candidate,reply?JSON.stringify(reply):null,control?.conversation_id??null,control?.cycle??null,effectCandidate?.id??null])).rows[0]!;
+      JSON.stringify({...event,...(nativeCsatContentSha256?{nativeCsatContentSha256}:{}),
+        ...(event.kind==='NATIVE_CSAT'&&chatCsatInvitation(original)?{nativeChatCsat:chatCsatInvitation(original)}:{}),
+        ...(groupOperationsPaused?{groupOperationsPaused:true}:{}),...(newCycleAdmission?{newCycleAdmission:1}:{}),...(markedMirror?{brokerMirrorMarkerObserved:true}:{})}),disposition,candidate,reply?JSON.stringify(reply):null,control?.conversation_id??null,control?.cycle??null,effectCandidate?.id??null])).rows[0]!;
   if(disposition==='ECHO_PENDING'){
     const effectId=effectCandidate?.id??(candidate?(await tx.query<{outbox_id:string}>(`select e.outbox_id from automation_conversation_effects e
       join chatwoot_mirror_attempts a on a.organization_id=e.organization_id and a.message_id=e.messaging_message_id

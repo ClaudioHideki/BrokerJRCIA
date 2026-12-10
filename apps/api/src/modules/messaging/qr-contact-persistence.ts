@@ -11,6 +11,7 @@ import {recordQrOutboundObservation} from './qr-outbound-observation.js';
 import {recordLiveHistoryFact,reuseHistoryForLive,qrLiveMediaFact} from '../history-sync/live-fact.js';
 import type {HistorySyncRecord} from '../history-sync/contract.js';
 import type {LiveMediaFact} from '../history-sync/writer.js';
+import {findChatCsatReplyConversation} from '../integrations/chatwoot-chat-csat.js';
 const error=(code:string,status=422)=>Object.assign(new Error(code),{code,status});
 /** Shared SQL path. Callers own the tenant transaction and historical/live flag. */
 export async function persistQrContactEvent(tx:TenantTransaction,channel:MessagingChannel,event:QrContactEvent){
@@ -33,7 +34,11 @@ export async function persistQrContactEvent(tx:TenantTransaction,channel:Messagi
       ?? (await tx.query<{id:string}>('SELECT id FROM messaging_contacts WHERE organization_id=$1 AND external_id=$2',[org,event.externalId])).rows[0]!
     : await repository.upsertContact(tx,{id:randomUUID(),organizationId:org,externalId:event.externalId,
         displayName:event.displayName,consentStatus:'UNKNOWN',consentUpdatedAt:null});
-  const conversation=await repository.getOrCreateConversation(tx,{id:randomUUID(),organizationId:org,channelId,contactId:contact.id});
+  const survey=!observed&&!event.historical&&!event.recoveredIdentity&&'content' in event
+    ?await findChatCsatReplyConversation(tx,{organizationId:org,channelId,contactId:contact.id,content:event.content,
+      providerMessageId:event.upstreamMessageId,occurredAt:event.occurredAt}):undefined;
+  const conversation=survey?(await repository.findConversation(tx,org,survey))!:
+    await repository.getOrCreateConversation(tx,{id:randomUUID(),organizationId:org,channelId,contactId:contact.id});
   if(event.historical){
     await lockMessageStatusKey(tx,org,channelId,event.upstreamMessageId);
     const existing=(await tx.query<{direction:string;conversation_id:string;contact_id:string|null;remote_conversation_key:string|null}>(`SELECT m.direction,m.conversation_id,c.contact_id,c.remote_conversation_key
@@ -69,7 +74,7 @@ export async function persistQrContactEvent(tx:TenantTransaction,channel:Messagi
     return;}
   const outcome=await repository.recordIncoming(tx,{id:randomUUID(),organizationId:org,channelId,conversationId:conversation.id,
     webhookEventKey:`qr:${event.upstreamMessageId}`,upstreamMessageId:event.upstreamMessageId,content,occurredAt:event.occurredAt,
-    ...(arrivalNotice||event.recoveredIdentity||event.historical?{scheduleBot:false}:{}),...(event.historical?{historical:true}:{})});
+    ...(survey||arrivalNotice||event.recoveredIdentity||event.historical?{scheduleBot:false}:{}),...(event.historical?{historical:true}:{})});
   if(liveFact && outcome.kind==='created')await recordLiveHistoryFact(tx,org,channelId,outcome.message.id,liveFact);
   return outcome.kind==='created';
 }

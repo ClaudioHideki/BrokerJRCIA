@@ -8,6 +8,7 @@ import {probeRequiredRuntimeSchema} from '../../src/db/runtime-schema.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-cycle-fence.js';
 import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
+import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -64,6 +65,14 @@ describe('native CSAT durable transport without attendance control',()=>{
       const found=await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,input));
       expect(found).toBe(t.conversation);
       expect(await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,input))).toBe(t.conversation);
+      const identity=(await db.database.pool.query('select external_id from messaging_contacts where organization_id=$1 and id=$2',[t.org,contact])).rows[0];
+      await db.transact(t.org,async tx=>{
+        const channel=(await createPostgresMessagingRepository().findChannel(tx,t.org,t.channel))!;
+        await persistQrContactEvent(tx,channel,{kind:'message',upstreamMessageId:input.providerMessageId,
+          externalId:identity.external_id,displayName:null,content:{type:'TEXT',text:'5'},occurredAt:input.occurredAt});
+      });
+      expect((await db.database.pool.query("select conversation_id from messaging_messages where organization_id=$1 and direction='INCOMING'",[t.org])).rows)
+        .toEqual([{conversation_id:t.conversation}]);
       expect(await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,{...input,providerMessageId:'synthetic-next',content:{type:'TEXT',text:'oi'}}))).toBeUndefined();
       expect((await db.database.pool.query('select count(*) from messaging_conversations where organization_id=$1',[t.org])).rows[0].count).toBe('1');
       expect((await db.database.pool.query('select count(*) from messaging_bot_jobs where organization_id=$1',[t.org])).rows[0].count).toBe('0');

@@ -6,6 +6,8 @@ describe('native in-chat CSAT evidence',()=>{
   content_attributes:{branef_csat_chat:true,branef_protocol:'JRC-51-70',branef_attendance_id:4}};
  it('recognizes the native invitation only with its attendance and protocol',()=>{
   expect(chatCsatInvitation(invitation)).toEqual({protocol:'JRC-51-70',attendanceId:4});
+  expect(chatCsatInvitation({...invitation,content_attributes:JSON.stringify(invitation.content_attributes)}))
+   .toEqual({protocol:'JRC-51-70',attendanceId:4});
   for(const changed of [{private:true},{sender:{id:2,type:'user'}},{message_type:'incoming'},
    {content_attributes:{branef_csat_chat:true}}, {content_attributes:{branef_csat_chat:false}}])
    expect(chatCsatInvitation({...invitation,...changed})).toBeUndefined();
