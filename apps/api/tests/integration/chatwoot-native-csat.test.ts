@@ -7,6 +7,7 @@ import {createChatwootWorker} from '../../src/modules/integrations/chatwoot-work
 import {probeRequiredRuntimeSchema} from '../../src/db/runtime-schema.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-cycle-fence.js';
+import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -49,6 +50,25 @@ describe('native CSAT durable transport without attendance control',()=>{
     await db.transact(t.org,tx=>recordChatwootAttendanceEvent(tx,t.scope,{event:'conversation_updated',id:51,account:{id:7},inbox_id:9,status:'resolved',updated_at:101,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}}));
     expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
   }
+  it('keeps a score in its closed physical cycle once without starting another attendance',async()=>{
+    const t=await fixture();await closePhysicalCycle(t);
+    const previous=process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;
+    process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS=t.integration;
+    try{
+      await t.record({...t.invitation,content_attributes:{branef_csat_chat:true,branef_protocol:'JRC-51-70',branef_attendance_id:4}});
+      await t.worker.runOnce(t.org);
+      await db.database.pool.query("update messaging_messages set state='SENT' where organization_id=$1 and direction='OUTGOING'",[t.org]);
+      const contact=(await db.database.pool.query('select contact_id from messaging_conversations where id=$1',[t.conversation])).rows[0].contact_id;
+      const input={organizationId:t.org,channelId:t.channel,contactId:contact,providerMessageId:'synthetic-rating',
+        content:{type:'TEXT',text:'5'},occurredAt:new Date()};
+      const found=await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,input));
+      expect(found).toBe(t.conversation);
+      expect(await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,input))).toBe(t.conversation);
+      expect(await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,{...input,providerMessageId:'synthetic-next',content:{type:'TEXT',text:'oi'}}))).toBeUndefined();
+      expect((await db.database.pool.query('select count(*) from messaging_conversations where organization_id=$1',[t.org])).rows[0].count).toBe('1');
+      expect((await db.database.pool.query('select count(*) from messaging_bot_jobs where organization_id=$1',[t.org])).rows[0].count).toBe('0');
+    }finally{if(previous===undefined)delete process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;else process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS=previous;}
+  });
   it.each([false,true])('delivers one delayed survey after physical closure without changing either cycle (replacement=%s)',async replacement=>{
     const t=await fixture();await closePhysicalCycle(t);
     if(replacement){
