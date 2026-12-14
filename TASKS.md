@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Importação assistida de mapas R2 — 14/12/2026
+
+- [x] Ler o mapa por diagrama, isolar conteúdo executável e sinalizar saídas sem correspondência. Evidência em docs/ligo/CONTINUIDADE.md e testes de conversão e prévia.
+- [ ] Homologar criação e reabertura em banco de teste, isolamento de empresas e ligação de subfluxos. Nenhuma publicação autorizada.
+
 ## Nome de anexos redirecionados — 30/11/2026
 
 - [x] Reproduzir com PDF sintético a substituição do nome pela chave do objeto S3. O cliente Chatwoot passa a preservar o nome da URL canônica do anexo. A regressão verifica nome, extensão, MIME e bytes em `apps/api/tests/unit/media-integration.test.ts`.

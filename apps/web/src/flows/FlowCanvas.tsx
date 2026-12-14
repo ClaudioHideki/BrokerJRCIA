@@ -1,3 +1,4 @@
+import { mapMenuEdge } from '../automations/ligo.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AUTOMATION_NODE_CATALOG_V1, FLOW_NODE_CATALOG, automationNodePorts, type FlowGraph, type FlowNode } from '@jrc/contracts';
 import { MenuEditor } from '../automations/node-editors/MenuEditor.js';
@@ -163,6 +164,19 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
    {node.type.startsWith('ai-')&&(aiContext?<AiNodeEditor key={aiContext.organizationId+':'+node.id} node={node} editable={editable} {...aiContext} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para selecionar uma credencial e modelo pelo nome.</p>)}
    {node.type==='unsupported'&&<p role="note">{node.data.sourceType==='IMPORT_REVIEW_REQUIRED'?'Revise todos os campos, expressões, credenciais e caminhos importados. Depois remova este aviso, salve, valide e teste antes de publicar.':'Este bloco importado precisa ser substituído por um bloco JRC. O rascunho pode ser salvo; a publicação fica bloqueada até a adaptação.'}</p>}
    {node.type==='handoff'&&(handoffContext?<HandoffEditor key={handoffContext.organizationId+':'+node.id} node={node} editable={editable} client={handoffContext.client} organizationId={handoffContext.organizationId} onChange={next=>patch({data:next})}/>:<p>Configure o destino humano no editor de Automações para obter uma transferência confirmada.</p>)}
+   {graph.edges.filter(edge=>edge.source===node.id&&/^review-\d+$/.test(edge.port)).map(edge=>
+     <div key={edge.id}>Ligação sem opção confirmada → {graph.nodes.find(n=>n.id===edge.target)?.label}
+       {node.type==='menu'&&<label>Associar à opção
+         <select value="" disabled={!editable} onChange={event=>emitGraph(mapMenuEdge(graph,edge.id,event.target.value))}>
+           <option value="">Selecione a saída</option>
+           {ports(node).filter(port=>port.startsWith('option-')&&!graph.edges.some(e=>e.source===node.id&&e.port===port))
+             .map(port=><option key={port} value={port}>{portName(port,node)}</option>)}
+         </select>
+       </label>}
+       <button type="button" disabled={!editable} onClick={()=>emitGraph({...graph,edges:graph.edges.filter(e=>e.id!==edge.id)})}>
+         Remover referência
+       </button>
+     </div>)}
    <h4>Próximos passos</h4>{ports(node).map(port=><label key={port}>{portName(port,node)}<select aria-label={'Destino '+portName(port,node)} value={graph.edges.find(e=>e.source===node.id&&e.port===port)?.target??''} onChange={e=>connect(node.id,port,e.target.value)}><option value="">Sem conexão</option>{graph.nodes.filter(n=>n.id!==node.id&&n.type!=='start').map(n=><option key={n.id} value={n.id}>{n.label}</option>)}</select></label>)}
    <p className="flows-help">Use {'{{message}}'} ou uma variável definida no fluxo, como {'{{nome}}'}.</p>
    {node.type!=='start'&&<button type="button" className="flows-delete" onClick={()=>removeNode(node.id)}>Remover bloco</button>}
