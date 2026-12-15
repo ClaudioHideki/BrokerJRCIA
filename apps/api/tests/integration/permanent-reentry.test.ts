@@ -1,0 +1,48 @@
+import {it} from 'vitest';
+import assert from 'node:assert/strict';
+import {createIsolatedPostgresDatabase,requireTestDatabaseAdminUrl} from './helpers/postgres.js';
+import {rotate} from '../../src/modules/integrations/permanent-reentry.js';
+import type {TenantTransaction} from '../../src/db/tenant-transaction.js';
+
+it('requires an authenticated resolved predecessor and consumes its current route once', async()=>{
+  const isolated=await createIsolatedPostgresDatabase(requireTestDatabaseAdminUrl());
+  const db=await isolated.pool.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query(`
+create table messaging_conversations(organization_id text,id text,channel_id text,contact_id text,remote_conversation_key text unique,mode text,recipient_kind text);
+create table chatwoot_conversations(organization_id text,integration_id text,conversation_id text,contact_id bigint,source_id text,remote_conversation_id bigint,unique(organization_id,integration_id,remote_conversation_id),unique(organization_id,integration_id,conversation_id));
+create table chatwoot_attendance_controls(organization_id text,channel_id text,conversation_id text,integration_id text,remote_conversation_id bigint unique,account_id bigint,inbox_id bigint,destination_revision int,last_observation_id text,observed_remote_updated_at float8);
+create table chatwoot_attendance_observations(organization_id text,id text,conversation_id text,channel_id text,integration_id text,account_id bigint,inbox_id bigint,destination_revision int,credential_revision int,remote_conversation_id bigint,disposition text,event jsonb);
+create table messaging_messages(organization_id text,id text,conversation_id text,direction text,state text);
+create table integration_jobs(organization_id text,integration_id text,message_id text,status text);
+create table chatwoot_mirror_attempts(organization_id text,conversation_id text,state text);
+create table integration_audit(organization_id text,resource_id text,action text,reason text);
+insert into messaging_conversations values ('o','old','c','person','chatwoot-cycle:i:42','HUMAN','INDIVIDUAL'),('o','new','c','person',null,'BOT','INDIVIDUAL');
+insert into chatwoot_conversations values ('o','i','old',7,'src',42);
+insert into chatwoot_attendance_controls values ('o','c','old','i',42,3,13,1,'event',100);
+insert into chatwoot_attendance_observations values ('o','event','old','c','i',3,13,1,2,42,'APPLIED','{"kind":"CONVERSATION_CONTROL","status":"resolved","remoteUpdatedAt":100}');
+`);
+    const scope={organizationId:'o',channelId:'c',integrationId:'i',accountId:3,inboxId:13,destinationRevision:1,credentialRevision:2};
+    const run=(s=scope,src='src')=>rotate(db as unknown as TenantTransaction,s,'new',42,7,src);
+    const owner=async()=> (await db.query('select conversation_id from chatwoot_conversations')).rows[0]!.conversation_id;
+    await run(scope,'other');await run({...scope,credentialRevision:1});
+    await db.query("insert into chatwoot_mirror_attempts values ('o','old','UNKNOWN')");
+    await run();assert.equal(await owner(),'old');
+    await db.query("update chatwoot_mirror_attempts set state='CONFIRMED'");
+    await db.query('SAVEPOINT manual');
+    await db.query("update chatwoot_attendance_controls set last_observation_id='reopened',observed_remote_updated_at=102");
+    await run();assert.equal(await owner(),'old');
+    await rotate(db as unknown as TenantTransaction,scope,'new',42,7,'src',true);
+    assert.equal(await owner(),'new');
+    await db.query('ROLLBACK TO SAVEPOINT manual');
+    await run();await run();assert.equal(await owner(),'new');
+    assert.equal((await db.query('select * from integration_audit')).rows.length,1);
+    assert.equal((await db.query('select remote_conversation_id from chatwoot_attendance_controls')).rows[0]!.remote_conversation_id,null);
+
+  } finally {
+    await db.query('ROLLBACK');
+    db.release();
+    await isolated.dispose();
+  }
+});

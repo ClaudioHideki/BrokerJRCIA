@@ -100,3 +100,6 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - Candidate: explicit per-conversation recovery using a published opted-in graph, followed by a proof-bound owner transition. UNKNOWN is preserved and no remote POST is replayed.
 - Unit gates: 67 tests passed. PostgreSQL regression reproduced the blocked upgrade; fixed regression, CI, image and deployment pending.
 - Production category for unattended URA remains pending Branef administrator; no replacement category or ID invented.
+
+## Reentrada de conversa permanente
+Na inicialização, o worker tenta cadastrar o mesmo destino remoto de um ciclo encerrado. A verificação de escopo e transição única está documentada na ADR 0009 e nos testes permanent-reentry. Base exclusiva do worker padrão 1c59153. A primeira regressão do código em outra base foi aprovada em 49619649316, sem substituir o teste desta revisão. CI desta base, imagem, implantação e aceite físico pendentes.
