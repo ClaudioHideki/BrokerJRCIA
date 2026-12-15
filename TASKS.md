@@ -140,3 +140,7 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 
 - [x] Testar as três demonstrações, revisões concorrentes e isolamento por empresa na VM. Ver docs/ligo/CONTINUIDADE.md.
 - [ ] Conferir CI, imagens assinadas e digests na VM antes da homologação física. Produção permanece fora do escopo.
+
+### Flow · revisão de 15/12/2026
+- [x] Validar enquadramento responsivo, índice por assunto, navegação à API v2 e proteção de alterações locais no laboratório isolado. Evidência em JRC-251 e JRC-252.
+- [ ] Conferir a instalação da revisão e o aceite visual pelo operador do Grupo JRC LAB, sem associar números reais.

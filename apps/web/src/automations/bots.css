@@ -567,3 +567,29 @@
 .bot-create .review-plan li { margin-bottom: 6px; }
 .bot-create .review-plan ol { padding-left: 20px; }
 .bot-create .review-plan input[type=file] { max-width: 100%; min-width: 0; }
+
+.bot-draft-nav {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bot-line);
+  color: var(--bot-ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.bot-draft-nav a, .bot-draft-nav summary {
+  color: var(--bot-blue);
+  padding: 8px 4px;
+  cursor: pointer;
+}
+.bot-draft-nav details {
+  background: var(--bot-soft);
+  padding: 4px 10px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.bot-draft-nav details > :not(summary) { display: block; padding: 8px 12px; }
+.bot-draft-nav small { color: #496278; }
+.bot-draft-nav summary { font-weight: 600; }
+.bot-draft-nav :is(summary,a):focus-visible { outline: 2px solid var(--bot-blue); }

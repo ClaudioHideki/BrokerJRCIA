@@ -116,3 +116,9 @@ Foram classificados 48 cartões de API e 107 de script e verificadas nove condi�
 Inspeção adicional de seis telas principais e 29 grupos, incluindo grupos aninhados, para localizar os tipos ainda sem painel. Os 35 diagramas adicionais não forneceram novos tipos de chatbot. Não somar estes diagramas aos 17 mapas privados nem aos 35 diagramas do kit. A paleta oferecia arrastar o bloco e o histórico oferecia restauração. Nenhuma dessas ações foi acionada. A contagem permanece em 17 de 82. É necessário um exemplo existente ou ambiente de edição isolado para os 65 restantes.
 
 O painel Formulário apresenta perguntas expansíveis, variável, validação, mensagem de falha e número de tentativas. Nas consultas, a primeira OS e a repetição têm limites diferentes. Os quatro formulários do Samaritano e os dez da HOYA estão descritos em [Contratos e rotas](../CONTRATOS_E_ROTAS.md). Os títulos de contagem da HOYA foram confrontados com o efeito observado de atribuição. Não foram capturadas telas de clientes com dados reais.
+
+## Conferência em 15/12/2026
+
+No bot institucional, o cartão leva ao resumo e às abas Identidade, Canais, Atendimento humano, Comportamento, Integrações, Inteligência artificial, Fraseologia e Forks. O menu de criação oferece Chatbot, Modelos e Por ID. Os painéis de tags e variáveis oferecem pesquisa e criação. Versões anteriores apresenta horários e ação de restaurar. A personalização oferece três estilos de atalho. Nenhuma configuração foi salva na referência.
+
+No Broker, o acesso começa no cartão em Opções → Configurações. O índice usa os blocos do próprio rascunho para abrir o inspetor. A configuração de canais Meta é da empresa. A versão em atendimento fica separada do rascunho. O histórico permite comparar versões e copiar para rascunho antes de publicar. A presença de grupos de variáveis ou subfluxos não comprova paridade das bibliotecas globais ou de forks.

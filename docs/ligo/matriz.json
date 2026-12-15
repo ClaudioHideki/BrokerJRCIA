@@ -5907,5 +5907,57 @@
     "owner": null,
     "visual": "Prévia de perguntas no Flow",
     "worker": "Sem fila neste teste"
+  },
+  {
+    "id": "JRC-251",
+    "module": "Bots",
+    "category": "Editor",
+    "name": "Enquadramento do editor",
+    "description": "Enquadrar 150 blocos após redimensionar sem gravar coordenadas",
+    "source": "Revisão visual de 15/12/2026",
+    "expected": "Enquadrar 150 blocos após redimensionar sem gravar coordenadas",
+    "candidate": "FlowCanvas",
+    "frontend": "apps/web/src/flows/FlowCanvas.tsx",
+    "backend": "apps/api/src/modules/automations/service.ts",
+    "endpoint": "GET /v1/automations/:id",
+    "tables": [
+      "automation_definitions"
+    ],
+    "dependencies": "Sessão da empresa e rascunho acessível",
+    "status": "TESTADO",
+    "priority": "P0",
+    "tests": "Enquadrar 150 blocos após redimensionar sem gravar coordenadas",
+    "evidence": "apps/web/tests/e2e/automation-editor.spec.ts",
+    "pending": "Aceite do operador na VM com a revisão instalada",
+    "acceptance": "Enquadrar 150 blocos após redimensionar sem gravar coordenadas",
+    "owner": null,
+    "visual": "Enquadramento do editor",
+    "worker": "Navegação local sem envio"
+  },
+  {
+    "id": "JRC-252",
+    "module": "Bots",
+    "category": "Editor",
+    "name": "Configurações por assunto",
+    "description": "Abrir a consulta API v2 pelo cartão do bot sem alterar o rascunho. Impedir navegação com identidade pendente",
+    "source": "Revisão visual de 15/12/2026",
+    "expected": "Abrir a consulta API v2 pelo cartão do bot sem alterar o rascunho. Impedir navegação com identidade pendente",
+    "candidate": "BotDraftNavigation",
+    "frontend": "apps/web/src/automations/BotDraftNavigation.tsx",
+    "backend": "apps/api/src/modules/automations/service.ts",
+    "endpoint": "GET /v1/automations/:id",
+    "tables": [
+      "automation_definitions"
+    ],
+    "dependencies": "Sessão da empresa e rascunho acessível",
+    "status": "TESTADO",
+    "priority": "P0",
+    "tests": "Abrir a consulta API v2 pelo cartão do bot sem alterar o rascunho. Impedir navegação com identidade pendente",
+    "evidence": "apps/web/tests/e2e/bot-workspace.spec.ts",
+    "pending": "Aceite do operador na VM com a revisão instalada",
+    "acceptance": "Abrir a consulta API v2 pelo cartão do bot sem alterar o rascunho. Impedir navegação com identidade pendente",
+    "owner": null,
+    "visual": "Configurações por assunto",
+    "worker": "Navegação local sem envio"
   }
 ]

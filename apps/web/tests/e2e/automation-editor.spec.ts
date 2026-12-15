@@ -114,6 +114,19 @@ test('150-block draft remains intact while navigating the editor and editing one
   await page.getByRole('button',{name:'Aumentar zoom'}).click();
   await expect(canvas).not.toHaveAttribute('style',initial!);
   await page.getByRole('region',{name:'Canvas do flow',exact:true}).getByRole('button',{name:'Visão geral',exact:true}).click();
+  const framed=()=>page.locator('.flows-canvas-scroll').evaluate(view=>{
+    const area=view.getBoundingClientRect();
+    return Array.from(view.querySelectorAll('.flow-node')).filter(card=>{
+      const rect=card.getBoundingClientRect();
+      return rect.left>=area.left && rect.top>=area.top && rect.right<=area.right && rect.bottom<=area.bottom;
+    }).length;
+  });
+  await expect.poll(framed).toBe(150);
+  const size=page.viewportSize()!;
+  await page.setViewportSize({width:isMobile?340:1024,height:size.height});
+  await expect.poll(framed).toBe(150);
+  await page.setViewportSize(size);
+  await expect.poll(framed).toBe(150);
   await page.getByRole('button',{name:'Localizar início'}).click();
   await expect(page.getByRole('button',{name:'Configurar Mensagem recebida'}).locator('..')).toHaveClass(/flow-node--selected/);
   await expect(page.getByRole('button',{name:'Salvar',exact:true})).toBeDisabled();

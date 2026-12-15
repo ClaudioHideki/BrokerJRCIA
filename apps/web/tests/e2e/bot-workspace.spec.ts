@@ -91,7 +91,9 @@ test("creates, finds and configures a draft bot without activating a channel", a
   await options.click();
   await card.getByRole("button", { name: "Configurações" }).click();
   const dialog = page.getByRole("dialog", { name: "Configurações do bot" });
+  await expect(dialog.getByRole("link", { name: "Caixas e números da Meta" })).toHaveAttribute("href", "/channels/meta/connect");
   await dialog.getByLabel("Nome do bot").fill(label + " atualizado");
+  await expect(dialog.getByRole("link")).toHaveCount(0);
   await dialog.getByLabel("Nome do bot").blur();
   await expect(
     dialog.getByRole("textbox", { name: "Descrição do bot", exact: true }),
@@ -177,4 +179,13 @@ test("API v2 and AI draft with Flow dashboard",async({page,isMobile})=>{
  await expect(overview.getByText('Números da Meta')).toHaveAttribute('href','/channels/meta/connect')
  await expect(overview.getByText('Relatório de execuções')).toHaveAttribute('href','/automation-executions')
  if(process.env.JRC_VISUAL_DIR)await overview.screenshot({path:join(process.env.JRC_VISUAL_DIR,isMobile?'overview-mobile.png':'overview.png')})
+ const card=page.getByRole('article').filter({hasText:title})
+ await card.getByRole('button',{name:'Opções'}).click()
+ await card.getByRole('button',{name:'Configurações'}).click()
+ const nav=page.getByRole('navigation',{name:'Configuração do fluxo'})
+ await nav.getByText('Integrações',{exact:true}).click()
+ await nav.getByRole('link',{name:'Consultar API v2'}).click()
+ await expect(page.getByLabel('Nome do bloco')).toHaveValue('Consultar API v2')
+ await expect(page.getByLabel('Método HTTP')).toHaveValue('POST')
+ await expect(page.getByRole('button',{name:'Salvar',exact:true})).toBeDisabled()
 })

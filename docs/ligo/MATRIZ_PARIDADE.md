@@ -256,3 +256,5 @@ Cada linha mede um cenário. A presença de um candidato não confirma equivalê
 | JRC-248 | Bots | Editor | Ensaio de consulta a partir da coleta | engine | TESTADO | Validar captura, máscara ou telefone, tentativas e resposta nas quatro modalidades |
 | JRC-249 | Bots | Editor | Filtro de contratos por diagrama | review | TESTADO | Filtrar APIs e scripts mantendo o escopo das adaptações |
 | JRC-250 | Bots | Editor | Prévia de perguntas no Flow | service | TESTADO | Inspecionar perguntas e reabrir o ensaio em desktop e celular |
+| JRC-251 | Bots | Editor | Enquadramento do editor | FlowCanvas | TESTADO | Enquadrar 150 blocos após redimensionar sem gravar coordenadas |
+| JRC-252 | Bots | Editor | Configurações por assunto | BotDraftNavigation | TESTADO | Abrir a consulta API v2 pelo cartão do bot sem alterar o rascunho. Impedir navegação com identidade pendente |

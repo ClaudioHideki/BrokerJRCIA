@@ -42,25 +42,52 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
  const scrollRef=useRef<HTMLDivElement>(null);
  const graphBounds=()=>({x:60-Math.min(...graph.nodes.map(n=>n.position.x),0),y:80-Math.min(...graph.nodes.map(n=>n.position.y),0)});
  const [offset,setOffset]=useState(graphBounds);
+ const autoFrame=useRef<'initial'|'overview'|null>('initial');
+ const minimumZoom=useRef(.02);
  function fit(initial=false){
-  const x=60-Math.min(...graph.nodes.map(n=>n.position.x),0),y=80-Math.min(...graph.nodes.map(n=>n.position.y),0);
-  const width=Math.max(400,...graph.nodes.map(n=>n.position.x+x+280));
-  const height=Math.max(300,...graph.nodes.map(n=>n.position.y+y+360));
   const viewport=scrollRef.current;
-  const fitted=Math.max(.02,Math.min(1,(viewport?.clientWidth||800)/width,(viewport?.clientHeight||600)/height));
-  const nextZoom=initial?Math.max(.25,fitted):fitted;
-  const first=graph.nodes[0];
-  setOffset({x,y});updateView(nextZoom,initial&&fitted<.25&&first?{x:(viewport?.clientWidth||800)/2-(first.position.x+x+110)*nextZoom,y:(viewport?.clientHeight||600)/2-(first.position.y+y+70)*nextZoom}:{x:0,y:0});
-  if(viewport){viewport.scrollLeft=0;viewport.scrollTop=0;}
+  if(!viewport)return;
+  const nodes=graph.nodes;
+  const {x,y}=graphBounds();
+  const cards=viewport.querySelectorAll<HTMLElement>('.flow-node');
+  const left=nodes.length?Math.min(...nodes.map(n=>n.position.x)):0;
+  const top=nodes.length?Math.min(...nodes.map(n=>n.position.y)):0;
+  const right=Math.max(left+220,...nodes.map(n=>n.position.x+220));
+  const bottom=Math.max(top+106,...nodes.map((n,i)=>n.position.y+(cards[i]?.offsetHeight||140)));
+  const width=viewport.clientWidth||800,height=viewport.clientHeight||600;
+  const tools=viewport.previousElementSibling;
+  const inset=tools instanceof HTMLElement&&getComputedStyle(tools).position==='absolute'?tools.offsetHeight+16:0;
+  const fitted=Math.min(1,Math.max(1,width-32)/(right-left),Math.max(1,height-inset-32)/(bottom-top));
+  minimumZoom.current=Math.min(.02,fitted);
+  // At very small scales start on the entry card. Overview always shows the full graph.
+  const entry=initial&&fitted<.1?(nodes.find(n=>n.type==='start')??nodes[0]):undefined;
+  const scale=entry ? .25 : fitted;
+  const cx=entry?entry.position.x+110:(left+right)/2;
+  const cy=entry?entry.position.y+70:(top+bottom)/2;
+  autoFrame.current=initial?'initial':'overview';
+  setOffset({x,y});
+  updateView(scale,{x:width/2-(cx+x)*scale,y:(height+inset)/2-(cy+y)*scale});
+  viewport.scrollLeft=0;viewport.scrollTop=0;
  }
- // Imported coordinates can be negative or far from the origin. The viewport must not mutate the saved graph.
- useLayoutEffect(()=>{fit(true);},[]);
+ // Resize only an automatic view. Keep manual zoom, panning and selection intact.
+ const fitRef=useRef(fit);
+ useLayoutEffect(()=>{fitRef.current=fit;});
+ useLayoutEffect(()=>{
+  fitRef.current(true);
+  const viewport=scrollRef.current;
+  if(!viewport||typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(()=>{
+   if(autoFrame.current&&viewport.clientWidth&&viewport.clientHeight)fitRef.current(autoFrame.current==='initial');
+  });
+  observer.observe(viewport);
+  return ()=>observer.disconnect();
+ },[]);
  function zoomAt(next:number,x:number,y:number){
-  const current=view.current;const bounded=Math.max(.02,Math.min(2,next));const ratio=bounded/current.zoom;
+  autoFrame.current=null;const current=view.current;const bounded=Math.max(minimumZoom.current,Math.min(2,next));const ratio=bounded/current.zoom;
   updateView(bounded,{x:x-(x-current.pan.x)*ratio,y:y-(y-current.pan.y)*ratio});
  }
  function toolbarZoom(factor:number){const viewport=scrollRef.current;zoomAt(view.current.zoom*factor,(viewport?.clientWidth||800)/2,(viewport?.clientHeight||600)/2);}
- function focusNode(id:string){const current=graph.nodes.find(n=>n.id===id);if(!current)return;setSelected(id);const viewport=scrollRef.current;updateView(1,{x:(viewport?.clientWidth||800)/2-(current.position.x+offset.x+110),y:(viewport?.clientHeight||600)/2-(current.position.y+offset.y+70)});}
+ function focusNode(id:string){const current=graph.nodes.find(n=>n.id===id);if(!current)return;autoFrame.current=null;setSelected(id);const viewport=scrollRef.current;updateView(1,{x:(viewport?.clientWidth||800)/2-(current.position.x+offset.x+110),y:(viewport?.clientHeight||600)/2-(current.position.y+offset.y+70)});}
  useLayoutEffect(()=>{if(focusRequest)focusNode(focusRequest.nodeId);},[focusRequest]);
  function removeNode(id:string){const target=graph.nodes.find(entry=>entry.id===id);if(!editable||!target||target.type==='start')return;const connected=graph.edges.filter(edge=>edge.source===id||edge.target===id).length;if(connected&&!window.confirm('Remover “'+target.label+'” e suas '+connected+' conexões? Você poderá desfazer esta alteração.'))return;emitGraph({...graph,nodes:graph.nodes.filter(entry=>entry.id!==id),edges:graph.edges.filter(edge=>edge.source!==id&&edge.target!==id)});setSelected(graph.nodes.find(entry=>entry.type==='start')?.id??'');setConnecting(null);}
  function centerSelection(){focusNode(graph.nodes.find(n=>n.id===selected)?.id??graph.nodes[0]?.id??'');}
@@ -131,9 +158,9 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
    <small>Arraste os blocos. Clique em uma saída e depois no bloco de destino, ou use “Próximos passos”.</small>
   </aside>
   <section className="flows-canvas-wrap" aria-label="Canvas do flow">
-   <div className="flows-canvas-tools"><button type="button" onClick={()=>toolbarZoom(1/1.2)} aria-label="Diminuir zoom">−</button><span>{Math.round(zoom*100)}%</span><button type="button" onClick={()=>toolbarZoom(1.2)} aria-label="Aumentar zoom">+</button><button type="button" onClick={()=>fit()}>Visão geral</button><button type="button" aria-label="Centralizar seleção em 100%" onClick={centerSelection}>100%</button><button type="button" onClick={()=>focusNode(graph.nodes.find(n=>n.type==='start')?.id??'')} aria-label="Localizar início">Início</button><button type="button" disabled={!errorNodeIds.some(id=>graph.nodes.some(n=>n.id===id))} onClick={()=>focusNode(errorNodeIds.find(id=>graph.nodes.some(n=>n.id===id))??'')} aria-label="Localizar bloco com erro">Erro</button><button type="button" disabled={!editable||history.current.index===0} onClick={()=>stepHistory(-1)} aria-label="Desfazer">↶</button><button type="button" disabled={!editable||history.current.index>=history.current.items.length-1} onClick={()=>stepHistory(1)} aria-label="Refazer">↷</button><button type="button" disabled={!editable||!node||node.type==='start'||graph.nodes.length>=150} onClick={duplicate} aria-label="Duplicar bloco selecionado">Duplicar</button>{connecting&&<button type="button" onClick={()=>setConnecting(null)}>Cancelar conexão</button>}</div>
+   <div className="flows-canvas-tools"><button type="button" onClick={()=>toolbarZoom(1/1.2)} aria-label="Diminuir zoom">−</button><span>{zoom<.01?'<1':Math.round(zoom*100)}%</span><button type="button" onClick={()=>toolbarZoom(1.2)} aria-label="Aumentar zoom">+</button><button type="button" onClick={()=>fit()}>Visão geral</button><button type="button" aria-label="Centralizar seleção em 100%" onClick={centerSelection}>100%</button><button type="button" onClick={()=>focusNode(graph.nodes.find(n=>n.type==='start')?.id??'')} aria-label="Localizar início">Início</button><button type="button" disabled={!errorNodeIds.some(id=>graph.nodes.some(n=>n.id===id))} onClick={()=>focusNode(errorNodeIds.find(id=>graph.nodes.some(n=>n.id===id))??'')} aria-label="Localizar bloco com erro">Erro</button><button type="button" disabled={!editable||history.current.index===0} onClick={()=>stepHistory(-1)} aria-label="Desfazer">↶</button><button type="button" disabled={!editable||history.current.index>=history.current.items.length-1} onClick={()=>stepHistory(1)} aria-label="Refazer">↷</button><button type="button" disabled={!editable||!node||node.type==='start'||graph.nodes.length>=150} onClick={duplicate} aria-label="Duplicar bloco selecionado">Duplicar</button>{connecting&&<button type="button" onClick={()=>setConnecting(null)}>Cancelar conexão</button>}</div>
    <div ref={scrollRef} className="flows-canvas-scroll" style={{overflow:'hidden',touchAction:'none',cursor:'grab'}}
-    onPointerDown={event=>{if(event.button!==0||(event.target as Element).closest('.flow-node'))return;event.preventDefault();panning.current={x:event.clientX,y:event.clientY,origin:view.current.pan};event.currentTarget.setPointerCapture(event.pointerId);}}
+    onPointerDown={event=>{if(event.button!==0||(event.target as Element).closest('.flow-node'))return;event.preventDefault();autoFrame.current=null;panning.current={x:event.clientX,y:event.clientY,origin:view.current.pan};event.currentTarget.setPointerCapture(event.pointerId);}}
     onPointerMove={event=>{const active=panning.current;if(active)updateView(view.current.zoom,{x:active.origin.x+event.clientX-active.x,y:active.origin.y+event.clientY-active.y});}}
     onPointerUp={event=>{if(panning.current){panning.current=null;event.currentTarget.releasePointerCapture(event.pointerId);}}}
     onPointerCancel={()=>{panning.current=null;}} onLostPointerCapture={()=>{panning.current=null;}}
@@ -162,7 +189,7 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
      </div>
     </div>
    </div>
-   <p className="flows-canvas-hint" aria-live="polite">{connecting?'Selecione o bloco de destino para esta saída.':'Arraste o fundo para navegar e use a roda do mouse para zoom. Use 100% para centralizar o bloco selecionado.'}</p>
+   <p className="flows-canvas-hint" aria-live="polite">{connecting?'Selecione o bloco de destino para esta saída.':'Arraste o fundo para navegar. Use + e − para ajustar o zoom ou 100% para centralizar a seleção.'}</p>
   </section>
   <aside className="flows-inspector"><h3>Configurar bloco</h3>{node?<fieldset disabled={!editable}>
    <label>Nome do bloco<input value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>

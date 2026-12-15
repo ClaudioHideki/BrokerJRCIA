@@ -1,3 +1,4 @@
+import { BotDraftNavigation } from "./BotDraftNavigation.js";
 import { BotDescription } from "./BotDescription.js";
 import { useEffect, useRef, useState } from "react";
 import type { AutomationDefinitionV1 } from "@jrc/contracts";
@@ -6,11 +7,13 @@ import { saveAutomation } from "./api.js";
 
 export function BotSettings({
   item,
+  suffix,
   client,
   close,
   saved,
 }: {
   item: AutomationDefinitionV1;
+  suffix: string;
   client: ApiClient;
   close: () => void;
   saved: (result: AutomationDefinitionV1) => void;
@@ -108,6 +111,8 @@ export function BotSettings({
           </button>
         </footer>
       </form>
+      <BotDraftNavigation botId={item.id} nodes={item.draft.graph.nodes}
+        suffix={suffix} locked={busy || !unchanged} />
     </dialog>
   );
 }
