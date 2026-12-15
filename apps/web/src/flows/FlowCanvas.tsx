@@ -180,7 +180,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
         const a=graph.nodes.find(n=>n.id===edge.source),b=graph.nodes.find(n=>n.id===edge.target);
         if(!a||!b)return null;
         const x=a.position.x+offset.x+220,y=a.position.y+offset.y+72+Math.max(0,ports(a).indexOf(edge.port))*25,bx=b.position.x+offset.x,by=b.position.y+offset.y+45;
-        return <path key={edge.id} data-active={studio&&(edge.source===selected||edge.target===selected)?'yes':undefined} d={'M '+x+' '+y+' C '+(x+70)+' '+y+', '+(bx-70)+' '+by+', '+bx+' '+by}><title>{a.label+' → '+b.label}</title></path>;
+        return <path key={edge.id} data-review={studio&&edge.port.startsWith('review-')?'yes':undefined} data-active={studio&&(edge.source===selected||edge.target===selected)?'yes':undefined} d={'M '+x+' '+y+' C '+(x+70)+' '+y+', '+(bx-70)+' '+by+', '+bx+' '+by}><title>{a.label+' → '+b.label}</title></path>;
        })}
       </svg>
       {graph.nodes.map(n=><div key={n.id} className={'flow-node '+(selected===n.id?'flow-node--selected ':'')+(errorNodeIds.includes(n.id)?'flow-node--error ':'')+(!catalog.some(c=>c.type===n.type)?'flow-node--unsupported':'')} data-kind={String(n.data.sourceType??n.type)} style={{left:n.position.x+offset.x,top:n.position.y+offset.y}}>
@@ -198,7 +198,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
      </div>
     </div>
    </div>
-   <p className="flows-canvas-hint" aria-live="polite">{studio&&!connecting?graph.nodes.length+' blocos · '+graph.edges.length+' conexões'+(graph.edges.some(e=>e.port.startsWith('review-'))?' · Saídas em revisão':''):connecting?'Selecione o bloco de destino para esta saída.':'Arraste o fundo para navegar. Use + e − para ajustar o zoom ou 100% para centralizar a seleção.'}</p>
+   <p className="flows-canvas-hint" aria-live="polite">{studio&&!connecting?graph.nodes.length+(graph.nodes.length===1?' bloco · ':' blocos · ')+graph.edges.length+(graph.edges.length===1?' conexão':' conexões')+(graph.edges.some(e=>e.port.startsWith('review-'))?' · Saídas em revisão':''):connecting?'Selecione o bloco de destino para esta saída.':'Arraste o fundo para navegar. Use + e − para ajustar o zoom ou 100% para centralizar a seleção.'}</p>
   </section>
   <aside className="flows-inspector">
    {studio&&<button type="button" className="jrc-x" aria-label="Fechar detalhes" onClick={()=>setPanel('')}>×</button>}

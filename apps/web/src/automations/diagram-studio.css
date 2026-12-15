@@ -8,7 +8,7 @@ body:has(.jrc-studio){overflow:hidden}
 }
 .jrc-studio *{box-sizing:border-box}
 .jrc-studio :is(button,a):focus-visible{outline:3px solid #109891;outline-offset:2px}
-.jrc-studio .jrc-top,.jrc-studio .jrc-switch,.jrc-studio .flows-canvas-tools{
+.jrc-studio .jrc-top,.jrc-studio .jrc-switch,.flows-builder.jrc-studio .flows-canvas-tools{
  display:flex;align-items:center;gap:6px;background:white;border:1px solid var(--line);
  box-shadow:0 4px 16px #1836530d;border-radius:14px;padding:5px;z-index:5;
 }
@@ -34,9 +34,9 @@ body:has(.jrc-studio){overflow:hidden}
 }
 .flows-builder.jrc-studio .flows-canvas-scroll{position:absolute;inset:0;width:100%;height:100%;min-height:0;max-height:none;background:transparent}
 .jrc-studio .flows-canvas{background:none}
-.jrc-studio .flows-canvas-tools{position:absolute;top:auto;bottom:16px;left:auto;right:16px;width:max-content;max-width:calc(100% - 32px);flex-wrap:wrap;justify-content:center;gap:1px;z-index:2}
-.jrc-studio .flows-canvas-tools button{padding:5px 9px;min-width:32px}
-.jrc-studio .flows-canvas-tools span{color:#0f625d;font-size:12px;min-width:37px;text-align:center;font-weight:700}
+.flows-builder.jrc-studio .flows-canvas-tools{position:absolute;top:auto;margin:0;bottom:16px;left:auto;right:16px;width:max-content;max-width:calc(100% - 32px);flex-wrap:wrap;justify-content:center;gap:1px;z-index:2}
+.flows-builder.jrc-studio .flows-canvas-tools button{padding:5px 9px;min-width:32px}
+.flows-builder.jrc-studio .flows-canvas-tools span{color:#0f625d;font-size:12px;min-width:37px;text-align:center;font-weight:700}
 .jrc-studio .flows-canvas-hint{position:absolute;left:16px;bottom:16px;z-index:1;border:1px solid var(--line);background:#ffffffef;padding:9px 13px;border-radius:10px;margin:0;color:#3f5771;pointer-events:none;font-size:12px}
 .jrc-studio .flows-wires path{stroke:#93aac3;stroke-width:2.35;fill:none}
 .jrc-studio .flows-wires path[data-active=yes]{stroke:var(--sea);stroke-width:4}
@@ -53,7 +53,7 @@ body:has(.jrc-studio){overflow:hidden}
 .jrc-studio .flow-node-ports:empty{display:none}
 .jrc-studio .flow-node-ports button{opacity:1;color:#3a536f;font-size:12px}
 .jrc-studio .jrc-group{display:block;background:#e2f6f1;margin:8px;padding:7px;border-radius:7px;font-size:13px;text-align:center}
-.jrc-studio .jrc-list,.jrc-studio .flows-palette,.jrc-studio .flows-inspector{
+.jrc-studio .jrc-list,.flows-builder.jrc-studio .flows-palette,.flows-builder.jrc-studio .flows-inspector{
  position:absolute;z-index:6;left:16px;top:calc(var(--rail) + 68px);bottom:15px;margin:0;
  width:min(354px,calc(100% - 32px));height:max-content;max-height:calc(100% - var(--rail) - 84px);
  display:block;overflow:auto;overscroll-behavior:contain;padding:16px;
@@ -87,11 +87,11 @@ body:has(.jrc-studio){overflow:hidden}
  .jrc-top .jrc-state{display:none}
  .jrc-studio .jrc-top .jrc-actions,.jrc-studio .jrc-switch button{padding:5px;font-size:11px;min-height:32px}
  .jrc-studio .jrc-switch{top:calc(var(--rail) + 6px);left:5px;right:5px;gap:0;justify-content:space-between;padding:2px}
- .jrc-studio .flows-canvas-tools{left:5px;right:5px;bottom:6px;width:auto;max-width:none;padding:2px}
- .jrc-studio .flows-canvas-tools button{font-size:11px;padding:4px;min-width:25px}
- .jrc-studio .flows-canvas-tools button:disabled{display:none}
+ .flows-builder.jrc-studio .flows-canvas-tools{left:5px;right:5px;bottom:6px;width:auto;max-width:none;padding:2px}
+ .flows-builder.jrc-studio .flows-canvas-tools button{font-size:11px;padding:4px;min-width:25px}
+ .flows-builder.jrc-studio .flows-canvas-tools button:disabled{display:none}
  .jrc-studio .flows-canvas-hint{top:52px;left:6px;padding:5px 8px;font-size:10px}
- .jrc-studio :is(.flows-inspector,.flows-palette,.jrc-list){top:calc(var(--rail) + 52px);max-height:calc(100% - var(--rail) - 62px);width:calc(100% - 12px);left:6px;padding:12px}
+ .flows-builder.jrc-studio :is(.flows-inspector,.flows-palette,.jrc-list){top:calc(var(--rail) + 52px);max-height:calc(100% - var(--rail) - 62px);width:calc(100% - 12px);left:6px;padding:12px}
 }
 
 .jrc-mini{position:absolute;right:16px;bottom:80px;width:166px;height:112px;padding:5px;background:#ffffffeb;border:1px solid #d2e0ec;border-radius:12px;box-shadow:0 4px 12px #27496912;z-index:2}
@@ -101,3 +101,9 @@ body:has(.jrc-studio){overflow:hidden}
 @media(max-width:760px){.jrc-mini{display:none}}
 
 @media(max-width:800px){.jrc-quick{display:none}}
+
+.jrc-studio .flows-wires path[data-review=yes]{stroke-dasharray:9 5}
+.jrc-studio .flow-node[data-kind="Group"] .flow-node-ports{display:none}
+.jrc-studio .flow-node-ports button:disabled{opacity:1;color:#435f7c}
+.jrc-studio .flows-palette .jrc-x{grid-column:1/-1;justify-self:end}
+.jrc-studio .flows-canvas-tools button:disabled{opacity:.55}

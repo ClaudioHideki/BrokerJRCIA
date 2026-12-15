@@ -254,3 +254,35 @@ test('persists explicitly reviewed menu destinations across reload',async({page}
  await expect(page.getByLabel('Destino Opção 1',{exact:true})).toHaveValue(one)
  await expect(page.getByLabel('Destino Opção 2',{exact:true})).toHaveValue(two)
 })
+
+test("R2 map keeps zoom reachable, opens a child and returns to its parent", async ({page})=>{
+  test.setTimeout(90000);
+  await signIn(page);
+  const id=()=>randomBytes(12).toString("hex"),root=id(),child=id();
+  const raw=[
+    {bot:"Demo",nav:"",nodes:[{id:root,type:"StartPoint",fields:[]},{id:child,type:"Group",fields:[]}],edges:[[id(),"Edge from "+root+" to "+child]]},
+    {bot:"Demo",nav:"Demo / Grupo exemplo",nodes:[{id:child,type:"StartPoint",fields:[]}],edges:[]}
+  ];
+  await page.goto("/automations/new");
+  await page.getByRole("button",{name:"Revisar mapa da Ligo (R2)"}).click();
+  await page.getByLabel("Mapa da Ligo").setInputFiles({name:"mapa.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(raw))});
+  await page.getByText("Importar mapa com títulos e opções",{exact:true}).click();
+  const diagrams=page.getByRole("button",{name:"Diagramas 2",exact:true});
+  await expect(diagrams).toBeVisible();
+  const parent=page.url();
+  for(const size of [{width:1366,height:800},{width:319,height:524}]){
+    await page.setViewportSize(size);
+    const controls=page.getByRole("button",{name:"Visão geral",exact:true});
+    await expect.poll(async()=>{
+      const top=await diagrams.boundingBox(),bottom=await controls.boundingBox();
+      return !!top&&!!bottom&&top.y+top.height<bottom.y&&bottom.y+bottom.height<=size.height;
+    }).toBe(true);
+    await controls.click({timeout:5000});
+  }
+  await diagrams.click();
+  await page.getByRole("link",{name:/↳ .*Grupo exemplo/}).click();
+  await expect(page.getByText("1 bloco · 0 conexões",{exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"Principal",exact:true}).click();
+  await expect(page).toHaveURL(parent);
+  await expect(page.getByRole("link",{name:"Abrir grupo Grupo exemplo",exact:true})).toBeAttached();
+});
