@@ -133,3 +133,13 @@ describe('visual menu configuration', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 });
+
+it('edits answer storage without changing ports and removes the policy on downgrade',()=>{
+ const changed=setup({...node,data:{...node.data,menuConfigVersion:2,maxAttempts:3,errorMessage:'Erro'}})
+ const field=screen.getByLabelText('Armazenar opção escolhida')
+ expect(field).toHaveValue('NUMBER')
+ fireEvent.change(field,{target:{value:'LABEL'}})
+ expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({choiceStorage:'LABEL'}),edges)
+ fireEvent.click(screen.getByLabelText('Mensagem de erro e prazo do menu'))
+ expect(changed.mock.calls.at(-1)![0]).not.toHaveProperty('choiceStorage')
+})

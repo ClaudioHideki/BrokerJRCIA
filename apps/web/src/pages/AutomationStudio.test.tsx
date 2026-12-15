@@ -143,7 +143,7 @@ describe('Automation Studio',()=>{
     render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
     expect(await screen.findByRole('heading',{name:'Atendimento principal'})).toBeVisible();
     expect(screen.getByRole('status')).toHaveTextContent('A execução de bots está pausada pela administração JRC');
-    expect(screen.getByRole('link',{name:'Nova automação'})).toBeVisible();
+    expect(screen.getByRole('link',{name:'Criar bot'})).toBeVisible();
   });
   it('creates drafts while publication is paused and explains the capability separately',async()=>{
     const request=vi.fn(async(path:string)=>path==='/v1/automations/status'?{enabled:false,canRead:true,canEdit:true,canSimulate:true,canPublish:false,reasons:['AUTOMATION_RUNTIME_DISABLED']}:Promise.reject(new Error(path))) as ApiClient['request'];
@@ -219,10 +219,18 @@ describe('Automation Studio',()=>{
       throw new Error(path);
     }) as ApiClient['request'];
     render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
+    const toggle=await screen.findByRole('button',{name:'Opções'});
+    expect(toggle).toHaveAttribute('aria-expanded','false');
+    expect(screen.queryByRole('button',{name:'Arquivar'})).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.keyDown(screen.getByRole('button',{name:'Arquivar'}),{key:'Escape'});
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded','false');
+    fireEvent.click(toggle);
     fireEvent.click(await screen.findByRole('button',{name:'Arquivar'}));
     await waitFor(()=>expect(request).toHaveBeenCalledWith(`/v1/automations/${automationId}/archive`,expect.objectContaining({method:'POST',body:'{"archived":true}'})));
     fireEvent.click(screen.getByLabelText('Mostrar arquivadas'));
-    expect(await screen.findByRole('button',{name:'Restaurar'})).toBeVisible();confirm.mockRestore();
+    fireEvent.click(await screen.findByRole('button',{name:'Opções'}));expect(await screen.findByRole('button',{name:'Restaurar'})).toBeVisible();confirm.mockRestore();
   });
   it('cancels unsaved edits and clears the local recovery copy',async()=>{
     const request=vi.fn(async(path:string)=>path===`/v1/automations/${automationId}`?definition:{data:AUTOMATION_NODE_CATALOG_V1}) as ApiClient['request'];
@@ -235,6 +243,9 @@ describe('Automation Studio',()=>{
     render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
     expect(await screen.findByRole('heading',{name:'Atendimento principal'})).toBeInTheDocument();
     expect(screen.getByRole('link',{name:'Editar'})).toHaveAttribute('href',`/automations/${automationId}/edit`);
+    fireEvent.change(screen.getByLabelText('Buscar bots'),{target:{value:'outra consulta'}});
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Buscando bots');
   });
 
   it('loads later automation pages without duplicating a definition seen in an earlier page',async()=>{
@@ -404,3 +415,14 @@ it.each(['LOCAL_AGENT_UNAVAILABLE','LOCAL_TEAM_EMPTY'])('shows the safe local ta
  render(<SessionProvider client={client(request)}><MemoryRouter initialEntries={['/execution/'+automationId]}><Routes><Route path="/execution/:id" element={<AutomationExecutionDetailPage/>}/></Routes></MemoryRouter></SessionProvider>);
  expect(await screen.findByText(code)).toBeVisible();
 });
+
+it('reopens imported drafts from history within the current organization',async()=>{
+ const request=vi.fn(async(path:string)=>path.endsWith('/status')?{enabled:true,canEdit:true}:path.endsWith('/ligo/history')?{data:[{id:automationId,bot:'a'.repeat(24),group:'b'.repeat(24),name:'Grupo piloto',revision:'r3'}]}:{data:[]}) as ApiClient['request']
+ render(<SessionProvider client={client(request)}><MemoryRouter initialEntries={['/automations/new']}><Routes><Route path="/automations/new" element={<NewAutomationPage/>}/><Route path="/automations/:id/edit" element={<div>Editor aberto</div>}/></Routes></MemoryRouter></SessionProvider>)
+ const review=await screen.findByText('Revisar mapa da Ligo (R2)');
+ await waitFor(()=>expect(review).toBeEnabled());
+ fireEvent.click(review)
+ fireEvent.click(screen.getByRole('button',{name:'Histórico de importações'}))
+ fireEvent.click(await screen.findByRole('link',{name:'Grupo piloto · r3'}))
+ expect(await screen.findByText('Editor aberto')).toBeVisible()
+})

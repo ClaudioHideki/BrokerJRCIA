@@ -10,6 +10,8 @@ import {
 } from '../../src/http/openapi.js';
 
 const EXPECTED_OPERATIONS = [
+  'GET /v1/automations/ligo/history',
+  'POST /v1/automations/ligo/import',
   'GET /v1/guided-setups/availability',
   'GET /v1/guided-setups',
   'POST /v1/guided-setups',
@@ -250,6 +252,7 @@ const EXPECTED_OPERATIONS = [
   'GET /v1/platform/organizations', 'POST /v1/platform/organizations', 'PATCH /v1/platform/organizations/{id}',
   'GET /v1/platform/organizations/{id}/memberships', 'PUT /v1/platform/organizations/{id}/memberships',
   'GET /v1/platform/organizations/{id}/monitor', 'POST /v1/platform/organizations/{id}/support-acknowledgment',
+  'POST /v1/meta-onboarding/inboxes', 'PUT /v1/meta-onboarding/inboxes/{id}/connection',
   'GET /v1/meta-onboarding', 'POST /v1/meta-onboarding/start', 'POST /v1/meta-onboarding/complete',
   'POST /v1/meta-onboarding/{id}/refresh', 'POST /v1/meta-onboarding/{id}/register', 'POST /v1/meta-onboarding/{id}/revoke',
   'GET /v1/organization/operations',

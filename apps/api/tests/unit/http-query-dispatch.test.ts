@@ -33,3 +33,44 @@ describe('bounded HTTP query dispatch through the canonical adapter',()=>{
   expect(result.kind).toBe('UNKNOWN');expect(result).not.toHaveProperty('resumePayload');expect(options.request.mock.calls[0]![0]).toMatchObject({method:'POST',body:'{"name":"original"}'});expect(options.request).toHaveBeenCalledTimes(1);
  });
 });
+
+const write={...config,httpConfigVersion:2,method:'POST',retryAttempts:0,headers:{'accept-language':'pt-BR','x-request-id':'{{ref}}'},bodyJson:'{"value":"{{message}}"}',runtimeStateVersion:2,variables:{ref:'abc',message:'a","other":"x'}};
+it.each(['POST','PUT','PATCH'])('renders JSON as data for %s and never replays ambiguous actions',async method=>{
+ const options=fixture(),dispatcher=createAutomationHttpEffectDispatcher(options)
+ options.request.mockRejectedValueOnce(new AutomationHttpError('AUTOMATION_HTTP_TRANSPORT_FAILED',true))
+ expect((await dispatcher.dispatch(item({...write,method}))).kind).toBe('UNKNOWN')
+ expect(options.request).toHaveBeenCalledTimes(1)
+ const request=options.request.mock.calls[0]![0]
+ expect(request).toMatchObject({method,headers:{'content-type':'application/json','x-request-id':'abc','accept-language':'pt-BR'},retryAttempts:0,redirectLimit:0})
+ expect(JSON.parse(request.body)).toEqual({value:write.variables.message})
+ expect((await dispatcher.dispatch(item({...write,method}))).kind).toBe('SENT')
+})
+it.each([{bodyJson:'{'},{bodyJson:'{"password":"test"}'},{bodyJson:'{"__proto__":true}'},{headers:{authorization:'inline'}},{retryAttempts:1},{variables:{ref:'bad\nheader',message:'x'}},{headers:{host:'other'}}])('blocks unsafe API v2 changes before dispatch %j',async values=>{
+ const options=fixture()
+ expect((await createAutomationHttpEffectDispatcher(options).dispatch(item({...write,...values}))).kind).toBe('FAILED')
+ expect(options.request).not.toHaveBeenCalled()
+})
+
+it('validates the rendered body before resolving any credential for reviewed POSTs',async()=>{
+ const common={codigoCliente:17,telefone:'1100000000'}
+ const calls=[
+ ['RECENT',{...common,opcaoConsulta:1},true],
+ ['OPEN',{...common,opcaoConsulta:2},true],
+ ['BY_ORDER',{...common,opcaoConsulta:3,os:'00012'},true],
+ ['RECENT',{...common,opcaoConsulta:1,os:'12'},false],
+ ['OPEN',{...common,opcaoConsulta:1},false],
+ ['OPEN',{...common,opcaoConsulta:2,codigoCliente:'17'},false],
+ ['BY_ORDER',{...common,opcaoConsulta:3},false],
+ ['DOCUMENT',{cpf:'000.000.000-00'},false],
+ ['DOCUMENT',{cpf:'529.982.247-25',usuario:'teste',TenantId:'demo'},true]
+ ] as const
+ for(const [requestProfile,value,ok] of calls){
+ const options=fixture()
+ const bodyJson=JSON.stringify(Object.fromEntries(Object.keys(value).map(k=>[k,'{{'+k+'}}'])))
+ const result=await createAutomationHttpEffectDispatcher(options).dispatch(item({...write,requestProfile,bodyJson,variables:{...value,ref:'abc'}}))
+ expect(result.kind).toBe(ok?'SENT':'FAILED')
+ expect(options.resolveCredential).toHaveBeenCalledTimes(ok?1:0)
+ expect(options.request).toHaveBeenCalledTimes(ok?1:0)
+ if(ok)expect(JSON.parse(options.request.mock.calls[0]![0].body)).toEqual(value)
+ }
+})

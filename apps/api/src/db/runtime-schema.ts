@@ -18,13 +18,17 @@ import {centralMediaRuntimeSql} from './central-media-runtime-schema.js';
 import {guidedSetupRuntimeSql} from './guided-setup-runtime-schema.js';
 import {boxRoutingRuntimeSql} from './box-routing-runtime-schema.js';
 import {historySyncRuntimeSql} from './history-sync-runtime-schema.js';
-export const RUNTIME_SCHEMA_BASELINE = '0098_human_group_ingress';
+export const RUNTIME_SCHEMA_BASELINE = '0103_meta_flow_waits';
 
 type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean | null }> }>;
 
 // The app role cannot read drizzle.__drizzle_migrations. This is a structural
 // readiness probe, not a migration journal/hash comparison.
 const requiredObjectsSql = `SELECT
+  EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indexrelid=pg_catalog.to_regclass('public.automation_ligo_origin')
+    AND i.indrelid=pg_catalog.to_regclass('public.automation_definitions') AND i.indisunique AND i.indisvalid)
+  AND (SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('public.automation_definitions')
+    AND NOT attisdropped AND attname IN ('ligo_bot','ligo_group','ligo_revision','ligo_hash','description'))=5 AND
   NOT EXISTS(SELECT 1 FROM (VALUES ('whatsapp_group_ingress_policies'),('whatsapp_group_ingress_exclusions')) v(name)
     WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_policy p ON p.polrelid=c.oid
       WHERE c.oid=pg_catalog.to_regclass('public.'||v.name) AND c.relrowsecurity AND c.relforcerowsecurity

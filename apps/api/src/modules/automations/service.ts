@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { AUTOMATION_ORIGIN, AutomationGraphV1Schema, AutomationHandoffConfigSchema, AutomationSubflowCatalogPageSchema, nodeDiagnosticsToStrings, publishedDependencyPolicy, type AutomationGraphV1, type ActionResourceWrite } from '@jrc/contracts';
+import { LigoOriginSchema, type LigoOrigin, AUTOMATION_ORIGIN, AutomationGraphV1Schema, AutomationHandoffConfigSchema, AutomationSubflowCatalogPageSchema, nodeDiagnosticsToStrings, publishedDependencyPolicy, type AutomationGraphV1, type ActionResourceWrite } from '@jrc/contracts';
 import { z } from 'zod';
 import type { OrganizationTransaction, TenantTransaction } from '../../db/tenant-transaction.js';
 import { executeAutomation, validateAutomationGraph } from './engine.js';
@@ -35,7 +35,7 @@ export async function requireAutomationDraftAccess(tx:TenantTransaction,org:stri
  if(!access.moduleEnabled)throw new AutomationError('AUTOMATION_MODULE_DISABLED',403);
 }
 const iso=(value:Date|string)=>value instanceof Date?value.toISOString():value;
-const definition=(row:DefinitionRow):AutomationSummary=>({schemaVersion:1 as const,id:row.id,organizationId:row.organizationId,name:row.name,lifecycleStatus:row.lifecycleStatus,
+const definition=(row:DefinitionRow):AutomationSummary=>({schemaVersion:1 as const,id:row.id,organizationId:row.organizationId,name:row.name,...(row.description?{description:row.description}:{}),lifecycleStatus:row.lifecycleStatus,
   draft:{revision:row.draftRevision,graph:row.draftGraph},activeVersion:row.activeVersion,updatedAt:iso(row.updatedAt)});
 const version=(row:VersionRow)=>({schemaVersion:1 as const,automationId:row.automationId,organizationId:row.organizationId,version:row.version,
   graph:row.graph,checksum:row.checksum,publishedAt:iso(row.publishedAt)});
@@ -107,6 +107,48 @@ export function createAutomationService(options:AutomationServiceOptions){
     };await visit(graph);
     return {async assertCurrent(tx){for(const check of checks)await check.assertCurrent(tx);},async activateProfile(tx){for(const check of checks)await check.activateProfile?.(tx);}};
   };
+  const descriptionSchema=z.string().trim().max(150).optional();
+  type DraftInput={description?:string|undefined;name:string;graph:AutomationGraphV1;ligo?:LigoOrigin|undefined};
+  async function checkOfficialConnections(tx:TenantTransaction,org:string,graph:AutomationGraphV1){
+    const ids=new Set(graph.nodes.filter(n=>n.type==='whatsapp-flow'&&n.data.connectionId).map(n=>String(n.data.connectionId).toLowerCase()));
+    if(!ids.size)return;
+    const rows=await tx.query<{id:string}>(`SELECT m.id FROM meta_connections m
+      JOIN messaging_channels c ON c.organization_id=m.organization_id AND c.id=m.channel_id AND c.provider='META'
+      WHERE m.organization_id=$1 AND m.id=ANY($2::uuid[]) AND m.status IN ('PENDING','READY') FOR SHARE OF m`,[org,[...ids]]);
+    if(rows.rows.length!==ids.size)throw new AutomationError('AUTOMATION_META_CONNECTION_UNAVAILABLE',422);
+  }
+  async function createDraft(tx:TenantTransaction,org:string,input:DraftInput,idempotencyKey?:string){
+      const graph=AutomationGraphV1Schema.parse(input.graph),name=input.name.trim();await checkOfficialConnections(tx,org,graph);if(!name)throw new AutomationError('AUTOMATION_NAME_INVALID',400);
+      const description=descriptionSchema.parse(input.description);
+      const claim=idempotencyKey?await claimIdempotency(tx,{organizationId:org,route:'POST /v1/automations',key:idempotencyKey,
+        requestHash:hashIdempotencyRequest({name,graph,...(input.ligo?{ligo:input.ligo}:{}),...(description?{description}:{})}),expiresAt:new Date(Date.now()+7*24*60*60*1000)}):null;
+      if(claim?.kind==='REPLAY'){
+        const id=z.uuid().safeParse(claim.record.responseMetadata.definitionId);
+        if(claim.record.status!=='COMPLETED'||!id.success)throw new AutomationError('AUTOMATION_CREATE_REPLAY_UNAVAILABLE',503);
+        return definition(await getDefinition(tx,org,id.data));
+      }
+      // A draft is editable work in progress. Semantic validation gates publication and simulation.
+      let existing:DefinitionRow|undefined;
+      const origin=input.ligo && LigoOriginSchema.parse(input.ligo);
+      const digest=origin?hashIdempotencyRequest(graph):null;
+      if(origin){
+        const starts=graph.nodes.filter(node=>node.type==='start');
+        if(starts.length!==1||starts[0]?.id!==origin.group)throw new AutomationError('LIGO_GROUP_INVALID',400);
+        const scope=[org,origin.bot,origin.group,origin.revision];
+        await tx.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(scope)]);
+        const match=(await tx.query<{id:string;ligo_hash:string}>(`select id,ligo_hash from automation_definitions
+          where organization_id=$1 and ligo_bot=$2 and ligo_group=$3 and ligo_revision=$4`,scope)).rows[0];
+        if(match){
+          if(match.ligo_hash!==digest)throw new AutomationError('LIGO_REVISION_CONFLICT',409);
+          existing=await getDefinition(tx,org,match.id);
+        }
+      }
+      const created=existing??await repository.insertDefinition(tx,{org,id:randomUUID(),name,graph,description});
+      if(origin&&!existing)await tx.query(`update automation_definitions set ligo_bot=$3,ligo_group=$4,ligo_revision=$5,ligo_hash=$6
+        where organization_id=$1 and id=$2`,[org,created.id,origin.bot,origin.group,origin.revision,digest]);
+      if(claim?.kind==='CLAIMED')await completeIdempotencyRecord(tx,{organizationId:org,recordId:claim.recordId,status:'COMPLETED',responseMetadata:{definitionId:created.id}});
+      return definition(created);
+  }
   return {
     boxRoutingCatalog:async(org:string,id:string,channel:string,v:number,teamId?:number)=>{
       await options.transact(org,tx=>requireAutomationDraftAccess(tx,org));if(!boxRouting)throw new AutomationError('FLOW_BOX_INTEGRATION_REQUIRED',409);
@@ -139,27 +181,48 @@ export function createAutomationService(options:AutomationServiceOptions){
         return result.data;
       });
     },
-    list:(org:string,input:{pageSize?:number;cursor?:string}={})=>{const pageSize=input.pageSize??200,cursor=input.cursor?readAutomationCursor(input.cursor):undefined;
-      return options.transact(org,async tx=>{const page=await repository.listDefinitions(tx,org,{pageSize,...(cursor?{cursor}:{})});return {data:page.rows.map(definition),nextCursor:page.hasMore?writeAutomationCursor(page.rows.at(-1)!):null};});},
+    list:(org:string,input:{pageSize?:number;cursor?:string;q?:string;status?:'DRAFT'|'PUBLISHED'|'ARCHIVED'}={})=>{const pageSize=input.pageSize??200,cursor=input.cursor?readAutomationCursor(input.cursor):undefined;
+      return options.transact(org,async tx=>{const page=await repository.listDefinitions(tx,org,{pageSize,...(cursor?{cursor}:{}),...(input.q?.trim()?{q:input.q.trim()}:{}),...(input.status?{status:input.status}:{})});return {data:page.rows.map(definition),nextCursor:page.hasMore?writeAutomationCursor(page.rows.at(-1)!):null};});},
     get:(org:string,id:string)=>options.transact(org,async tx=>definition(await getDefinition(tx,org,id))),
-    create:(org:string,input:{name:string;graph:AutomationGraphV1},idempotencyKey?:string)=>{return options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);
-      const graph=AutomationGraphV1Schema.parse(input.graph),name=input.name.trim();if(!name)throw new AutomationError('AUTOMATION_NAME_INVALID',400);
-      const claim=idempotencyKey?await claimIdempotency(tx,{organizationId:org,route:'POST /v1/automations',key:idempotencyKey,
-        requestHash:hashIdempotencyRequest({name,graph}),expiresAt:new Date(Date.now()+7*24*60*60*1000)}):null;
-      if(claim?.kind==='REPLAY'){
-        const id=z.uuid().safeParse(claim.record.responseMetadata.definitionId);
-        if(claim.record.status!=='COMPLETED'||!id.success)throw new AutomationError('AUTOMATION_CREATE_REPLAY_UNAVAILABLE',503);
-        return definition(await getDefinition(tx,org,id.data));
+    create:(org:string,input:DraftInput,idempotencyKey?:string)=>options.transact(org,async tx=>{
+      await requireAutomationDraftAccess(tx,org);
+      return createDraft(tx,org,input,idempotencyKey);
+    }),
+    importLigo:(org:string,items:(DraftInput & {ligo:LigoOrigin})[])=>options.transact(org,async tx=>{
+      await requireAutomationDraftAccess(tx,org);
+      const root=items[0]?.ligo;
+      const groups=new Map(items.map(item=>[item.ligo.group,item]));
+      if(!root||root.bot!==root.group||groups.size!==items.length)throw new AutomationError('LIGO_GROUP_INVALID',400);
+      const visited=new Set([root.bot]);
+      for(const group of visited){
+        const item=groups.get(group);
+        if(!item||item.ligo.bot!==root.bot||item.ligo.revision!==root.revision)throw new AutomationError('LIGO_GROUP_INVALID',400);
+        for(const node of item.graph.nodes)if(node.type==='unsupported'&&node.data.sourceType==='Group'){
+          if(visited.has(node.id))throw new AutomationError('LIGO_GROUP_INVALID',400);
+          visited.add(node.id);
+        }
       }
-      // A draft is editable work in progress. Semantic validation gates publication and simulation.
-      const created=await repository.insertDefinition(tx,{org,id:randomUUID(),name,graph});
-      if(claim?.kind==='CLAIMED')await completeIdempotencyRecord(tx,{organizationId:org,recordId:claim.recordId,status:'COMPLETED',responseMetadata:{definitionId:created.id}});
-      return definition(created);});},
-    save:(org:string,id:string,input:{name:string;graph:AutomationGraphV1;revision:number})=>{return options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);
-      const graph=AutomationGraphV1Schema.parse(input.graph);
-      const updated=await repository.updateDefinition(tx,{org,id,name:input.name.trim(),graph,revision:input.revision});if(!updated)throw new AutomationError('AUTOMATION_CHANGED',409);return definition(updated);});},
+      if(visited.size!==items.length)throw new AutomationError('LIGO_GROUP_INVALID',400);
+      const data=[];
+      for(const item of items){
+        const {id,name}=await createDraft(tx,org,item);
+        data.push({id,name,group:item.ligo.group});
+      }
+      return {data};
+    }),
+    ligoHistory:(org:string)=>options.transact(org,async tx=>{
+      await requireAutomationDraftAccess(tx,org);
+      return {data:(await tx.query<{id:string;name:string;bot:string;group:string;revision:string}>(`select id,name,ligo_bot as bot,ligo_group as "group",ligo_revision as revision
+        from automation_definitions where organization_id=$1 and ligo_bot is not null and lifecycle_status<>'ARCHIVED'
+        order by created_at desc,id limit 200`,[org])).rows};
+    }),
+    save:(org:string,id:string,input:{description?:string|undefined;name:string;graph:AutomationGraphV1;revision:number})=>{return options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);
+      const graph=AutomationGraphV1Schema.parse(input.graph);await checkOfficialConnections(tx,org,graph);
+      const updated=await repository.updateDefinition(tx,{org,id,description:descriptionSchema.parse(input.description),name:input.name.trim(),graph,revision:input.revision});if(!updated)throw new AutomationError('AUTOMATION_CHANGED',409);return definition(updated);});},
     validate:(org:string,id:string)=>options.transact(org,async tx=>{const row=await getDefinition(tx,org,id);const diagnostics=validateAutomationGraph(row.draftGraph);if(!diagnostics.length)await validateDependencies(tx,org,id,row.draftGraph);return {valid:diagnostics.length===0,diagnostics,errors:nodeDiagnosticsToStrings(diagnostics)};}),
-    simulate:(org:string,id:string,input:SimulationInput)=>options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id);const errors=validateAutomationGraph(row.draftGraph);if(errors.length)throw new AutomationError('AUTOMATION_INVALID',422,errors);
+    simulate:(org:string,id:string,input:SimulationInput)=>options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id);const errors=validateAutomationGraph(row.draftGraph).filter(issue=>!(issue.code==='RUNTIME_UNAVAILABLE'&&row.draftGraph.nodes.some(n=>n.id===issue.nodeId&&n.type==='whatsapp-flow')));
+      if(errors.length)throw new AutomationError('AUTOMATION_INVALID',422,errors);
+      await checkOfficialConnections(tx,org,row.draftGraph);
       const dependencies=await prepareSubflowSnapshot(tx,org,{automationId:id,version:row.activeVersion??1,graph:row.draftGraph,runtimeStateVersion:2},repository,'NEW');
       await assertHttpQueryPolicies(tx,org,dependencies);await assertAiPolicies(tx,org,dependencies);
       for(const value of dependencies.versions)await assertConversationResourcePolicies(tx,org,value.automationId,[value.graph]);

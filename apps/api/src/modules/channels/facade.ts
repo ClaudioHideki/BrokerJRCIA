@@ -150,7 +150,7 @@ export function createChannelFacade(options: ChannelFacadeOptions) {
       LEFT JOIN automation_definitions ad ON ad.organization_id=ab.organization_id AND ad.id=ab.automation_id
       WHERE i.organization_id=$1 ${id ? 'AND i.id=$2' : ''}
       UNION ALL
-      SELECT m.id,m.organization_id,'META'::text,c.provider_account_id,NULL::uuid,m.id,'WhatsApp oficial',NULL::text,m.status,
+      SELECT m.id,m.organization_id,'META'::text,c.provider_account_id,NULL::uuid,m.id,COALESCE((SELECT i.name FROM meta_inboxes i WHERE i.organization_id=m.organization_id AND i.connection_id=m.id),'WhatsApp oficial'),NULL::text,m.status,
         c.bot_public_id,c.bot_origin_reference,f.published_version,ff.enabled,cw.status,c.created_at,GREATEST(m.updated_at,c.updated_at,COALESCE(cw.updated_at,m.updated_at)),
         c.id,ab.status,ad.name,coalesce((select revision from attendance_owners ao where ao.organization_id=c.organization_id and ao.channel_id=c.id),0),cw.id,cw.inbox_id,cw.name,NULL::text,NULL::timestamptz,NULL::bigint
       FROM meta_connections m

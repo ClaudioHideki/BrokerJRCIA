@@ -169,3 +169,144 @@ Testes locais com Vitest e contratos da base 02981859, mais conferência dos map
 | URA | TOPDESK | Validação solicitante | — | Validar telefonia |
 | URA | ZENDESK | Consultar ticket | — | Validar telefonia |
 | URA | ZENDESK | Criar ticket | — | Validar telefonia |
+
+## Retomada em 7251ef8 • 14/12/2026
+
+O texto inicial sobre duplicação descreve a versão anterior. A migração 0099 e a criação nativa agora identificam a origem por empresa, bot, grupo e revisão. O hash é do grafo projetado na importação, sem o nome nem os campos privados descartados pelo navegador. Uma nova chave HTTP recupera a definição atual sem sobrescrever edições. Conteúdo diferente na mesma revisão gera 409. O teste PostgreSQL ligo-r2 falhou com dois IDs antes da mudança e passou após a correção. Próximo passo é validar o editor e grupos.
+
+### Importação por bot
+POST /v1/automations/ligo/import utiliza a transação do módulo, valida a árvore de grupos e preserva os limites de cada grafo. O teste confirmou rollback em conflito e reabriu os 35 diagramas sem textos (524 nós, 516 ligações, 35 impedimentos de publicação por grafo). GET /v1/automations/ligo/history lista até 200 definições recentes não arquivadas. A seleção de versão do subfluxo continua explícita.
+
+### Revisão de condições e piloto de inatividade
+LigoConditions.tsx lê inventario.json localmente com o mapa aberto. Os 65 casos independentes passaram (58 destinos, 7 pendências). A seleção de condição não grava variáveis nem executa scripts. O modelo independente Recepção com expediente e inatividade usa os nós nativos schedule, input, condition, message e end. Sete testes com relógio simulado passaram. Os horários, o fuso e o fechamento exclusivo são hipóteses de trabalho. MENU e SAIR se aplicam às quatro coletas desse modelo.
+
+## Checkpoint de retomada • 14/12/2026
+
+Branch local codex/ligo-r2-persistencia-20261214, HEAD de origem 7251ef8b73a6bdb09df7bdf9273d354db1a7170f em ClaudioHideki/BrokerJRCIA. Sem commit ou push. O checkout inicial da experiência paralela não é a base desta entrega. Não combinar suas migrações. O Git local preserva o histórico recebido e as mudanças estão no diretório de trabalho.
+
+### Conferência
+
+1. Em /automations/new, selecione Revisar mapa da Ligo (R2). Abra mapa.json da Construtora. O lote sem textos importa os 11 diagramas de uma vez. A revisão de origem inicia em r2. Para uma projeção com textos, escolha outra revisão e confirme o diagrama individualmente.
+2. Para localizar referências, abra o histórico ou pesquise por nome, tipo e ID na prévia. Em Simular condições do inventário, selecione inventario.json. Use entradas sintéticas. Em Revisar regras globais, selecione regras_globais.json do mesmo bot. Os dois arquivos ficam locais.
+3. No editor, configure um bloco pendente. Escolha a operação declarativa, revise os parâmetros e associe cada saída. Em grupos, selecione explicitamente uma versão do catálogo. A adaptação não escolhe automaticamente o destino. Salve, reabra e valide. Não publique.
+4. Para testar inatividade sem dados de cliente, use o modelo Recepção com expediente e inatividade em Nova automação. Ele é independente dos três bots. O worker utiliza automation_waits e a identidade de cada espera. O teste de retomada confirmou deduplicação e troca de espera após MENU.
+5. Para atualizar o [painel](dashboard/index.html), edite [matriz.json](matriz.json) e execute `node docs/ligo/build.mjs` na raiz. Os 192 registros incluem 142 entradas da paleta, 25 indicadores, 13 áreas e 12 cenários testados. Não representam percentual de equivalência do produto.
+
+### Arquivos e próximos passos
+
+- [Inventário](INVENTARIO_LIGO.md), [matriz](MATRIZ_PARIDADE.md), [arquitetura](ARQUITETURA_BROKER.md), [dados](MODELO_DADOS.md), [motor](MOTOR_EXECUCAO.md) e [integrações](INTEGRACOES.md).
+- [Testes](PLANO_TESTES.md), [resultados](EVIDENCIAS.md) e [pendências](PENDENCIAS.md).
+- Prioridade seguinte em apps/web/src/automations/ligo.ts e apps/api/src/modules/automations. Vincular as comparações revisadas ao grafo após confirmação de escape e resolução de conflitos. Preservar bloqueios sem evidência. Depois revisar regras por canal, conversões por finalidade e contratos simulados. Sytel e IMBridge adiados.
+
+## Checkpoint visual · 14/12/2026 · seguir daqui
+
+Checkout local BrokerJRCIA-R2-1412, branch codex/ligo-r2-persistencia-20261214, base 7251ef8. Alterações sem commit. O patch visual é cumulativo desde essa base. Não sobrepor ao patch anterior nem aplicar novamente neste checkout. Nenhuma mudança na main ou em produção.
+
+1. Abrir a [galeria](frontend/galeria.html), o [inventário](frontend/INVENTARIO_TELAS.md), a [biblioteca](frontend/BLOCOS.md), a [matriz](MATRIZ_FRONT_BACK.md) e as [evidências](EVIDENCIAS.md). A matriz passa de 192 para 197 cenários, com 17 recortes testados localmente. O total inclui 82 blocos de chatbot e 60 de URA. Existem 23 candidatos de chatbot, dos quais Script e Assistente têm criação bloqueada no catálogo JRC.
+2. A partir de /automations, criar Recepção com expediente e inatividade, buscar pelo nome, editar em Configurações, reabrir, localizar Expediente e simular em horário comercial. O teste usa 02/01/2030 às 15h UTC. Consultar [navegação](frontend/FLUXOS_NAVEGACAO.md), [componentes](frontend/COMPONENTES.md) e [design](frontend/DESIGN_SYSTEM.md).
+3. Para repetir os quatro testes de navegador, usar a infraestrutura de testes isolada, PostgreSQL e Redis locais, com TEST_DATABASE_ADMIN_URL e TEST_REDIS_URL. Executar npx playwright test bot-workspace.spec.ts ligo-r2.spec.ts. JRC_VISUAL_DIR é opcional e deve apontar para pasta privada existente. Revisar máscaras antes de copiar imagens. Para gerar os relatórios, executar node docs/ligo/build.mjs e, após compilar os contratos, node docs/ligo/catalogo.mjs.
+4. Revisar [contratos](backend/CONTRATOS.md), [regras](backend/REGRAS_NEGOCIO.md), [dados](backend/MODELO_DADOS.md) e [eventos](backend/EVENTOS.md). Seguir pela inspeção com sessão autenticada autorizada e pela confirmação das saídas de condição. Validar regras globais por canal, ampliar identidade e comportamento com evidência e reconciliar os 25 indicadores. Não habilitar serviços externos. Sytel e IMBridge permanecem adiados.
+
+## Checkpoint dos cartões · 14/12/2026 · mais recente
+
+A captura fornecida pelo usuário confirma a listagem autenticada. O controle do navegador Codex, o acesso ao Edge e a inicialização do controle do Windows falharam antes da conexão com erro 267. A próxima inspeção depende do funcionamento do controle local. Começar pela aba Bots já autenticada e conferir o menu original, o formulário Criar bot, a regra de Ligado e os perfis de acesso. Não solicitar credenciais. Consultar [inventário atualizado](frontend/INVENTARIO_TELAS.md) e [galeria](frontend/galeria.html).
+
+O Broker abre /automations com Criar bot, busca, cartões e Opções. O percurso por caixa mantém Nova automação. Não extrapolar publicação para disponibilidade de canal. O cenário JRC-198 eleva a matriz a 198 registros, 18 testados localmente. A galeria tem 12 imagens. O patch cards-bots indicado nesta etapa é cumulativo desde 7251ef8 e substitui o visual apenas para reprodução em checkout limpo. Não aplicar cumulativamente os arquivos de patch.
+
+## Retomar aqui · JRC-199 · 14/12/2026
+
+O desenvolvimento permanece em Documents/BrokerJRCIA-R2-1412 na branch codex/ligo-r2-persistencia-20261214, base 7251ef8. O worktree auxiliar ligo-browser/BrokerJRCIA está destacado na base original para diagnóstico. Não usar o auxiliar como fonte do incremento. O patch cumulativo R2-condicoes parte de 7251ef8. Não aplicar sobre o checkout já alterado.
+
+A [matriz](MATRIZ_FRONT_BACK.md) tem 199 registros, 19 cenários testados. Em [navegação](frontend/FLUXOS_NAVEGACAO.md) consta como adaptar condições. Ver [regras](backend/REGRAS_NEGOCIO.md) e [testes](EVIDENCIAS.md). Permanecem 24 condições que não atendem aos critérios. Próxima etapa funcional é classificar ligações extras e saídas sem destino antes de ampliar a conversão. Não inferir destino por ordem. Reavaliar o conflito de revisão sob concorrência.
+
+O erro Windows 267 foi reproduzido na inicialização de processo com o diretório padrão UNC. Um comando de leitura com diretório de trabalho local explícito iniciou normalmente. O navegador integrado e a extensão Edge usam um controlador que falhou antes de selecionar aba. Vincular o worktree auxiliar e reiniciar o controlador não mudou o diretório padrão no turno. Para testar a hipótese iniciar a próxima sessão diretamente na pasta local de desenvolvimento e conferir o diretório padrão antes de abrir a aba Bots. Não exportar a sessão nem copiar credenciais. Seguir pela inspeção do menu Opções e formulário Criar bot. Manter a main e produção intactas, Sytel e IMBridge adiados.
+
+## Retomar aqui · JRC-200 a 209 · 14/12/2026
+
+A mudança para o projeto local Broker JRC resolveu a inicialização do controlador nesta sessão. A pasta de coordenação local é Documents/ChatGPT/New project. O checkout efetivo permanece Documents/BrokerJRCIA-R2-1412, branch codex/ligo-r2-persistencia-20261214, base 7251ef8. A consulta remota mostrou 7251ef8 na referência codex/ligo-r2-20261214 e 0298185 em main. As alterações continuam locais, fora do índice. O patch anterior cobre somente até JRC-199. Não reaplicá-lo.
+
+1. O navegador do Codex abriu Bots autenticado. Consultar [telas observadas](frontend/LIGO_AUTENTICADA.md) e [matriz](MATRIZ_FRONT_BACK.md) antes de repetir inspeções. Há 209 cenários e 22 recortes testados localmente. O modo de ativação é independente da publicação. Acesso e opções visíveis não demonstram a semântica do servidor.
+2. Implementadas descrição da identidade de até 150 caracteres com coluna nova 0100, edição com revisão e busca local por gatilho sem acentos. Ver [contratos](backend/CONTRATOS.md), [regras](backend/REGRAS_NEGOCIO.md) e [resultados](EVIDENCIAS.md). A migração só foi exercitada em bancos descartáveis. Conferir a compatibilidade de clientes antigos com respostas estritas antes de promoção.
+3. Os mapas têm 30 condições. Seis elegíveis, uma vazia, dez com múltiplas regras, três de regra única sem destino, oito de ligação única e duas com outro operador. O teste de topologia cobre a distribuição. As sete comparações sem destino incluem quatro dentro de uma condição múltipla.
+4. Próxima prioridade é validar no editor as saídas das oito condições de ligação única, comparar cadastro por modelo e definir cópia segura por organização. Não inferir uma ligação padrão. Inspecionar blocos individualmente em contexto seguro, sem editar o fluxo publicado. Manter independentes duração da sessão, espera do bloco e disponibilidade humana. Não conectar Sytel ou IMBridge nesta etapa.
+
+Nenhuma imagem foi publicada, nenhum ambiente foi implantado e nenhum fluxo de cliente foi modificado. Digest em execução, CI e homologação operacional continuam sem verificação neste incremento.
+
+## Retomada · 14/12/2026 · JRC-210 e JRC-211
+
+Checkout local BrokerJRCIA-R2-1412, branch codex/ligo-r2-persistencia-20261214, base 7251ef8. Manter alterações locais pendentes e conferir status antes de continuar. Não promover esta base diretamente.
+
+- [Matriz](MATRIZ_FRONT_BACK.md) com 211 cenários e 24 recortes testados localmente. Os 142 itens foram conferidos nas paletas e agora são pesquisáveis no editor. Oito atalhos abrem configurações nativas. Apenas Texto, Menu e Imagem tiveram painéis observados nesta rodada. Consultar [evidência de leitura](frontend/LIGO_AUTENTICADA.md) e [galeria JRC](frontend/galeria.html#biblioteca).
+- Menu V2 persiste escolha por número, texto ou sem atribuição. Ver [contrato](backend/CONTRATOS.md) e [testes](EVIDENCIAS.md). Sem alteração de esquema para esse campo. Importação continua conservadora. Gerar com node docs/ligo/catalogo.mjs e node docs/ligo/build.mjs após compilar contratos.
+- Próximos painéis em blocos existentes ou ensaio isolado são Formulário, Condicional, Grupo e Temporizador. Prosseguir com a revisão das oito ligações únicas sem inferir escape. Validar a gravação de resposta de Texto separadamente da escolha no Menu. Restam 79 painéis de chatbot e 60 de URA. O fluxo de voz consultado só tinha início. Sem inserções em conta real. Manter Sytel e IMBridge para o final.
+- Acesso autenticado funcionou para as paletas. A tentativa posterior de carregar a documentação pública excedeu o prazo. Sem CI, digest em execução, publicação ou homologação de canal nesta etapa.
+
+## Retomada de 14/12/2026 · JRC-212 a JRC-215
+
+Base local 7251ef8 em codex/ligo-r2-persistencia-20261214. Consulta remota mostrou codex/ligo-r2-20261214 em 7251ef8 e main em 0298185. Alterações anteriores e atuais permanecem no checkout, sem commit ou push. Revalidar antes de integrar.
+
+1. A [matriz](MATRIZ_FRONT_BACK.md) tem 215 cenários e 28 recortes testados localmente. [Catálogo](frontend/BLOCOS.md) com 142 linhas e indicador individual do painel observado. Na [segunda rodada](frontend/LIGO_AUTENTICADA.md) foram inspecionados Formulário, E-mail, Humano, API v2, Script, Direcionador, Transfer de bot, Grupo e Condicional. Total de 12 painéis de chatbot. Faltam 70 de chatbot e 60 de URA.
+2. [Rotas](frontend/FLUXOS_NAVEGACAO.md) ligam o cadastro oficial ao Flow pela conexão pública. Filtros usam IDs, sem consultar telefone completo. Existem doze atalhos nativos, revisão de caminhos e criação de perguntas encadeadas. Consultar [testes](EVIDENCIAS.md) e [galeria](frontend/galeria.html).
+3. Continuar pelos painéis disponíveis de Menu IA, Pesquisa, Temporizador, mídias e WhatsApp Flow. Não criar itens em fluxos ativos para inspecionar propriedades. Para tipos ausentes usar exemplos autorizados ou ambiente descartável. Verificar regras de fuga do formulário e as oito condições de ligação única. Não deduzir o escape pela ordem das arestas. Testar dependências por caixa e conferir a diferença entre Transfer de bot e Grupo.
+4. Sem homologação física Meta ou verificação de digest produtivo. Nenhuma alteração na main ou em produção. Manter Sytel e IMBridge por último.
+
+## Retomada · 14/12/2026 · JRC-216 e JRC-217
+
+Checkout BrokerJRCIA-R2-1412, codex/ligo-r2-persistencia-20261214 em 7251ef8. Remotas consultadas no início, desenvolvimento 7251ef8 e main 0298185. Sem commit ou push. Preservar todos os arquivos pendentes.
+
+1. [Matriz](MATRIZ_FRONT_BACK.md) com 217 cenários e 30 recortes locais testados. [Inventário](frontend/BLOCOS.md) com 13 painéis abertos na origem, incluindo Menu IA. Restam 69 de chatbot e 60 de voz. A [terceira rodada](frontend/LIGO_AUTENTICADA.md) não localizou exemplar configurado de WhatsApp Flow. Não inserir nós em conta real para descobrir propriedades.
+2. JRC-024 segue sem paridade validada. Há prévia local acessível por busca nativa ou referência, sugestão de caixa autorizada e persistência por empresa. Ver [contrato](backend/CONTRATOS.md), [galeria](frontend/galeria.html#wa-flow) e [resultados](EVIDENCIAS.md). O nó impede publicar e simular. Não remover a proteção para contornar um teste.
+3. Próxima etapa é comparar com um exemplo autorizado já configurado ou de ensaio, verificar a relação entre WABA e formulário, implementar correlação e testes de resposta, atraso e repetição antes de habilitar transporte. Avançar na taxa de confiança do Menu IA com casos observados. Priorizar Pesquisa, Temporizador, mídias e identificador WhatsApp. Manter Sytel e IMBridge no fim.
+4. Nenhuma modificação na main ou em produção. Sem CI, imagem, digest produtivo ou homologação física neste incremento.
+
+## Retomada • caixas Meta, execução no Playground e atendimento personalizado
+
+14/12/2026 • codex/ligo-r2-persistencia-20261214 sobre 7251ef8, alterações locais preservadas. Este registro atualiza a restrição anterior de simulação. Publicação e transporte reais continuam bloqueados.
+
+1. [Matriz](MATRIZ_FRONT_BACK.md) com 222 cenários e 35 recortes locais testados. 13 painéis de chatbot confirmados, 69 pendentes e 60 de voz pendentes. JRC-024 segue incompleto. [Galeria](frontend/galeria.html#caixas) e [evidências](EVIDENCIAS.md).
+2. Banco de desenvolvimento broker_grupo_jrc_local_20261214 no cluster temporário local %TEMP%/ligo-pg14/data, porta 55381. Grupo JRC com proprietário sintético sem acesso, caixas Construtora, Agência e JRC Institucional reabertas, zero conexões. Migrations até 0103. Não confundir com cadastro oficial nem caixa JRConversa.
+3. Próximo passo para Meta é integrar catálogo autorizado por WABA, associar espera à execução e à saída transacional, validar assinatura e subscrição e ligar a retomada do motor em laboratório. Tratar vencimento, recibos, duplicatas e resultado incerto antes de liberar o canal. O ensaio prepara payload e processa resposta com dependências injetadas.
+4. [HOYA e Samaritano](backend/SYTEL_IMBRIDGE.md) usam atendimento personalizado IMBridge. Obter exportações das versões publicadas e contrato de retorno por instância. Comparar subfluxos e testar texto, mídias, retorno, janela, desconexão e agente, com WebChat do Samaritano adiado. Evolution depois. Sem migração de empresas, deploy, CI ou homologação física.
+
+## Checkpoint atual • canal oficial, Flow e destinos humanos
+
+[Relatório por empresa, arquitetura e fontes](MIGRACAO_WHATSAPP.md) · [galeria](frontend/galeria.html#overview) · [testes](EVIDENCIAS.md).
+
+- 226 cenários, 39 recortes locais testados, 15 atalhos nativos e prévia de WhatsApp Flow. A observação cobre sete bots com WhatsApp ligado em cinco operações. Sendfy Cloud e cinco endereços de atendimento personalizado em todos os sete. Não inferir os IDs da Meta. Contagem de painéis inalterada, 69 de chatbot e 60 de voz por inspecionar.
+- O novo modelo de bot combina API v2 e resumo com IA. A biblioteca oferece atalhos para API, API v2, Execução de IA e ChatGPT. O importador opcional de inventario.json só usa método por ID. Rascunhos de API exigem endereço, configuração e revisão das saídas. Os fluxos R2 não foram ativados.
+- Priorizar catálogo e worker da Meta, testes de retomada, rotas e variáveis das 33 APIs e reconstrução dos 124 scripts por comportamento. Obter mapas HOYA e Samaritano. Preservar JRConversa, concluir o retorno Sytel em laboratório no fim. WebChat, Zendesk, Evolution e sistemas acessórios adiados.
+- Branch local sobre 7251ef8, sem commit, main, CI, push, imagem, deploy ou teste em número real.
+
+## Checkpoint de 14/12 · HOYA e Samaritano
+
+- [Levantamento por diagrama e retomada](FLUXOS_HOYA_SAMARITANO.md). Cinco mapas privados reconstruídos em .private/ligo-hs-141226 na raiz de coordenação New project, fora do repositório. A página index.html funciona offline e aponta para cada mapa.json. Não importar em produção.
+- 17 diagramas, 445 blocos, 396 setas. O desenho alcança 242 blocos desde os inícios locais e deixa 203 para revisão de entradas indiretas. 48 ocorrências de API v2, 107 de script e 42 de atendimento humano neste conjunto. Não confundir com o lote anterior de 35 diagramas do kit.
+- Quatro novos painéis observados. Acumulado de 17 em 82 de chatbot, 65 de chatbot e 60 de voz por inspecionar. [Catálogo atualizado](frontend/BLOCOS.md). Matriz com 232 cenários e 45 recortes testados localmente.
+- O editor permite conferir percursos e ciclos, preparar método de API sem segredos, configurar nota local e gerar ensaios independentes. A suíte verificou 20 menus com 65 opções, tempo esgotado e limite de tentativas. As 17 estruturas ficam bloqueadas para publicação. Ver [evidências](EVIDENCIAS.md).
+- Próximo passo em laboratório é confirmar as regras de entrada de Ativa e Medical, vincular opções por evidência, conferir Número da guia versus Revalidação e reproduzir contratos de API e scripts com dados sintéticos. Manter Meta oficial, worker, respostas autenticadas e JRConversa antes de Sytel. Abrir os demais painéis com exemplares ou ambiente de edição isolado. Sem criar blocos na origem.
+- Branch codex/ligo-r2-persistencia-20261214 sobre 7251ef8. Alterações locais preservadas. Sem commit, push, merge, CI, publicação de imagem, deploy, migração de número ou homologação física. Digest de produção não verificado nesta rodada.
+
+## Checkpoint de 14/12 · Contratos de API e rotas
+
+- [Inventário por bot, comportamento e limites](CONTRATOS_E_ROTAS.md). A pasta privada .private/ligo-hs-141226 em New project contém contratos.html e Flow-JRC-Contratos-141226.zip. Cada pasta do pacote tem mapa.json e revisao.json. Definir JRC_REVIEW_MAPS para a pasta extraída ao reproduzir os casos locais. O pacote anterior contém apenas mapas.
+- Leitura dos 48 POST e classificação funcional dos 107 scripts. Oito configurações de consulta e validação e 11 adaptações nativas de script, incluindo seis ligações à API de mesma finalidade. Duas decisões por resposta exata e uma de expediente adaptadas. Seis horários apenas simulados. Não executar os programas da origem. Os 40 registros externos e 84 scripts de fila ou contexto ficam para Sytel ao final.
+- Migração parcial. Conferir campos do provedor em laboratório, origem de variáveis, duas transformações de resultados, dez marcações e regras de entrada de campanhas. Revisar os seis horários e as portas de atendimento antes de habilitar qualquer execução. Manter Meta e JRConversa antes de Sytel. Permanecem 65 painéis de chatbot e 60 de voz. A matriz tem 239 cenários e 52 recortes testados.
+- [Validação local](EVIDENCIAS.md) com 248 testes unitários, 28 de integração, 22 de navegador e build. Branch codex/ligo-r2-persistencia-20261214 sobre 7251ef8. Preservar alterações locais. Nenhum commit, push, CI, imagem publicada, deploy, ativação ou homologação física. A imagem efetiva de produção não foi consultada.
+
+## 14/12/2026 · Consultas, perguntas e revisão por diagrama
+
+- Base local codex/ligo-r2-persistencia-20261214 em 7251ef8. Manter o checkout BrokerJRCIA-R2-1412 e as alterações concorrentes. Não usar main como base de escrita. Sem commit, push, CI remoto, imagem publicada, deploy, alteração de número, envio ou homologação física. Digest em execução não verificado.
+- Pacote atual na raiz de coordenação New project, em .private/ligo-hs-141226/Flow-JRC-Pedidos-e-Formularios-141226.zip. A pasta rodada4 contém a versão aberta. Defina JRC_REVIEW_MAPS para essa pasta ou para a raiz extraída ao testar. Não versionar o pacote. Os mapas anteriores permanecem separados. [Contratos e rotas](CONTRATOS_E_ROTAS.md) inclui o roteiro consultas4.
+- 17 diagramas de cinco bots com 445 blocos e 396 setas visíveis na origem. Revisão de 178 itens, incluindo 14 formulários com 19 perguntas. Uma pergunta de outra OS segue sem saída confirmada. Os rascunhos adaptados acrescentam cinco nós de pergunta. Os 17 grafos completos continuam bloqueados para publicação.
+- Das 107 ocorrências de script, 23 têm adaptações locais. Foram adicionadas dez marcações e dois resumos. Das 48 APIs, seis consultas de pedidos e duas de CPF têm ensaios. Os POST de cadastro ainda precisam da identificação da empresa. Não confundir injeção de respostas no simulador com chamada homologada. Ficam para a última etapa 40 APIs de contexto e 84 scripts de contexto ou destino.
+- A leitura de mais 35 diagramas não revelou um tipo novo. Continuam 65 painéis de chatbot e 60 de voz sem inspeção. Para ampliar a cobertura, usar exemplos existentes ou editor isolado. Não inserir blocos, restaurar versões ou testar em bots reais.
+- Na retomada, conferir entradas de campanha e de outra OS, origem do telefone e do código reutilizado, horários, esgotamento e saídas HTTP. Validar mensagem final, identidade das consultas por empresa e credenciais em ambiente de homologação. Verificar Meta oficial e JRConversa antes de Sytel. A [matriz](MATRIZ_PARIDADE.md) tem 250 cenários e 63 recortes testados localmente. Ver [evidências](EVIDENCIAS.md) e [galeria](frontend/galeria.html#formulario).
+
+## 14/12/2026 · Candidata local de teste do Flow
+
+- Branch codex/ligo-r2-teste-20261214 em worktree separado, a partir de 7251ef8 e da árvore de trabalho de consultas4. Na conferência, main remota estava em 0298185. O checkout original continua separado. Esta candidata não reúne mudanças concorrentes da frente multimotor.
+- O gate de dependências de 7251ef8 havia falhado. npm ci instalou minimatch 11.0.10, primeira correção para GHSA-3924-r96c-gp9w após os avisos da versão 11.0.5. npm audit registrou zero vulnerabilidades. O diagnóstico de glob 14.0.6 sobre a faixa 13 do plugin static já existia e requer avaliação antes de uma release comum.
+- A conferência inicial encontrou teste da cadeia limitado à migration 0100 e contrato sem duas operações das caixas Meta. Atualizados o teste até 0103, a relação explícita de operações, as políticas de inventário e o OpenAPI. Guia público regenerado pelo projeto, com 37 operações. Nenhuma migration foi renumerada ou aplicada a ambiente compartilhado.
+- Testes locais em recortes com sobreposição. 106 casos de auditoria, PDF, migrações, Flow, HTTP e dados passaram. Após sincronizar o contrato, 37 casos de OpenAPI, inventário e baseline passaram. Build TypeScript e Vite, verificação de 32 arquivos do bundle, limites dos contratos públicos, avisos de terceiros e gate de auditoria aprovados. Vite alerta para pacote acima de 500 kB.
+- Diretório de entrega local na raiz de coordenação em output/ligo-r2-teste-1412. Conferir images.json e o relatório antes de usar. A montagem OCI local usa a base Linux amd64 do Dockerfile, saída do build Windows e dependências de execução para Linux. Exige validação em Docker. Não presumir publicação, CI verde, homologação de canal ou digest de produção.
+- Permanecem as pendências de consultas4. Executar a CI completa autorizada da candidata, validar o contêiner em laboratório, conferir migrações e isolamento com dados sintéticos e testar os contratos externos de cada empresa. Manter Meta e JRConversa antes de Sytel.

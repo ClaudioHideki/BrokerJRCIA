@@ -3735,6 +3735,28 @@
         "parameters": [
           {
             "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "DRAFT",
+                "PUBLISHED",
+                "ARCHIVED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "pageSize",
             "required": false,
             "schema": {
@@ -3795,6 +3817,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "description": {
+                    "maxLength": 150,
+                    "type": "string"
+                  },
                   "graph": {
                     "properties": {
                       "edges": {
@@ -3893,6 +3919,29 @@
                     ],
                     "type": "object"
                   },
+                  "ligo": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bot": {
+                        "pattern": "^[a-f0-9]{24}$",
+                        "type": "string"
+                      },
+                      "group": {
+                        "pattern": "^[a-f0-9]{24}$",
+                        "type": "string"
+                      },
+                      "revision": {
+                        "pattern": "^[A-Za-z0-9_.-]{1,80}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "bot",
+                      "group",
+                      "revision"
+                    ],
+                    "type": "object"
+                  },
                   "name": {
                     "maxLength": 120,
                     "minLength": 1,
@@ -3987,6 +4036,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "description": {
+                    "maxLength": 150,
+                    "type": "string"
+                  },
                   "graph": {
                     "properties": {
                       "edges": {
@@ -6034,6 +6087,83 @@
                     "items": {
                       "anyOf": [
                         {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "nodeId": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "FLOW_ERROR"
+                                  ],
+                                  "type": "string"
+                                },
+                                "waitId": {
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "nodeId",
+                                "waitId",
+                                "type"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "fields": {
+                                  "additionalProperties": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 1024,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "boolean"
+                                      }
+                                    ]
+                                  },
+                                  "type": "object"
+                                },
+                                "nodeId": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "FLOW_REPLY"
+                                  ],
+                                  "type": "string"
+                                },
+                                "waitId": {
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "nodeId",
+                                "waitId",
+                                "type",
+                                "fields"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
                           "additionalProperties": false,
                           "properties": {
                             "text": {
@@ -6604,6 +6734,218 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/Pragma"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/automations/ligo/history": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/Pragma"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/automations/ligo/import": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "items": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "description": {
+                          "maxLength": 150,
+                          "type": "string"
+                        },
+                        "graph": {
+                          "properties": {
+                            "edges": {
+                              "items": {
+                                "properties": {
+                                  "id": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "port": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "source": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "target": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "source",
+                                  "target",
+                                  "port"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 300,
+                              "type": "array"
+                            },
+                            "nodes": {
+                              "items": {
+                                "properties": {
+                                  "data": {
+                                    "additionalProperties": {},
+                                    "type": "object"
+                                  },
+                                  "id": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "maxLength": 160,
+                                    "type": "string"
+                                  },
+                                  "position": {
+                                    "properties": {
+                                      "x": {
+                                        "maximum": 100000,
+                                        "minimum": -10000,
+                                        "type": "number"
+                                      },
+                                      "y": {
+                                        "maximum": 100000,
+                                        "minimum": -10000,
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "x",
+                                      "y"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "label",
+                                  "position",
+                                  "data"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 150,
+                              "minItems": 1,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "nodes",
+                            "edges"
+                          ],
+                          "type": "object"
+                        },
+                        "ligo": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "bot": {
+                              "pattern": "^[a-f0-9]{24}$",
+                              "type": "string"
+                            },
+                            "group": {
+                              "pattern": "^[a-f0-9]{24}$",
+                              "type": "string"
+                            },
+                            "revision": {
+                              "pattern": "^[A-Za-z0-9_.-]{1,80}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "bot",
+                            "group",
+                            "revision"
+                          ],
+                          "type": "object"
+                        },
+                        "name": {
+                          "maxLength": 120,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "graph",
+                        "ligo"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "items"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Default Response",
@@ -28416,6 +28758,10 @@
                             "nullable": true,
                             "type": "integer"
                           },
+                          "description": {
+                            "maxLength": 150,
+                            "type": "string"
+                          },
                           "draft": {
                             "additionalProperties": false,
                             "properties": {
@@ -28776,6 +29122,10 @@
                       "nullable": true,
                       "type": "integer"
                     },
+                    "description": {
+                      "maxLength": 150,
+                      "type": "string"
+                    },
                     "draft": {
                       "additionalProperties": false,
                       "properties": {
@@ -28998,6 +29348,10 @@
                       "minimum": 0,
                       "nullable": true,
                       "type": "integer"
+                    },
+                    "description": {
+                      "maxLength": 150,
+                      "type": "string"
                     },
                     "draft": {
                       "additionalProperties": false,
@@ -29353,6 +29707,10 @@
                       "minimum": 0,
                       "nullable": true,
                       "type": "integer"
+                    },
+                    "description": {
+                      "maxLength": 150,
+                      "type": "string"
                     },
                     "draft": {
                       "additionalProperties": false,
@@ -33612,6 +33970,83 @@
                     "items": {
                       "anyOf": [
                         {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "nodeId": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "FLOW_ERROR"
+                                  ],
+                                  "type": "string"
+                                },
+                                "waitId": {
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "nodeId",
+                                "waitId",
+                                "type"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "fields": {
+                                  "additionalProperties": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 1024,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "boolean"
+                                      }
+                                    ]
+                                  },
+                                  "type": "object"
+                                },
+                                "nodeId": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "FLOW_REPLY"
+                                  ],
+                                  "type": "string"
+                                },
+                                "waitId": {
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "nodeId",
+                                "waitId",
+                                "type",
+                                "fields"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
                           "additionalProperties": false,
                           "properties": {
                             "text": {
@@ -36779,6 +37214,83 @@
                   "events": {
                     "items": {
                       "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "nodeId": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "FLOW_ERROR"
+                                  ],
+                                  "type": "string"
+                                },
+                                "waitId": {
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "nodeId",
+                                "waitId",
+                                "type"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "fields": {
+                                  "additionalProperties": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 1024,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "boolean"
+                                      }
+                                    ]
+                                  },
+                                  "type": "object"
+                                },
+                                "nodeId": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "FLOW_REPLY"
+                                  ],
+                                  "type": "string"
+                                },
+                                "waitId": {
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "nodeId",
+                                "waitId",
+                                "type",
+                                "fields"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
                         {
                           "additionalProperties": false,
                           "properties": {
@@ -62343,6 +62855,116 @@
                   "code",
                   "wabaId",
                   "phoneNumberId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/Pragma"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/meta-onboarding/inboxes": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "names": {
+                    "items": {
+                      "maxLength": 100,
+                      "minLength": 1,
+                      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 20,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "names"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/Pragma"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/meta-onboarding/inboxes/{id}/connection": {
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "connectionId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "connectionId"
                 ],
                 "type": "object"
               }

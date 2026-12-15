@@ -1,3 +1,5 @@
+import {createMetaFlowStore} from '../../src/modules/messaging/meta-flow-store.js';
+import {createChannelFacade} from '../../src/modules/channels/facade.js';
 import {Pool} from 'pg';
 import {beforeAll,afterAll,it,expect,vi} from 'vitest';
 import {runMigrations} from '../../src/db/migrate.js';
@@ -37,9 +39,34 @@ it('isolates authorization, consumes state once, encrypts tokens and revokes acc
  await expect(service.complete(a,user,input)).rejects.toMatchObject({status:409});
  expect((await service.list(b)).connections).toHaveLength(0);
  expect(connection.status).toBe('PENDING');
+ const channels=createChannelFacade({
+  instances:vi.fn() as never,meta:service,
+  transact:(org,operation)=>withOrganizationTransaction(pool,org,operation)
+ });
+ const [official]=(await service.list(a)).connections;
+ expect(official!.id).not.toBe(official!.channelId);
+ await expect(channels.get(a,official!.id)).resolves.toMatchObject({id:connection.id,provider:'META',messagingChannelId:connection.channelId});
+ await expect(channels.getAutomation(a,official!.id)).resolves.toMatchObject({binding:null});
+ await expect(channels.getAutomation(b,official!.id)).rejects.toMatchObject({status:404});
+ await expect(channels.get(a,official!.channelId)).rejects.toMatchObject({status:404});
+ const names=['Construtora','Agência','JRC Institucional'];
+ expect(await service.createInboxes(a,names)).toEqual({created:3});
+ expect(await service.createInboxes(a,['construtora'])).toEqual({created:0});
+ expect(await service.inboxes(b)).toEqual([]);
+ await service.createInboxes(b,['Construtora']);
+ const [first,second]=await service.inboxes(a);
+ expect(first!.connectionId).toBeNull();
+ await expect(service.bindInbox(a,first!.id,connection.id)).rejects.toMatchObject({status:409});
  const encrypted=(await db.pool.query('SELECT encrypted_token FROM meta_connections')).rows[0].encrypted_token;
  expect(encrypted).not.toContain('private-test-token');
  expect((await service.refresh(a,connection.id)).status).toBe('READY');
+ await expect(service.bindInbox(b,(await service.inboxes(b))[0]!.id,connection.id)).rejects.toMatchObject({status:409});
+ await expect(service.bindInbox(a,(await service.inboxes(b))[0]!.id,connection.id)).rejects.toMatchObject({status:409});
+ await service.bindInbox(a,first!.id,connection.id);
+ await service.bindInbox(a,first!.id,connection.id);
+ await expect(service.bindInbox(a,second!.id,connection.id)).rejects.toMatchObject({status:409});
+ expect((await channels.get(a,connection.id)).identity.displayName).toBe(first!.name);
+ expect((await service.inboxes(a))[0]!.connectionId).toBe(connection.id);
  await expect(service.revoke(b,connection.id)).rejects.toMatchObject({status:404});
  expect((await service.revoke(a,connection.id)).status).toBe('REVOKED');
  expect((await db.pool.query('SELECT encrypted_token FROM meta_connections')).rows[0].encrypted_token).toBeNull();
@@ -158,6 +185,41 @@ it('deletes event metadata with its connection but retains ownership and denies 
  await expect(withOrganizationTransaction(pool,b,tx=>tx.query('UPDATE meta_waba_ownership SET organization_id=$1',[b]))).rejects.toMatchObject({code:'42501'});
 });
 
+it('keeps two companies separate for one sender, rolls back failed resume and consumes one concurrent reply',async()=>{
+ const events:unknown[]=[]
+ let fail=true
+ const secret=Buffer.alloc(32,8)
+ const store=createMetaFlowStore(secret,async(organizationId,wabaId,flowId)=>({organizationId,wabaId,flowId,status:'PUBLISHED',screens:['START']}),async(_,org,channel,event)=>{
+   if(fail)throw Error('resume failed')
+   events.push({org,channel,event})
+ })
+ const sender='5511999999999'
+ async function prepare(org:string,phone:string){
+   const start=await service.start(org,user)
+   const conn=await service.complete(org,user,{state:start.state,code:'fixture',wabaId:phone,phoneNumberId:phone})
+   await service.refresh(org,conn.id)
+   await service.createInboxes(org,['Ensaio'])
+   const inboxId=(await service.inboxes(org)).find(box=>box.name==='Ensaio')!.id
+   await service.bindInbox(org,inboxId,conn.id)
+   const config={flowVersion:1,connectionId:conn.id,flowId:'77',screen:'START',body:'Teste',cta:'Abrir'}
+   const input={organizationId:org,inboxId,sender,nodeId:'form',config}
+   const run=()=>withOrganizationTransaction(pool,org,tx=>store.prepare(tx,input))
+   await expect(withOrganizationTransaction(pool,org,tx=>store.prepare(tx,{...input,config:{...config,screen:'OTHER'}}))).rejects.toThrow('FLOW_ASSET_UNAVAILABLE')
+   const draft=await run()
+   expect(draft.phoneNumberId).toBe(phone)
+   await expect(run()).rejects.toThrow('FLOW_ALREADY_WAITING')
+   const reply={type:'nfm_reply',nfm_reply:{name:'flow',response_json:JSON.stringify({resposta:'ok',extra:'ignore',flow_token:draft.payload.interactive.action.parameters.flow_token})}}
+   return {reply,receive:(payload:unknown)=>withOrganizationTransaction(pool,org,tx=>store.receive(tx,{organizationId:org,channelId:conn.channelId,sender},'same-id',payload))}
+ }
+ const x=await prepare(a,'890001'),y=await prepare(b,'890002')
+ await y.receive(x.reply)
+ await expect(x.receive(x.reply)).rejects.toThrow('resume failed')
+ fail=false
+ await Promise.all([x.receive(x.reply),x.receive(x.reply),y.receive(y.reply)])
+ expect(events).toHaveLength(2)
+ for(const org of [a,b])expect(events).toContainEqual(expect.objectContaining({org,event:expect.objectContaining({fields:{resposta:'ok'}})}))
+ expect(JSON.stringify(events)).not.toContain('flow_token')
+})
 it('purges Meta through the real lifecycle, retaining ownership after channel removal and preserving another tenant',async()=>{
  const actor=randomUUID();
  await db.pool.query("INSERT INTO platform_users(id,email,password_hash,role,mfa_seed) VALUES($1,'meta-lifecycle@example.test','no-login','SUPER_ADMIN','no-login')",[actor]);
@@ -175,10 +237,15 @@ it('purges Meta through the real lifecycle, retaining ownership after channel re
  try {
   const target=await connect(a,'44444','44445');
   const other=await connect(b,'55555','55556');
+  await service.createInboxes(a,['Canal temporário']);
+  const box=(await service.inboxes(a)).find(row=>row.name==='Canal temporário')!;
+  await service.refresh(a,target.id);
+  await service.bindInbox(a,box.id,target.id);
   const preview=await lifecycle.previewChannel(a,target.id);
   const removal=await lifecycle.requestChannel(a,target.id,preview.resourceName,'Authorized synthetic cleanup','TENANT',user);
   await processor.processOne();
   expect(await lifecycle.status(a,target.id,removal.operationId)).toMatchObject({status:'COMPLETED'});
+  expect((await service.inboxes(a)).find(row=>row.id===box.id)?.connectionId).toBeNull();
   expect((await db.pool.query('SELECT * FROM meta_management_events WHERE connection_id=$1',[target.id])).rows).toHaveLength(0);
   expect((await db.pool.query("SELECT organization_id FROM meta_waba_ownership WHERE waba_id='44444'")).rows[0].organization_id).toBe(a);
   await connect(a,'44444','44446');

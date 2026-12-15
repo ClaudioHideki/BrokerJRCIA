@@ -16,6 +16,7 @@ export type RuntimeJson = null | boolean | number | string | RuntimeJson[] | { [
 export interface RuntimeEffect { nodeId:string; ordinal:number; kind:'SEND_TEXT'|'HANDOFF'|'IO_HTTP'|'IO_SQL'|'IO_CODE'|'IO_AI'|'IO_CONVERSATION'|'SEND_MEDIA'; payload:Record<string,unknown> }
 export interface RuntimeTrace { nodeId:string; type:string; label:string; input:Record<string,unknown>; output:Record<string,unknown> }
 export interface RuntimeResult {
+  flowWait?:import('@jrc/contracts').WhatsAppFlowWait;
   status:'WAITING'|'HANDOFF'|'COMPLETED'; state:RuntimeState; effects:RuntimeEffect[]; trace:RuntimeTrace[];
   wait?:{kind:'EVENT'|'DELAY'|'IO';nodeId:string;wakeAt?:Date;waitId?:string;deadlineAt?:Date};
 }
@@ -26,11 +27,13 @@ export interface RuntimeInput { text:string; eventType:'MESSAGE'|'RESUME'|'TIMER
   /** Internal canonical reference or an explicit pure-simulation fixture; never a URL. */
   media?:AutomationInputMedia;
   /** Internal simulation reconstruction only; public schemas never accept this callback. */
+  flowSimulation?:true;
+  flowResponse?:import('@jrc/contracts').WhatsAppFlowResponse;
   effectWaitId?:(scope:{automationId:string;version:number;nodeId:string;step:number})=>string;
   /** Internal only: constructed from the locked wait/server admission, never an external payload. */
   inputWait?:{waitId:string;admittedAt?:number}; }
 
 export interface AutomationSummary {
-  schemaVersion:1; id:string; organizationId:string; name:string; lifecycleStatus:'DRAFT'|'PUBLISHED'|'ARCHIVED';
+  schemaVersion:1; id:string; organizationId:string; name:string; description?:string; lifecycleStatus:'DRAFT'|'PUBLISHED'|'ARCHIVED';
   draft:{revision:number;graph:AutomationGraphV1}; activeVersion:number|null; updatedAt:string;
 }

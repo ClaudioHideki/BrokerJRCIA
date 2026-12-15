@@ -1,3 +1,4 @@
+import {WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
 import { FlowGraphSchema, AutomationHandoffConfigSchema, hasNativeHandoffConfig, automationNodePorts, menuOptions,InputCaptureConfigSchema,parseInputCapture,parseMediaInputCapture,
   ConversationEffectConfigSchema, MediaEffectConfigSchema, ConversationEffectWaitSchema,MenuAttemptConfigSchema,IntakeHandoffCaptureSchema,
@@ -108,10 +109,29 @@ export async function executeAutomation(
         }
       }
       if(input.eventType!=='RESUME')return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:waiting.id}});
-      const target=string(waiting.data.target),output=input.payload?.output;
+      const target=string(waiting.data.target),rawOutput=input.payload?.output;
+      const output=waiting.type==='http'&&waiting.data.httpConfigVersion!==undefined&&waiting.data.responseMode==='body'&&input.payload?.outcome==='success'
+        ?(rawOutput&&typeof rawOutput==='object'&&'body' in rawOutput?rawOutput.body:null):rawOutput;
       if(safeKey(target))variables[target]=stateVersion===1?runtimeJson(runtimeText(runtimeJson(output??null))):runtimeJson(output);
       const outcome=string(input.payload?.outcome)||'unknown',allowed=automationNodePorts(waiting);
       current=next(published.graph,waiting.id,allowed.includes(outcome)?outcome:allowed.at(-1))??null;
+    }else if(waiting.type==='whatsapp-flow'){
+      if(!input.flowSimulation)throw Error('AUTOMATION_FLOW_TRANSPORT_DISABLED');
+      const config=WhatsAppFlowConfig.parse(waiting.data);
+      const {waitId,deadlineAt}=state.waiting;
+      if(!waitId||deadlineAt===undefined||input.inputWait?.waitId!==waitId)throw Error('AUTOMATION_SIMULATION_FLOW_WAIT_MISMATCH');
+      let port='timeout';
+      if(input.now.getTime()<deadlineAt){
+        const event=input.flowResponse;
+        if(!event||event.nodeId!==waiting.id||event.waitId!==waitId)throw Error('AUTOMATION_SIMULATION_FLOW_WAIT_MISMATCH');
+        const answer=event.type==='FLOW_REPLY'?readFlowReply({type:'nfm_reply',nfm_reply:{name:'flow',response_json:JSON.stringify({...event.fields,flow_token:waitId})}},waitId,config.responseField):null;
+        if(answer!==null&&safeKey(config.variable)){
+          variables[config.variable]=runtimeJson(answer);
+          port='completed';
+        }else port='error';
+      }
+      trace.push({nodeId:waiting.id,type:waiting.type,label:waiting.label,input:{},output:{port}});
+      current=next(published.graph,waiting.id,port)??null;
     }else if(waiting.type==='directory-menu'){
       const saved=state.waiting,{config,route,text,errorText,backValue}=directoryMenu(waiting,state);
       if(!route.agents.length)throw Error('AUTOMATION_MENU_WAIT_INVALID');
@@ -180,7 +200,7 @@ export async function executeAutomation(
         else{
           const selected=input.text.trim(),option=menuOptions(waiting).find(item=>item.value===selected);
           if(option){
-            const variable=string(waiting.data.variable)||'menu.choice';if(safeKey(variable))variables[variable]=selected;
+            const variable=string(waiting.data.variable)||'menu.choice';if(config.choiceStorage!=='NONE'&&safeKey(variable))variables[variable]=config.choiceStorage==='LABEL'?option.label:selected;
             current=next(published.graph,waiting.id,`option-${option.value}`)??null;
           }else{
             const invalidAttempts=saved.invalidAttempts!+1;
@@ -250,6 +270,17 @@ export async function executeAutomation(
     }
     const node=published.graph.nodes.find(candidate=>candidate.id===current);if(!node)throw new Error('AUTOMATION_NODE_MISSING');
     const record={nodeId:node.id,type:node.type,label:node.label,input:{message:variables.message??''},output:{} as Record<string,unknown>};trace.push(record);
+    if(node.type==='whatsapp-flow'){
+      if(!input.flowSimulation||!input.effectWaitId)throw Error('AUTOMATION_FLOW_TRANSPORT_DISABLED');
+      const config=WhatsAppFlowConfig.parse(node.data);
+      const waitId=input.effectWaitId({automationId:state.automationId,version:state.version,nodeId:node.id,step:state.steps});
+      const deadlineAt=input.now.getTime()+config.timeoutSeconds*1000;
+      state.nodeId=node.id;
+      state.waiting={kind:'EVENT',nodeId:node.id,waitId,deadlineAt};
+      record.output={simulated:true,field:config.responseField};
+      return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:node.id,waitId,deadlineAt:new Date(deadlineAt)},
+        flowWait:{nodeId:node.id,waitId,field:config.responseField,body:config.body,cta:config.cta}});
+    }
     if(node.type==='end') {current=null;continue;}
     if(node.type==='handoff'){
       if(node.data.handoffVersion===3){
@@ -352,7 +383,7 @@ export async function executeAutomation(
     if(dataTypes.has(node.type)){
       if(node.data.configVersion===2){
         if(!isDataNodeType(node.type)||!getDataNodeV2Schema(node.type).safeParse(node.data).success)throw new Error('AUTOMATION_DATA_CONFIG_INVALID');
-        try{record.output=executeDataNode(node.type,node.data,variables,stateVersion===2?'json':'legacy');
+        try{record.output=executeDataNode(node.type,node.data,variables,stateVersion===2?'json':'legacy',input.now);
           current=next(published.graph,node.id,'success')??null;
         }catch(error){
           const code=error instanceof Error?error.message:'';

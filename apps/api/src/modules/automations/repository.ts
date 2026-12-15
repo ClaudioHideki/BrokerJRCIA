@@ -8,7 +8,7 @@ import { unknownOutboxDiagnostic } from './outbox-diagnostics.js';
 import type {GroupPhysicalPolicy} from '../whatsapp-groups/automation-authority.js';
 import { z } from 'zod';
 
-export interface DefinitionRow {id:string;organizationId:string;name:string;lifecycleStatus:'DRAFT'|'PUBLISHED'|'ARCHIVED';draftGraph:AutomationGraphV1;draftRevision:number;activeVersion:number|null;updatedAt:Date}
+export interface DefinitionRow {description?:string|null;id:string;organizationId:string;name:string;lifecycleStatus:'DRAFT'|'PUBLISHED'|'ARCHIVED';draftGraph:AutomationGraphV1;draftRevision:number;activeVersion:number|null;updatedAt:Date}
 export interface DefinitionPageCursor {updatedAt:string;id:string}
 export interface DefinitionPageRow extends DefinitionRow {cursorUpdatedAt:string}
 export interface VersionRow {automationId:string;organizationId:string;version:number;graph:AutomationGraphV1;checksum:string;publishedAt:Date;runtimeStateVersion?:1|2}
@@ -45,18 +45,18 @@ const outboxClaimEligible=`(o.status='PENDING' AND o.available_at<=now() OR
   AND o.lease_expires_at<=now())`;
 
 const runtimeTenantActive=`exists(select 1 from organizations runtime_org join flow_features runtime_feature on runtime_feature.organization_id=runtime_org.id where runtime_org.id=$1 and runtime_org.status='ACTIVE' and runtime_feature.enabled)`;
-const definitionColumns=`id,organization_id AS "organizationId",name,lifecycle_status AS "lifecycleStatus",draft_graph AS "draftGraph",draft_revision AS "draftRevision",active_version AS "activeVersion",updated_at AS "updatedAt"`;
+const definitionColumns=`id,organization_id AS "organizationId",name,description,lifecycle_status AS "lifecycleStatus",draft_graph AS "draftGraph",draft_revision AS "draftRevision",active_version AS "activeVersion",updated_at AS "updatedAt"`;
 const versionColumns=`automation_id AS "automationId",organization_id AS "organizationId",version,graph,checksum,published_at AS "publishedAt",runtime_state_version AS "runtimeStateVersion"`;
 const bindingColumns=`id,organization_id AS "organizationId",automation_id AS "automationId",version,channel_id AS "channelId",human_destination_id AS "humanDestinationId",status,revision,created_at AS "createdAt",updated_at AS "updatedAt"`;
 const executionColumns=`id,organization_id AS "organizationId",automation_id AS "automationId",version,binding_id AS "bindingId",channel_id AS "channelId",conversation_id AS "conversationId",status,current_node_id AS "currentNodeId",correlation_id AS "correlationId",state,input,error_code AS "errorCode",attempts,started_at AS "startedAt",updated_at AS "updatedAt",completed_at AS "completedAt",lease_token AS "leaseToken"`;
 const claimedExecutionColumns=executionColumns.split(',').map(column=>`e.${column}`).join(',');
 
 export interface AutomationRepository {
- listDefinitions(tx:TenantTransaction,org:string,options:{pageSize:number;cursor?:DefinitionPageCursor}):Promise<{rows:DefinitionPageRow[];hasMore:boolean}>;
+ listDefinitions(tx:TenantTransaction,org:string,options:{pageSize:number;cursor?:DefinitionPageCursor;q?:string;status?:'DRAFT'|'PUBLISHED'|'ARCHIVED'}):Promise<{rows:DefinitionPageRow[];hasMore:boolean}>;
  listSubflowVersions(tx:TenantTransaction,org:string,rootId:string,options:{pageSize:number;cursor?:SubflowCatalogCursor}):Promise<{rows:AutomationSubflowCatalogItem[];hasMore:boolean}>;
  getDefinition(tx:TenantTransaction,org:string,id:string,lock?:boolean):Promise<DefinitionRow|null>;
- insertDefinition(tx:TenantTransaction,row:{org:string;id:string;name:string;graph:AutomationGraphV1}):Promise<DefinitionRow>;
- updateDefinition(tx:TenantTransaction,row:{org:string;id:string;name:string;graph:AutomationGraphV1;revision:number}):Promise<DefinitionRow|null>;
+ insertDefinition(tx:TenantTransaction,row:{org:string;id:string;name:string;description?:string|undefined;graph:AutomationGraphV1}):Promise<DefinitionRow>;
+ updateDefinition(tx:TenantTransaction,row:{org:string;id:string;name:string;description?:string|undefined;graph:AutomationGraphV1;revision:number}):Promise<DefinitionRow|null>;
  insertVersion(tx:TenantTransaction,row:{org:string;id:string;version:number;graph:AutomationGraphV1;checksum:string;runtimeStateVersion?:1|2}):Promise<VersionRow>;
  activateVersion(tx:TenantTransaction,org:string,id:string,version:number):Promise<DefinitionRow>;
  getVersion(tx:TenantTransaction,org:string,id:string,version:number):Promise<VersionRow|null>;
@@ -100,13 +100,15 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     const rows=(await tx.query<DefinitionPageRow>(`select ${definitionColumns},to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorUpdatedAt"
       from automation_definitions where organization_id=$1
       and ($2::timestamptz is null or (updated_at,id)<($2::timestamptz,$3::uuid))
+      and ($5::text is null or strpos(lower(name),lower($5))>0 or strpos(id::text,lower($5))>0)
+      and ($6::text is null or lifecycle_status=$6)
       order by updated_at desc,id desc limit $4`,
-      [org,options.cursor?.updatedAt??null,options.cursor?.id??null,options.pageSize+1])).rows;
+      [org,options.cursor?.updatedAt??null,options.cursor?.id??null,options.pageSize+1,options.q??null,options.status??null])).rows;
     return {rows:rows.slice(0,options.pageSize),hasMore:rows.length>options.pageSize};
   },
   async getDefinition(tx,org,id,lock=false){return (await tx.query<DefinitionRow>(`select ${definitionColumns} from automation_definitions where organization_id=$1 and id=$2 ${lock?'for update':''}`,[org,id])).rows[0]??null;},
-  async insertDefinition(tx,row){return (await tx.query<DefinitionRow>(`insert into automation_definitions(organization_id,id,name,draft_graph) values($1,$2,$3,$4) returning ${definitionColumns}`,[row.org,row.id,row.name,JSON.stringify(row.graph)])).rows[0]!;},
-  async updateDefinition(tx,row){return (await tx.query<DefinitionRow>(`update automation_definitions set name=$3,draft_graph=$4,draft_revision=draft_revision+1,updated_at=now() where organization_id=$1 and id=$2 and draft_revision=$5 and lifecycle_status<>'ARCHIVED' returning ${definitionColumns}`,[row.org,row.id,row.name,JSON.stringify(row.graph),row.revision])).rows[0]??null;},
+  async insertDefinition(tx,row){return (await tx.query<DefinitionRow>(`insert into automation_definitions(organization_id,id,name,draft_graph,description) values($1,$2,$3,$4,$5) returning ${definitionColumns}`,[row.org,row.id,row.name,JSON.stringify(row.graph),row.description||null])).rows[0]!;},
+  async updateDefinition(tx,row){return (await tx.query<DefinitionRow>(`update automation_definitions set name=$3,draft_graph=$4,description=CASE WHEN $6::text IS NULL THEN description ELSE NULLIF($6,'') END,draft_revision=draft_revision+1,updated_at=now() where organization_id=$1 and id=$2 and draft_revision=$5 and lifecycle_status<>'ARCHIVED' returning ${definitionColumns}`,[row.org,row.id,row.name,JSON.stringify(row.graph),row.revision,row.description??null])).rows[0]??null;},
   async insertVersion(tx,row){return (await tx.query<VersionRow>(`insert into automation_versions(organization_id,automation_id,version,graph,checksum,runtime_state_version) values($1,$2,$3,$4,$5,$6) returning ${versionColumns}`,[row.org,row.id,row.version,JSON.stringify(row.graph),row.checksum,row.runtimeStateVersion??1])).rows[0]!;},
   async activateVersion(tx,org,id,version){return (await tx.query<DefinitionRow>(`update automation_definitions set active_version=$3,lifecycle_status='PUBLISHED',updated_at=now() where organization_id=$1 and id=$2 returning ${definitionColumns}`,[org,id,version])).rows[0]!;},
   async getVersion(tx,org,id,version){return (await tx.query<VersionRow>(`select ${versionColumns} from automation_versions where organization_id=$1 and automation_id=$2 and version=$3`,[org,id,version])).rows[0]??null;},

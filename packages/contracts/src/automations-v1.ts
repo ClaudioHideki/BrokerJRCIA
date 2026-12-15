@@ -1,3 +1,4 @@
+import {WhatsAppFlowDraft} from './whatsapp-flow.js';
 import { z } from 'zod';
 import { AttendanceDiagnosticSchema } from './attendance-resume-v1.js';
 import { MenuWaitConfigV2Schema } from './automation-menu.js';
@@ -33,6 +34,10 @@ function findSecretKey(value: unknown): string | null {
 }
 
 export const AutomationGraphV1Schema = FlowGraphSchema.superRefine((graph, context) => {
+  graph.nodes.forEach((node,index)=>{
+    if(node.type==='whatsapp-flow'&&!WhatsAppFlowDraft.safeParse(node.data).success)
+      context.addIssue({code:'custom',path:['nodes',index,'data'],message:'Configuração de WhatsApp Flow inválida.'});
+  });
   const key = findSecretKey(graph);
   if (key) context.addIssue({ code: 'custom', message: `Secret field is not allowed in automation DTO: ${key}` });
 });
@@ -101,6 +106,7 @@ export const AutomationDefinitionV1Schema = z.strictObject({
   id: z.uuid(),
   organizationId: z.uuid(),
   name: z.string().trim().min(1).max(120),
+  description: z.string().max(150).optional(),
   lifecycleStatus: AutomationLifecycleStatusV1Schema,
   draft: z.strictObject({
     revision: z.number().int().positive(),
@@ -184,3 +190,10 @@ export type AutomationDefinitionV1 = z.infer<typeof AutomationDefinitionV1Schema
 export type AutomationPublishedVersionV1 = z.infer<typeof AutomationPublishedVersionV1Schema>;
 export type AutomationBindingV1 = z.infer<typeof AutomationBindingV1Schema>;
 export type AutomationExecutionSummaryV1 = z.infer<typeof AutomationExecutionSummaryV1Schema>;
+
+export const LigoOriginSchema=z.strictObject({
+  bot:z.string().regex(/^[a-f0-9]{24}$/),
+  group:z.string().regex(/^[a-f0-9]{24}$/),
+  revision:z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/)
+});
+export type LigoOrigin=z.infer<typeof LigoOriginSchema>;

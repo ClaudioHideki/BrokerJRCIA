@@ -1,6 +1,9 @@
-import { mapMenuEdge } from '../automations/ligo.js';
+import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
+import {RouteReview} from '../automations/RouteReview.js';
+import {LigoPalette,normalizeBlockSearch} from '../automations/LigoPalette';
+import { apiDraft,makeSurvey,mapMenuEdge } from '../automations/ligo.js';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { AUTOMATION_NODE_CATALOG_V1, FLOW_NODE_CATALOG, automationNodePorts, type FlowGraph, type FlowNode } from '@jrc/contracts';
+import { appendFlowQuestion, AUTOMATION_NODE_CATALOG_V1, FLOW_NODE_CATALOG, automationNodePorts, type FlowGraph, type FlowNode } from '@jrc/contracts';
 import { MenuEditor } from '../automations/node-editors/MenuEditor.js';
 import {BoxRoutesSchema,BoxRouteSchema} from '@jrc/contracts';
 import {DirectoryMenuEditor,directoryMenuDefaults} from '../automations/node-editors/DirectoryMenuEditor.js';
@@ -22,7 +25,7 @@ import type { ConversationActionTransport } from '../automations/conversation-ap
 const portName=(port:string,node?:FlowNode)=>node?.type==='switch'?(port==='default'?'Saída padrão':String((Array.isArray(node.data.cases)?node.data.cases:[]).find((item:unknown)=>item!==null&&typeof item==='object'&&'id' in item&&'case-'+item.id===port)?.label??port)):port==='selected'?'Atendente escolhido':port==='back'?'Voltar':port==='success'?'Sucesso':port==='error'?'Erro':port==='client_error'?'Erro do cliente':port==='server_error'?'Erro do servidor':port==='exhausted'?'Sem tentativas':port==='timeout'?'Tempo limite':port==='unknown'?'Resultado desconhecido':port==='yes'?'Sim':port==='no'?'Não':port==='open'?'Dentro do horário':port==='closed'?'Fora do horário':port.startsWith('option-')?'Opção '+port.slice(7):'Continuar';
 const ioTypes=['http','sql','code','ai-generate','ai-classify','ai-extract','ai-summarize','ai-agent'];
 type CatalogItem={type:string;label:string;description:string;category?:string;version?:number};
-export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
+export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
  const [selected,setSelected]=useState(graph.nodes[0]?.id??'');
  const [historyVersion,setHistoryVersion]=useState(0);
  const history=useRef<{items:FlowGraph[];index:number}>({items:[graph],index:0});
@@ -69,6 +72,10 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
  },[]);
  const [connecting,setConnecting]=useState<{source:string;port:string}|null>(null);
  const [search,setSearch]=useState('');
+ const [failedQuestion,setFailedQuestion]=useState<string|null>(null);
+ const [locate,setLocate]=useState('');
+ const term=normalizeBlockSearch(locate);
+ const matches=term?graph.nodes.filter(n=>[n.id,n.label,n.type].some(s=>normalizeBlockSearch(s).includes(term))):[];
  const drag=useRef<{id:string;x:number;y:number;originX:number;originY:number;moved:boolean}|null>(null);
  const node=graph.nodes.find(n=>n.id===selected);
  const patch=(value:Partial<FlowNode>)=>{if(node)emitGraph({...graph,nodes:graph.nodes.map(n=>n.id===node.id?{...n,...value}:n)});};
@@ -80,9 +87,14 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
   emitGraph({...graph,edges});setConnecting(null);
  };
  const ports=(current:FlowNode)=>catalog===AUTOMATION_NODE_CATALOG_V1?automationNodePorts(current):['delay','subflow'].includes(current.type)?['next']:automationNodePorts(current);
- const add=(type:string,position?:{x:number;y:number})=>{
-  const definition=catalog.find(n=>n.type===type)!;
-  const id=crypto.randomUUID();
+ const alternatives:Record<string,string[]>={
+  Script:['variable','data-set','data-rename','data-pick','data-merge','data-map','data-filter','json-parse','json-stringify','expression'],
+  Form:['input'],Text:['message'],Menu:['menu'],Conditional:['condition','switch','schedule'],
+  Image:['media'],Video:['media'],Human:['handoff'],Redirect:['condition','switch']
+ };
+ const choices=node?.type==='unsupported'&&typeof node.data.sourceType==='string'
+  ?catalog.filter(item=>Object.hasOwn(alternatives,String(node.data.sourceType))&&alternatives[String(node.data.sourceType)]!.includes(item.type)):[];
+ const initialData=(type:string)=>{
   const defaults:Record<string,unknown>=type==='switch'?{switchVersion:1,variable:'message',cases:[{id:'first',label:'Primeira opção',value:'1'},{id:'second',label:'Segunda opção',value:'2'}]}:type==='message'?{text:'Nova mensagem'}:type==='input'?{inputConfigVersion:1,text:'Qual é sua resposta?',variable:'resposta'}:type==='menu'?{text:'Escolha uma opção:',variable:'menu.choice',options:[{value:'1',label:'Comercial'},{value:'2',label:'Suporte'}]}:type==='variable'?{variable:'variavel',value:''}:type==='condition'?{field:'message',operator:'equals',value:''}:type==='handoff'?{handoffVersion:1}:type==='delay'?{seconds:60}:type==='subflow'?{automationId:'',timeoutMs:10000}:type==='http'?{httpConfigVersion:1,method:'GET',url:'',credentialId:'',queryParameters:{},target:'http.result',timeoutMs:15000,maxResponseBytes:32768,retryAttempts:0}:type==='sql'?{credentialId:'',query:'SELECT 1',parameters:[],target:'sql.result',timeoutMs:5000,maxRows:100}:type==='code'?{code:'return input;',input:{},target:'code.result'}:type.startsWith('ai-')?{aiConfigVersion:1,operation:type.replace('ai-',''),credentialId:'',model:'',content:'{{message}}',target:'ai.result',timeoutMs:15000,maxOutputTokens:256,maxResponseBytes:32768,maxCostMicros:100000,...(type==='ai-classify'?{categories:['Comercial','Suporte']}:type==='ai-extract'?{fields:[{name:'nome',type:'string'}]}:{})}:isDataNodeType(type)?{configVersion:2,target:'resultado',errorVariable:'erro',...(type==='data-set'?{valueSource:{kind:'LITERAL',value:''}}:type==='data-merge'?{sources:['','']}:type==='data-pick'?{source:'',keys:['']}:type==='data-map'?{source:'',field:''}:type==='data-filter'?{source:'',field:'',operator:'equals',valueSource:{kind:'LITERAL',value:''}}:type==='expression'?{source:'',operation:'REFERENCE'}:{source:''})}:{};
   if(type==='schedule')Object.assign(defaults,{timezone:'America/Sao_Paulo',weekly:[{day:1,start:'09:00',end:'18:00'}],exceptions:[]});
   if(type==='directory-menu')Object.assign(defaults,directoryMenuDefaults(boxRoutes));
@@ -90,14 +102,32 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
   if(type==='media')Object.assign(defaults,{mediaEffectVersion:2,channelId:'',mediaId:'',mediaRevision:1,caption:'',target:'media.result',timeoutMs:15000});
   if(type==='domain')Object.assign(defaults,{conversationEffectVersion:2,operation:'domain',channelId:'',command:'create_lead',target:'domain.result',timeoutMs:15000});
   if(['tag','attribute','note','resolve'].includes(type))Object.assign(defaults,{conversationEffectVersion:2,operation:type,channelId:'',target:'action.result',timeoutMs:15000,...(type==='note'?{text:''}:type==='resolve'?{status:'RESOLVED'}:{resourceId:'',resourceRevision:'',...(type==='attribute'?{valueSource:{kind:'LITERAL',value:''}}:{})})});
+  return defaults;
+ };
+ const add=(type:string,position?:{x:number;y:number})=>{
+  const definition=catalog.find(n=>n.type===type)!;
+  const id=crypto.randomUUID();
+  const defaults=initialData(type);
   emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:definition.label,position:position??{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:defaults}]});
   setSelected(id);
  };
+ function addWhatsAppDraft(){
+   if(!editable||graph.nodes.length>=150||!handoffContext)return;
+   const id=crypto.randomUUID()
+   const draft={id,type:'whatsapp-flow',label:'WhatsApp Flow',position:{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:{flowVersion:1,connectionId:'',flowId:'',screen:'',body:'',cta:'Abrir formulário'}}
+   emitGraph({...graph,nodes:[...graph.nodes,draft]});setSelected(id)
+ }
  const width=Math.max(1200,...graph.nodes.map(n=>n.position.x+offset.x+300));
  const height=Math.max(650,...graph.nodes.map(n=>n.position.y+offset.y+360));
  return <div className="flows-builder">
-  <aside className="flows-palette"><h3>Blocos</h3><p>Construa o caminho da conversa.</p><label>Buscar bloco<input aria-label="Buscar bloco" value={search} onChange={event=>setSearch(event.target.value)}/></label>
-   {catalog.filter(item=>(item.label+' '+item.category).toLowerCase().includes(search.toLowerCase())).map(c=><button type="button" draggable={editable} onDragStart={event=>event.dataTransfer.setData('application/x-jrc-node',c.type)} key={c.type} disabled={!editable||graph.nodes.length>=150||(c.type==='start'&&graph.nodes.some(n=>n.type==='start'))} onClick={()=>add(c.type)} title={c.description}><span className={'flow-dot flow-dot--'+c.type}/><span>{c.label}{c.category&&<small>{c.category}</small>}</span></button>)}
+  <aside className="flows-palette">
+   {catalog.some(item=>item.version===1)&&<LigoPalette catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={add} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
+   {catalog.some(item=>item.version===1)&&<RouteReview graph={graph} focus={focusNode}/>}
+   <div className="bot-locate"><label>Localizar bloco<input type="search" placeholder="Nome ou ID no fluxo" value={locate} maxLength={160} onChange={e=>setLocate(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setLocate('');if(e.key==='Enter'&&matches[0]){e.preventDefault();focusNode(matches[0].id)}}}/></label>
+   {term&&<div aria-live="polite">{!matches.length?'Nenhum bloco encontrado':matches.map(n=><button type="button" key={n.id} title={n.id} onClick={()=>focusNode(n.id)}>Ir para {n.label}</button>)}</div>}</div>
+   <h3>Blocos</h3><p>Construa o caminho da conversa.</p><label>Buscar bloco<input aria-label="Buscar bloco" value={search} onChange={event=>setSearch(event.target.value)}/></label>
+   {handoffContext&&normalizeBlockSearch('WhatsApp Flow Meta oficial prévia').includes(normalizeBlockSearch(search))&&<button className="wa-draft-action" type="button" onClick={addWhatsAppDraft} disabled={!editable||graph.nodes.length>=150}>WhatsApp Flow · Prévia</button>}
+   {catalog.filter(item=>normalizeBlockSearch([item.label,item.category,item.type].join(' ')).includes(normalizeBlockSearch(search))).map(c=><button type="button" draggable={editable} onDragStart={event=>event.dataTransfer.setData('application/x-jrc-node',c.type)} key={c.type} disabled={!editable||graph.nodes.length>=150||(c.type==='start'&&graph.nodes.some(n=>n.type==='start'))} onClick={()=>add(c.type)} title={c.description}><span className={'flow-dot flow-dot--'+c.type}/><span>{c.label}{c.category&&<small>{c.category}</small>}</span></button>)}
    <small>Arraste os blocos. Clique em uma saída e depois no bloco de destino, ou use “Próximos passos”.</small>
   </aside>
   <section className="flows-canvas-wrap" aria-label="Canvas do flow">
@@ -126,7 +156,7 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
         onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onKeyDown={event=>{if(!editable)return;if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();removeNode(n.id);return;}const delta=event.shiftKey?20:5;if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();const dx=event.key==='ArrowLeft'?-delta:event.key==='ArrowRight'?delta:0,dy=event.key==='ArrowUp'?-delta:event.key==='ArrowDown'?delta:0;emitGraph({...graph,nodes:graph.nodes.map(item=>item.id===n.id?{...item,position:{x:Math.max(-10000,item.position.x+dx),y:Math.max(-10000,item.position.y+dy)}}:item)});}}}>
         <span className={'flow-dot flow-dot--'+n.type}/><strong>{n.label}</strong>
        </button>
-       <small>{catalog.find(c=>c.type===n.type)?.label??'Requer adaptação'}</small>
+       <small>{catalog.find(c=>c.type===n.type)?.label??(n.type==='whatsapp-flow'?'Prévia Meta':'Requer adaptação')}</small>
        <div className="flow-node-ports">{ports(n).map(port=><button type="button" key={port} disabled={!editable} aria-label={'Conectar '+n.label+' '+portName(port,n)} onClick={()=>{setSelected(n.id);setConnecting({source:n.id,port});}}>{portName(port,n)}<span/></button>)}</div>
       </div>)}
      </div>
@@ -136,6 +166,7 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
   </section>
   <aside className="flows-inspector"><h3>Configurar bloco</h3>{node?<fieldset disabled={!editable}>
    <label>Nome do bloco<input value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>
+   {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
    {node.type==='start'&&catalog.some(item=>item.type==='start'&&item.version===1)&&<EntryEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>}
    {node.type==='directory-menu'&&<DirectoryMenuEditor key={node.id} node={node} routes={boxRoutes} editable={editable} canCreateRoute={Boolean(start&&(start.data.boxRoutes===undefined||declared.success))} onChange={next=>patch({data:next})} onCreateRoute={(pt,en)=>{
     if(!start)return;let base=pt.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,55)||'department';
@@ -145,8 +176,18 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
    }}/>}
    {node.type==='handoff'&&node.data.handoffVersion===3&&<label>Departamento deste encaminhamento<select value={String(node.data.routeKey??'')} onChange={e=>patch({data:{handoffVersion:3,routeKey:e.target.value}})}><option value="">Selecione o departamento</option>{boxRoutes.map(r=><option key={r.routeKey} value={r.routeKey}>{r.labels.pt} / {r.labels.en}</option>)}</select></label>}
    {['message','menu'].includes(node.type)&&<label>{node.type==='message'?'Mensagem':'Mensagem do menu'}<textarea rows={5} maxLength={4096} value={String(node.data.text??'')} onChange={e=>data('text',e.target.value)}/></label>}
-   {['variable','menu'].includes(node.type)&&<label>Variável<input value={String(node.data.variable??'')} maxLength={100} onChange={e=>data('variable',e.target.value)}/></label>}
+   {['variable','menu'].includes(node.type)&&!(node.type==='menu'&&node.data.menuConfigVersion===2&&node.data.choiceStorage==='NONE')&&<label>Variável<input value={String(node.data.variable??'')} maxLength={100} onChange={e=>data('variable',e.target.value)}/></label>}
    {node.type==='input'&&<InputEditor node={node} editable={editable} allowTypedCapture={catalog.some(item=>item.type==='input'&&item.version===1)} onChange={next=>patch({data:next})}/>}
+   {node.type==='input'&&catalog.some(item=>item.type==='input'&&item.version===1)&&<div>
+    <button type="button" disabled={!editable||graph.nodes.length>=150||graph.edges.length>=300} onClick={()=>{
+      if(!editable)return;
+      const id=crypto.randomUUID(), updated=appendFlowQuestion(graph,node.id,id,crypto.randomUUID());
+      if(!updated){setFailedQuestion(node.id);return}
+      setFailedQuestion(null);emitGraph(updated);setSelected(id);
+    }}>Adicionar pergunta</button>
+    <small>A próxima pergunta será feita após uma resposta válida. Revise a variável e configure o prazo de cada pergunta.</small>
+    {failedQuestion===node.id&&<p role="alert">Não foi possível inserir a pergunta. Revise as saídas e os limites do fluxo.</p>}
+   </div>}
    {node.type==='switch'&&<SwitchEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} onChange={next=>patch({data:next})}/>}
    {['tag','attribute','note','resolve','media','domain'].includes(node.type)&&(actionContext?<ConversationActionEditor key={node.id} node={node} editable={editable} transport={actionContext.transport} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para escolher a caixa e seus recursos pelo nome.</p>)}
    {node.type==='menu'&&<MenuEditor node={node} edges={graph.edges} editable={editable} allowAttemptLimit={catalog.some(item=>item.type==='menu'&&item.version===1)} onChange={(nextData,edges)=>emitGraph({...graph,nodes:graph.nodes.map(current=>current.id===node.id?{...current,data:nextData}:current),edges})}/>}
@@ -162,14 +203,50 @@ export function FlowCanvas({graph,onChange,editable,catalog=FLOW_NODE_CATALOG as
    {node.type==='sql'&&<label>Consulta somente leitura<textarea rows={6} value={String(node.data.query??'')} onChange={e=>data('query',e.target.value)}/></label>}
    {node.type==='code'&&<label>JavaScript isolado<textarea rows={8} value={String(node.data.code??'')} onChange={e=>data('code',e.target.value)}/></label>}
    {node.type.startsWith('ai-')&&(aiContext?<AiNodeEditor key={aiContext.organizationId+':'+node.id} node={node} editable={editable} {...aiContext} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para selecionar uma credencial e modelo pelo nome.</p>)}
+   {node.type==='unsupported'&&choices.length>0&&<label>Adaptar bloco importado
+    <select value="" disabled={!editable} onChange={event=>{
+      const option=choices.find(value=>value.type===event.target.value);
+      if(option&&editable)patch({type:option.type,label:option.label,data:initialData(option.type)});
+    }}>
+     <option value="">Escolha a operação e revise os parâmetros</option>
+     {choices.map(option=><option key={option.type} value={option.type}>{option.label}</option>)}
+    </select>
+   </label>}
+   {node.type==='unsupported'&&node.data.sourceType==='APIV2'&&catalog.some(item=>item.type==='http'&&item.version===1)&&<>
+    <label>Método da API v2
+     <select disabled={!editable} value="" onChange={event=>{
+       const m=event.target.value
+       if(editable&&(m==='GET'||m==='POST'||m==='PUT'||m==='PATCH'))patch(apiDraft(node.id,m))
+     }}>
+      <option value="">Escolha o método confirmado</option>
+      {['GET','POST','PUT','PATCH'].map(m=><option key={m} value={m}>{m}</option>)}
+     </select>
+    </label>
+    <p>Revise endereço, credencial, resposta e saídas. O Broker prepara a configuração sem disparar uma chamada.</p>
+   </>}
+   {node.type==='unsupported'&&node.data.sourceType==='Nps'&&catalog.some(item=>item.type==='menu'&&item.version===1)&&<>
+    <p>Pesquisa do Broker com nota de 1 a 5, sem vínculo externo. Revise a variável nota e associe as saídas.</p>
+    <button type="button" disabled={!editable} onClick={()=>patch({type:'menu',label:'Pesquisa local',data:makeSurvey()})}>Configurar pesquisa local de 1 a 5</button>
+   </>}
+   {node.type==='unsupported'&&node.data.sourceType==='Group'&&subflowContext&&<button type="button" disabled={!editable} onClick={()=>patch({type:'subflow',data:{}})}>Configurar como subfluxo versionado</button>}
    {node.type==='unsupported'&&<p role="note">{node.data.sourceType==='IMPORT_REVIEW_REQUIRED'?'Revise todos os campos, expressões, credenciais e caminhos importados. Depois remova este aviso, salve, valide e teste antes de publicar.':'Este bloco importado precisa ser substituído por um bloco JRC. O rascunho pode ser salvo; a publicação fica bloqueada até a adaptação.'}</p>}
    {node.type==='handoff'&&(handoffContext?<HandoffEditor key={handoffContext.organizationId+':'+node.id} node={node} editable={editable} client={handoffContext.client} organizationId={handoffContext.organizationId} onChange={next=>patch({data:next})}/>:<p>Configure o destino humano no editor de Automações para obter uma transferência confirmada.</p>)}
    {graph.edges.filter(edge=>edge.source===node.id&&/^review-\d+$/.test(edge.port)).map(edge=>
      <div key={edge.id}>Ligação sem opção confirmada → {graph.nodes.find(n=>n.id===edge.target)?.label}
+       {node.type!=='unsupported'&&node.type!=='menu'&&<label>Associar à saída
+        <select value="" disabled={!editable} onChange={event=>{
+          const port=event.target.value;
+          if(!editable||!ports(node).includes(port)||graph.edges.some(e=>e.source===node.id&&e.port===port))return;
+          emitGraph({...graph,edges:graph.edges.map(e=>e.id===edge.id?{...e,port}:e)});
+        }}>
+          <option value="">Selecione a saída</option>
+          {ports(node).filter(port=>!graph.edges.some(e=>e.source===node.id&&e.port===port)).map(port=><option key={port} value={port}>{portName(port,node)}</option>)}
+        </select>
+       </label>}
        {node.type==='menu'&&<label>Associar à opção
          <select value="" disabled={!editable} onChange={event=>emitGraph(mapMenuEdge(graph,edge.id,event.target.value))}>
            <option value="">Selecione a saída</option>
-           {ports(node).filter(port=>port.startsWith('option-')&&!graph.edges.some(e=>e.source===node.id&&e.port===port))
+           {ports(node).filter(port=>!graph.edges.some(e=>e.source===node.id&&e.port===port))
              .map(port=><option key={port} value={port}>{portName(port,node)}</option>)}
          </select>
        </label>}

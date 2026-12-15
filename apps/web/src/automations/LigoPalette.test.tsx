@@ -1,0 +1,53 @@
+// @vitest-environment jsdom
+import { it, expect, vi } from "vitest";
+import { fireEvent, render, within } from "@testing-library/react";
+import { AUTOMATION_NODE_CATALOG_V1 } from "@jrc/contracts";
+import { LigoPalette } from "./LigoPalette.js";
+import { references } from "./ligo-palette.js";
+
+it("checks each of 142 rows and the complete allowlist of native shortcuts", () => {
+  const add = vi.fn();
+  const screen = render(
+    <LigoPalette catalog={AUTOMATION_NODE_CATALOG_V1} editable onAdd={add} />,
+  );
+  fireEvent.click(screen.getByText("Referência Ligo · 142 blocos"));
+  const allowed = new Map<number, string>([
+    [1, "message"],
+    [2, "menu"],
+    [4, "input"],
+    [7, "delay"],
+    [11, "media"],
+    [12, "media"],
+    [13, "media"],
+    [14, "media"],
+    [15, "ai-generate"],
+    [16, "ai-generate"],
+    [21, "handoff"],
+    [27, "http"],
+    [28, "http"],
+    [33, "subflow"],
+    [34, "condition"],
+  ]);
+  for (const origin of ["Chatbot", "URA"]) {
+    fireEvent.change(screen.getByLabelText("Biblioteca de origem"), {
+      target: { value: origin },
+    });
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(origin === "Chatbot" ? 82 : 60);
+    references
+      .filter((r) => r[1] === origin)
+      .forEach(([id, , category, name], index) => {
+        const row = within(rows[index]!);
+        expect(row.getByText(category + " · " + id)).toBeVisible();
+        expect(row.getByText(name)).toBeVisible();
+        const type = allowed.get(Number(id.slice(4)));
+        if (!type) {
+          expect(row.queryByRole("button")).toBeNull();
+          return;
+        }
+        fireEvent.click(row.getByRole("button"));
+        expect(add).toHaveBeenLastCalledWith(type);
+      });
+  }
+  expect(add).toHaveBeenCalledTimes(15);
+});

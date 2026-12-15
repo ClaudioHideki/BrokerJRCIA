@@ -1,7 +1,7 @@
 import {HistoryImportPanel} from '../channels/HistoryImportPanel.js';
 import {HistorySyncPanel} from '../channels/HistorySyncPanel.js';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {Link,useParams} from 'react-router';
+import {Link,useParams,useLocation} from 'react-router';
 import type {AutomationBindingV1,AutomationDefinitionV1,ChannelV1,ConnectionAction} from '@jrc/contracts';
 import {useApiClient,useSession} from '../auth/SessionProvider.js';
 import {ApiClientError} from '../api/client.js';
@@ -38,7 +38,9 @@ function ChannelDetail(){
  const [reconciliationRequired,setReconciliationRequired]=useState(false);
  const [initialLoading,setInitialLoading]=useState(true),[loadRevision,setLoadRevision]=useState(0),[loadFailure,setLoadFailure]=useState<number|null>(null);
  const [challengeBlocked,setChallengeBlocked]=useState(false);const challengeGeneration=useRef(0);
+ const openFlow=new URLSearchParams(useLocation().search).get('area')==='flow';
  const [area,setArea]=useState<Area>('overview'),[flowRequested,setFlowRequested]=useState(false);
+ useEffect(()=>{if(openFlow&&channel?.id===id&&!channel.archivedAt){setArea('flow');setFlowRequested(true)}},[openFlow,channel?.id,id,channel?.archivedAt]);
  const [automations,setAutomations]=useState<AutomationDefinitionV1[]>([]),[catalogState,setCatalogState]=useState<'IDLE'|'LOADING'|'LOADED'|'ERROR'>('IDLE'),[automationId,setAutomationId]=useState(''),[displayName,setDisplayName]=useState(''),[destination,setDestination]=useState('');
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now());const pending=useRef(false);
  const [deleted,setDeleted]=useState(false);
@@ -201,11 +203,11 @@ function ChannelDetail(){
      {canManage&&session&&<ChannelOperationSetup client={client} organizationId={session.activeOrganization.id} channelId={id} tenantRevision={tenantRevision}/>}
     </>}
     {visibleArea==='flow'&&!archived&&<>
-     {canManage&&<section className="panel"><h2>Flow por caixa</h2><p>Configure departamentos, times e atendentes na página Flow. Os modelos reutilizáveis usam os membros autorizados desta caixa.</p><Link className="button button--primary" to={'/automations?channel='+id}>Configurar departamentos e ativar Flow</Link></section>}
+     {canManage&&<section className="panel"><h2>Flow por caixa</h2><p>Configure departamentos, times e atendentes na página Flow. Os modelos reutilizáveis usam os membros autorizados desta caixa.</p><Link className="button button--primary" to={'/automations?channel='+id+(openFlow?'&area=flow':'')}>Configurar departamentos e ativar Flow</Link></section>}
      <section className="panel" id="channel-flow"><h2>Criar ou publicar o fluxo</h2>
       <p>Abra uma automação existente ou crie seu fluxo. Configure menu, captura de dados e transferência humana; salve, valide e publique a versão.</p>
       <p>O teste do editor é uma simulação. Depois da publicação, volte a esta caixa para vincular e testar no WhatsApp.</p>
-      {canManage?<Link className="button button--secondary" to={'/automations?channel='+id}>Criar ou publicar fluxo</Link>:<p>Um administrador da empresa deve publicar e vincular o fluxo. Você pode conferir os estados e acompanhar as conversas conforme seu acesso.</p>}
+      {canManage?<Link className="button button--secondary" to={'/automations?channel='+id+(openFlow?'&area=flow':'')}>Criar ou publicar fluxo</Link>:<p>Um administrador da empresa deve publicar e vincular o fluxo. Você pode conferir os estados e acompanhar as conversas conforme seu acesso.</p>}
      </section>
      <section className="panel" id="channel-bot-binding"><h2>Vincular bot à caixa</h2><p>Modo avançado para versões antigas com destinos fixos. Para modelos reutilizáveis, use Flow por caixa acima.</p>
       <p>Selecione a versão publicada que receberá novas entradas desta caixa.</p>

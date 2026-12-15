@@ -11,9 +11,64 @@ it('keeps source local until explicit confirmation and discards it on tenant cha
   fireEvent.change(view.getByLabelText('Mapa da Ligo'),{target:{files:[file]}});
   const button=await view.findByText('Criar rascunho da Ligo');
   expect(save).not.toHaveBeenCalled();
+  fireEvent.change(view.getByLabelText('Revisão de origem'),{target:{value:'r3'}});
   fireEvent.click(button);
-  expect(save).toHaveBeenCalledWith('Ligo · Principal',expect.objectContaining({nodes:[expect.objectContaining({id})]}));
+  expect(save).toHaveBeenCalledWith('Ligo · Principal',expect.objectContaining({nodes:[expect.objectContaining({id})]}),{bot:id,group:id,revision:'r3'});
   view.rerender(<LigoReview key="org-b" disabled={false} onCreate={save}/>);
   expect(view.queryByText('Criar rascunho da Ligo')).toBeNull();
   view.unmount();
 });
+
+it('previews related groups and sends only reviewed graphs with shared origin',async()=>{
+ const save=vi.fn(), a='1'.repeat(24),b='2'.repeat(24)
+ const node=(id:string,type:string)=>({id,type,fields:['Rótulo local','conteúdo privado']})
+ const raw=JSON.stringify([{bot:'Demo',nav:'',nodes:[node(a,'StartPoint'),node(b,'Group')],edges:[]},{bot:'Demo',nav:'Demo / Outro',nodes:[node(b,'StartPoint')],edges:[]}])
+ const view=render(<LigoReview disabled={false} onCreate={vi.fn()} onBatch={save}/>)
+ fireEvent.change(view.getByLabelText('Mapa da Ligo'),{target:{files:[{size:raw.length,text:async()=>raw}]}})
+ fireEvent.click(await view.findByText('Importar 2 diagramas sem textos'))
+ expect(save.mock.calls[0]?.[0].map((v:{ligo:unknown})=>v.ligo)).toEqual([{bot:a,group:a,revision:'r2'},{bot:a,group:b,revision:'r2'}])
+ expect(JSON.stringify(save.mock.calls)).not.toContain('conteúdo privado')
+ view.unmount()
+})
+
+it('requires confirmation, supports undo and discards choices on inventory replacement',async()=>{
+ const save=vi.fn(),[a,b,c,d]=['1','2','3','4'].map(s=>s.repeat(24)) as [string,string,string,string]
+ const view=render(<LigoReview disabled={false} onCreate={save}/>)
+ const file=(name:string,data:unknown)=>fireEvent.change(view.getByLabelText(name),{target:{files:[{size:200,text:async()=>JSON.stringify(data)}]}})
+ file('Mapa da Ligo',[{bot:'Demo',nav:'',nodes:[a,b,c,d].map((id,i)=>({id,type:['StartPoint','Conditional','Text','Text'][i],fields:[]})),edges:[[a,b],[b,c],[b,d]].map(([from,to],i)=>[[a,b,c][i],'Edge from '+from+' to '+to])}])
+ await view.findByLabelText('Inventário R2')
+ const inventory=[{diagrama:0,id:b,tipo:'Conditional',quantidade:1,comparacoes:[{ordem:1,variavel:'old',operador:'==',valor:'private-source',id_destino:c}]}]
+ file('Inventário R2',inventory)
+ const apply=await view.findByText('Aplicar condição à prévia')
+ expect(apply).toBeDisabled()
+ const change=(label:string,value:string)=>fireEvent.change(view.getByLabelText(label),{target:{value}})
+ change('Variável no Broker','answer');change('Valor literal no Broker','sim')
+ expect(apply).toBeDisabled()
+ change('Destino se não corresponder',d);fireEvent.click(apply)
+ expect(save).not.toHaveBeenCalled()
+ fireEvent.click(view.getByText('Criar rascunho da Ligo'))
+ expect(save.mock.calls[0]![1].nodes[1].type).toBe('condition')
+ expect(JSON.stringify(save.mock.calls)).not.toContain('private-source')
+ fireEvent.click(view.getByText('Desfazer condição'))
+ expect(view.getByText('Conditional → Revisar')).toBeVisible()
+ fireEvent.click(view.getByText('Aplicar condição à prévia'))
+ expect(view.getByText('Conditional → condition')).toBeVisible()
+ file('Inventário R2',inventory)
+ expect(await view.findByText('Conditional → Revisar')).toBeVisible()
+ view.unmount()
+})
+
+it('prepares matched POST blocks with no external settings and preserves topology',async()=>{
+ const save=vi.fn(),start='a'.repeat(24),id='b'.repeat(24)
+ const view=render(<LigoReview disabled={false} onCreate={save}/>)
+ const upload=(label:string,content:unknown)=>fireEvent.change(view.getByLabelText(label),{target:{files:[{size:100,text:async()=>JSON.stringify(content)}]}})
+ upload('Mapa da Ligo',[{bot:'Teste',nav:'',nodes:[{id:start,type:'StartPoint',fields:[]},{id,type:'APIV2',fields:[]}],edges:[[start,'Edge from '+start+' to '+id,'']]}])
+ await view.findByText('Preparar blocos API v2')
+ upload('Inventário de APIs',[{id,tipo:'APIV2',metodo:'POST',payload:'not for import'}])
+ await view.findByText('POST · configurar destino e saídas')
+ fireEvent.click(view.getByText('Criar rascunho da Ligo'))
+ expect(save.mock.calls[0]![1].nodes[1]).toMatchObject({id,type:'http',data:{method:'POST',url:'',credentialId:''}})
+ expect(save.mock.calls[0]![1].edges).toHaveLength(1)
+ expect(JSON.stringify(save.mock.calls)).not.toContain('not for import')
+ view.unmount()
+})

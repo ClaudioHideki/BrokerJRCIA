@@ -4,7 +4,7 @@
 ## Importação assistida de mapas R2 — 14/12/2026
 
 - [x] Ler o mapa por diagrama, isolar conteúdo executável e sinalizar saídas sem correspondência. Evidência em docs/ligo/CONTINUIDADE.md e testes de conversão e prévia.
-- [ ] Homologar criação e reabertura em banco de teste, isolamento de empresas e ligação de subfluxos. Nenhuma publicação autorizada.
+- [ ] Homologar ligação de subfluxos em jornadas completas. A criação e a reabertura isoladas foram testadas localmente. Nenhuma publicação autorizada.
 
 ## Nome de anexos redirecionados — 30/11/2026
 
@@ -68,3 +68,70 @@ Nenhuma execução funcional é iniciada por este bootstrap. As frentes já em a
 - Entrega independente de mensagens individuais novas com histórico incerto. Implementação e teste de regressão em PostgreSQL registrados na ADR 0007 e em `chatwoot-live-receipts.test.ts`. O aceite operacional exige conferir uma entrada real única na conversa vinculada.
 
 Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arquivo e limite. Só mover para Concluído com a prova correspondente; não converter publicação de imagem em aceite operacional.
+
+- [x] R2 em PostgreSQL descartável com duas empresas, concorrência, revisão, edição preservada e bloqueio de publicação. Falta aceite no navegador.
+- [x] Importação atômica por bot e reabertura de 35 diagramas em banco de teste. Histórico e conversão manual de grupo no canvas em validação.
+- [x] Revisar condições em memória e testar relógio, feriados, MENU e SAIR no modelo de recepção. Conferir reinício de worker.
+- [x] Validar reinício, repetição de evento e encerramento em PostgreSQL, conferir 41 regras e adaptar manualmente blocos pelo canvas. Ver [evidências](docs/ligo/EVIDENCIAS.md).
+- [ ] Resolver sete destinos e confirmar escapes e precedência antes de persistir condições executáveis. Manter integrações externas inativas.
+
+### Ligo R2 · continuação visual local de 14/12/2026
+
+- [x] Buscar bots por nome, ID e estado antes do cursor com escopo por organização.
+- [x] Criar recepção, editar a identidade do rascunho com conflito entre abas, localizar bloco e simular em dois perfis de Chromium.
+- [x] Registrar galeria sintética e matriz com cenários JRC-193 a JRC-197 em docs/ligo.
+- [ ] Conferir telas autenticadas e formulários dos blocos com acesso autorizado. Validar precedência e escape das condições antes de ligá-las ao grafo. Manter telefonia para o fim.
+
+- [x] JRC-198 — Aplicar a captura de referência à listagem JRC, agrupar ações, retirar cartões obsoletos durante a busca e testar em desktop e celular.
+- [ ] Inspecionar o conteúdo de Opções da Ligo e o estado Ligado quando o controle do navegador puder iniciar.
+
+- [x] JRC-199 — Adaptar uma comparação binária com confirmação das saídas, testar motor e reabertura no Chromium.
+- [ ] Testar o controlador de navegador a partir do checkout local como diretório padrão. Revisar 24 condições não elegíveis com evidência das saídas.
+
+### Ligo R2 · inspeção autenticada no projeto Broker JRC
+
+- [x] Confirmar acesso ao navegador e registrar as nove abas, opções de cadastro, canais, comportamentos e relatórios sem alterações na Ligo.
+- [x] Salvar, editar, reabrir e remover descrição do bot com escopo por empresa e revisão.
+- [x] Normalizar acentos e caixa em gatilhos de palavra e verificar distribuição das 30 condições.
+- [ ] Validar 8 ligações únicas e precedência em ambiente seguro. Conferir consumidores estritos, migração 0100 e digest antes de propor release. Sytel permanece adiada.
+
+### Ligo R2 · 14/12/2026 · JRC-210 e JRC-211
+
+- [x] Conferir os nomes dos 142 blocos, integrar busca no editor e testar desktop e celular.
+- [x] Persistir o modo de armazenamento do Menu V2 e testar reabertura e isolamento entre empresas.
+- [ ] Inspecionar os 139 painéis restantes e validar execução individual. Retomar em [CONTINUIDADE](docs/ligo/CONTINUIDADE.md). Telefonia por último.
+
+### Ligo e WhatsApp oficial · JRC-212 a JRC-215
+
+- [x] Conferir mais nove painéis e registrar o estado individual dos 142 itens.
+- [x] Ligar o cartão Meta à caixa pública e à navegação de Flow com testes de isolamento e retorno.
+- [x] Revisar caminhos, acrescentar perguntas, simular respostas e reabrir rascunho. Conferir os 12 atalhos.
+- [ ] Restam 70 painéis de chatbot e 60 de URA. Ver [checkpoint](docs/ligo/CONTINUIDADE.md). Homologação física não realizada.
+
+### JRC-216 e JRC-217 · WhatsApp Flow
+
+- [x] Implementar prévia JRC, sugestão de caixa autorizada, validação de rascunho e isolamento Meta. Testar reabertura em desktop e celular.
+- [x] Inspecionar Menu IA e atualizar a matriz.
+- [ ] Conferir painel de WhatsApp Flow em exemplo configurado e homologar o ciclo completo. Restam 69 painéis de chatbot e 60 de voz. Ver [continuidade](docs/ligo/CONTINUIDADE.md).
+
+## Ligo • 14/12 • incremento local de canais
+
+- [x] Ensaiar respostas do Flow, persistência das três caixas no Grupo JRC e isolamento de sessões no PostgreSQL local.
+- [x] Conferir cinco funções IMBridge na UI por empresa e validar adaptador de texto com transporte simulado.
+- [ ] Concluir catálogo Meta, worker, retorno autenticado do IMBridge e homologação por empresa. [Checkpoint](docs/ligo/CONTINUIDADE.md).
+
+- [x] API v2, importação de métodos, modelo com IA e painel de rascunhos verificados localmente. [Plano das cinco operações](docs/ligo/MIGRACAO_WHATSAPP.md).
+- [ ] Verificar titularidade e migração Meta por número, reconstruir scripts e mapear retorno humano. WebChat, Zendesk, Evolution e integrações acessórias adiados.
+
+- [x] Reconstruir os cinco mapas visuais de [HOYA e Samaritano](docs/ligo/FLUXOS_HOYA_SAMARITANO.md), revisar rotas e testar 17 diagramas e 20 ensaios com isolamento entre empresas.
+- [ ] Inspecionar 65 painéis de chatbot e 60 de voz. Confirmar entradas externas, destinos de menus, 48 APIs, 107 scripts e 42 blocos humanos do novo conjunto. Sytel por último.
+
+- [x] Classificar 48 APIs e 107 scripts de cinco bots, ligar seis modalidades, preparar oito consultas e adaptar as duas cópias de cobrança e a verificação de expediente. [Contratos e rotas](docs/ligo/CONTRATOS_E_ROTAS.md).
+- [ ] Conferir HTTP e payloads em laboratório, composição das regras de horário, variáveis, múltiplos resultados, dez marcações e gatilhos externos. Manter 40 APIs de contexto e 84 scripts de destino e contexto para a última etapa. Restam 65 painéis de chatbot sem exemplar confirmado.
+
+## 14/12 · Flow R2 · revisão consultas4
+
+- [x] Reproduzir dez marcações, seis consultas de pedido com opção numérica, duas projeções de resultado e dois modelos de consulta por documento com identificação pendente.
+- [x] Conferir 14 formulários e 19 perguntas, filtrar o revisor por tipo e testar captura, tentativas e reabertura entre organizações isoladas. Ver [checkpoint](docs/ligo/CONTINUIDADE.md).
+- [ ] Conferir identidade do provedor, erros e mensagens em laboratório. Resolver entradas de campanha, horários, pergunta de outra OS sem destino e esgotamento no mapa completo.
+- [ ] Identificar exemplares seguros para os 65 painéis restantes. Validar Meta e JRConversa em homologação antes de iniciar Sytel.
