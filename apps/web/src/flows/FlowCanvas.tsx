@@ -1,5 +1,5 @@
 import {Link} from 'react-router';
-import {childOf, humanType, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
+import {childOf, humanType, initialCardStyle, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
 import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
 import {RouteReview} from '../automations/RouteReview.js';
 import {LigoPalette,normalizeBlockSearch} from '../automations/LigoPalette';
@@ -28,6 +28,7 @@ const portName=(port:string,node?:FlowNode)=>node?.type==='switch'?(port==='defa
 const ioTypes=['http','sql','code','ai-generate','ai-classify','ai-extract','ai-summarize','ai-agent'];
 type CatalogItem={type:string;label:string;description:string;category?:string;version?:number};
 export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{studio?:Studio|undefined;preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
+ const [style,setStyle]=useState(initialCardStyle);
  const [panel,setPanel]=useState<Drawer>('');
  const [selected,setSelected]=useState(graph.nodes[0]?.id??'');
  const [historyVersion,setHistoryVersion]=useState(0);
@@ -152,8 +153,9 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
  function inspect(id:string){setSelected(id);if(studio)setPanel('details')}
  const jump=(id:string)=>{focusNode(id);if(studio&&window.innerWidth<760)setPanel('')};
  const child=studio&&node?childOf(studio,node):undefined;
- return <div className={'flows-builder'+(studio?' jrc-studio':'')} data-drawer={panel} onKeyDown={e=>{if(studio&&e.key==='Escape')setPanel('')}}>
-  {studio&&<StudioBar s={studio} panel={panel} open={setPanel} focus={focusNode} editable={editable}/>}
+ return <div className={'flows-builder'+(studio?' jrc-studio':'')} data-drawer={panel} data-style={studio?style:undefined} onKeyDown={e=>{if(studio&&e.key==='Escape')setPanel('')}}>
+  {studio&&<StudioBar s={studio} panel={panel} open={setPanel} focus={focusNode} editable={editable}
+   style={style} apply={setStyle} add={add} allowed={type=>graph.nodes.length<150&&catalog.some(entry=>entry.type===type)}/>}
   <aside className="flows-palette">{studio&&<button className="jrc-x" type="button" aria-label="Fechar biblioteca" onClick={()=>setPanel('')}>×</button>}
    {catalog.some(item=>item.version===1)&&<LigoPalette catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={add} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
    {catalog.some(item=>item.version===1)&&<RouteReview graph={graph} focus={focusNode}/>}

@@ -30,9 +30,53 @@ export const humanType=(n:FlowNode)=>n.type==='unsupported'?blockNames[String(n.
 export const childOf=(s:Studio,n:FlowNode)=>n.type==='unsupported'&&n.data.sourceType==='Group'?
  s.branches.find(b=>b.depth>0&&entryId(b.item)===n.id)?.item:undefined;
 export const pathTo=(s:Studio,b:Bot)=>'/automations/'+b.id+'/edit'+s.suffix;
-export type Drawer='library'|'details'|'tree'|'find'|'';
-export function StudioBar({s,panel,open,focus,editable}:{s:Studio;panel:Drawer;open:(v:Drawer)=>void;focus:(id:string)=>void;editable:boolean}){
+export type Drawer='library'|'details'|'tree'|'find'|'variable'|'tag'|'style'|'more'|'';
+const styles={normal:'Padrão',compact:'Compacto',contrast:'Alto contraste'};
+export type CardStyle=keyof typeof styles;
+const preferenceKey='jrc:flow:card-style';
+export function initialCardStyle():CardStyle{
+ try{
+  const mode=localStorage.getItem(preferenceKey);
+  if(mode==='compact'||mode==='contrast')return mode;
+ }catch{/* Preferences are optional in restricted browsers. */}
+ return 'normal';
+}
+function DraftResources({nodes,kind,jump,create,close}:{
+ nodes:FlowNode[];kind:'variable'|'tag';jump:(id:string)=>void;create:(()=>void)|undefined;close:()=>void;
+}){
+ const [filter,setFilter]=useState('');
+ const variable=kind==='variable';
+ const label=variable?'Variáveis':'Tags';
+ const matches=nodes.flatMap(n=>{
+  if(n.type==='unsupported')return [];
+  if(!variable)return n.type==='tag'?[{name:n.label,id:n.id,label:'Tag'}]:[];
+  // Only names of output fields. Never render stored values, credentials or resource IDs.
+  const names=[n.data.variable,n.data.target,n.data.errorVariable].filter((v):v is string=>
+   typeof v==='string'&&/^[a-zA-Z_][a-zA-Z0-9_.-]{0,119}$/.test(v));
+  return Array.from(new Set(names),name=>({name,id:n.id,label:n.label}));
+ }).filter(r=>(r.name+' '+r.label).toLowerCase().includes(filter.trim().toLowerCase()));
+ return <aside className="jrc-list" aria-label={label}>
+  <button type="button" className="jrc-x" aria-label="Fechar painel" onClick={close}>×</button>
+  <h3>{label}</h3>
+  <p>{variable?'Saídas dos blocos neste diagrama.':'Blocos que aplicam tags neste diagrama.'} Selecione para localizar no mapa.</p>
+  <input type="search" aria-label={'Buscar em '+label} placeholder="Procurar…" value={filter} onChange={e=>setFilter(e.target.value)}/>
+  {create&&<button type="button" onClick={create}>{variable?'Criar variável':'Adicionar tag'}</button>}
+  {!matches.length&&<p>{filter?'Nenhum resultado.':'Nenhum bloco correspondente no rascunho.'}</p>}
+  {matches.map(r=><button type="button" key={r.id+':'+r.name} onClick={()=>jump(r.id)}>{r.name}<small>{r.label}</small></button>)}
+ </aside>;
+}
+export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:{add:(type:string)=>void;allowed:(type:string)=>boolean;style:CardStyle;apply:(v:CardStyle)=>void;s:Studio;panel:Drawer;open:(v:Drawer)=>void;focus:(id:string)=>void;editable:boolean}){
  const [query,setQuery]=useState('');
+ const shortcuts=<>
+  <button type="button" aria-expanded={panel==='variable'} onClick={()=>toggle('variable')}>Variáveis</button>
+  <button type="button" aria-expanded={panel==='tag'} onClick={()=>toggle('tag')}>Tags</button>
+  <Link to={'/automations/'+encodeURIComponent(s.item.id)+'/versions'+s.suffix}>Versões anteriores</Link>
+ </>;
+ const personal=<button type="button" aria-expanded={panel==='style'} onClick={()=>toggle('style')}>Personalizar editor</button>;
+ const actions=editable&&<>
+  <button type="button" disabled={!s.dirty||s.busy} onClick={s.save}>Salvar mapa</button>
+  <button type="button" disabled={s.dirty||s.busy} onClick={s.test}>Testar fluxo</button>
+ </>;
  const root=s.branches[0]!.item;
  const group=s.item.id!==root.id;
  const total=s.branches.reduce((n,b)=>n+b.item.draft.graph.nodes.length,0);
@@ -48,8 +92,8 @@ export function StudioBar({s,panel,open,focus,editable}:{s:Studio;panel:Drawer;o
     <strong title={s.item.name}>{s.item.name}</strong>
    </nav>
    <span className="jrc-state">{s.dirty?'Alterado':editable?'Salvo':'Leitura'} · r{s.item.draft.revision}</span>
-   {editable&&<div className="jrc-quick"><button type="button" disabled={!s.dirty||s.busy} onClick={s.save}>Salvar mapa</button>
-    <button type="button" disabled={s.dirty||s.busy} onClick={s.test}>Testar fluxo</button></div>}
+   <div className="jrc-shortcuts">{shortcuts}</div>
+   <button type="button" className="jrc-more" aria-expanded={panel==='more'} onClick={()=>toggle('more')}>Mais</button>
    <button type="button" className="jrc-actions" onClick={s.close}>Ferramentas</button>
   </header>
   <nav className="jrc-switch" aria-label="Navegar no mapa">
@@ -58,6 +102,22 @@ export function StudioBar({s,panel,open,focus,editable}:{s:Studio;panel:Drawer;o
    <button type="button" aria-expanded={panel==='find'} onClick={()=>toggle('find')}>Buscar</button>
    <button type="button" aria-expanded={panel==='details'} onClick={()=>toggle('details')}>Detalhes</button>
   </nav>
+  <div className="jrc-quick">
+   <button type="button" onClick={()=>toggle('find')}>Procurar…</button>
+   {personal}{actions}
+  </div>
+  {panel==='more'&&<aside className="jrc-list jrc-short-menu">
+   <button type="button" className="jrc-x" aria-label="Fechar atalhos" onClick={()=>open('')}>×</button>
+   <h3>Atalhos</h3>{shortcuts}{personal}{actions}
+  </aside>}
+  {panel==='style'&&<aside className="jrc-list">
+   <button type="button" className="jrc-x" aria-label="Fechar personalização" onClick={()=>open('')}>×</button>
+   <h3>Personalizar editor</h3><p>Estilo dos cartões neste navegador</p>
+   {(Object.keys(styles) as CardStyle[]).map(mode=><button type="button" key={mode} aria-pressed={style===mode}
+    onClick={()=>{apply(mode);try{localStorage.setItem(preferenceKey,mode)}catch{/* Session only */}}}>{styles[mode]}</button>)}
+  </aside>}
+  {(panel==='tag'||panel==='variable')&&<DraftResources key={panel} nodes={s.item.draft.graph.nodes}
+   kind={panel} close={()=>open('')} jump={jump} create={editable&&!s.busy&&allowed(panel)?()=>add(panel):undefined}/>}
   {panel==='tree'&&<aside className="jrc-list">
    <button type="button" className="jrc-x" aria-label="Fechar diagramas" onClick={()=>open('')}>×</button>
    <h3>Diagramas</h3><p>{total} blocos em {s.branches.length} diagramas</p>

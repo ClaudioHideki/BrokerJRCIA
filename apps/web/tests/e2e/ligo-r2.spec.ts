@@ -278,6 +278,16 @@ test("R2 map keeps zoom reachable, opens a child and returns to its parent", asy
       return !!top&&!!bottom&&top.y+top.height<bottom.y&&bottom.y+bottom.height<=size.height;
     }).toBe(true);
     await controls.click({timeout:5000});
+    const more=page.getByRole('button',{name:'Mais',exact:true});
+    if(size.width<1160)await more.click({timeout:5000});
+    await page.getByRole('button',{name:'Variáveis',exact:true}).click({timeout:5000});
+    await expect(page.getByRole('searchbox',{name:'Buscar em Variáveis'})).toBeVisible();
+    await page.getByRole('button',{name:'Fechar painel',exact:true}).click();
+    if(size.width<1160)await more.click({timeout:5000});
+    await page.getByRole('button',{name:'Personalizar editor',exact:true}).click({timeout:5000});
+    await page.getByRole('button',{name:'Compacto',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Compacto',exact:true})).toHaveAttribute('aria-pressed','true');
+    await page.getByRole('button',{name:'Fechar personalização'}).click();
   }
   await diagrams.click();
   await page.getByRole("link",{name:/↳ .*Grupo exemplo/}).click();
