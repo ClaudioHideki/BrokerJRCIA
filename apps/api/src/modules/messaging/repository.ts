@@ -986,9 +986,20 @@ export function createPostgresMessagingRepository(): MessagingRepository {
       }
       if (!message)
         throw new MessagingRepositoryError("MESSAGE_NOT_FOUND", 404);
+      const linked = await transaction.query<{hasMirror:boolean}>(
+        `UPDATE messaging_inbox_events SET message_id = $4
+          WHERE organization_id = $1 AND channel_id = $2 AND event_key = $3
+          RETURNING EXISTS (SELECT 1 FROM chatwoot_connections c WHERE c.organization_id=$1 AND c.channel_id=$2) AS "hasMirror"`,
+        [
+          input.organizationId,
+          input.channelId,
+          input.webhookEventKey,
+          message.id,
+        ],
+      );
       // Capture the existing destination only on first live ingress. Duplicate webhooks,
       // imports and jobs already queued before this release cannot acquire this marker.
-      if (kind === "created" && !input.historical) {
+      if (kind === "created" && !input.historical && linked.rows[0]?.hasMirror) {
         await transaction.query(`
           UPDATE integration_jobs job SET payload=job.payload || jsonb_build_object('admittedInboxTarget',
             jsonb_build_object('revision',d.revision,'account',a.account_id::text,'inbox',c.inbox_id::text,
@@ -1007,16 +1018,6 @@ export function createPostgresMessagingRepository(): MessagingRepository {
             AND c.status='READY' AND a.status='READY' AND d.approval_status='APPROVED'`,
           [input.organizationId, message.id, input.channelId, input.conversationId]);
       }
-      await transaction.query(
-        `UPDATE messaging_inbox_events SET message_id = $4
-          WHERE organization_id = $1 AND channel_id = $2 AND event_key = $3`,
-        [
-          input.organizationId,
-          input.channelId,
-          input.webhookEventKey,
-          message.id,
-        ],
-      );
       const scheduled = await transaction.query<
         { scheduled: boolean } & QueryResultRow
       >(

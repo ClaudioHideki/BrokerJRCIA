@@ -1,6 +1,6 @@
 # Broker JRC · checkpoint de consolidação de 15/12/2026
 
-**Candidata local para laboratório** na branch `codex/broker-p0-r05-20261215`. As revisões de origem são 7181bd0 e aa8c726. A `main` conferida no início era 0298185. A execução não alterou produção, a instalação R05 da VM, os números oficiais ou os bots Ligo. Nenhum push, workflow remoto ou publicação GHCR desta candidata.
+**Candidata para o LAB** na branch `codex/broker-p0-r05-20261215`. Base 88f6a0e (7181bd0 e aa8c726), main de referência 0298185. Admissão QR com concorrência limitada por canal, leitura compartilhada em andamento e coalescência de repetições idênticas em v1. Ver [medições](testing/RESULTADOS.md). Registrar separadamente SHA de CI, digests das imagens, reconciliação R05 no LAB e aceite físico. Sem promoção para produção.
 
 [Inventário e versões](broker/01-INVENTARIO-ATUAL.md) · [Topologia editável](broker/02-ARQUITETURA-ATUAL.md) · [Decisão de banco](adr/0011-consolidacao-r05-e-qr.md) · [Resultados](testing/RESULTADOS.md) · [Matriz de paridade](ligo/02-MATRIZ-PARIDADE.csv) · [Painel local](ligo/dashboard/index.html)
 

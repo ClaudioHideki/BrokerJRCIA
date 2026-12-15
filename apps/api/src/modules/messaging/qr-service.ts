@@ -75,6 +75,37 @@ export async function ensureQrChannel(
   ))!;
 }
 export function createQrMessagingService(options: QrServiceOptions) {
+  // Share only an outstanding read. Every caller authenticates independently
+  // and verifies the binding again inside its own transaction.
+  const lookups = new Map<string, ReturnType<QrServiceOptions["resolveChannel"]>>();
+  function resolveReceiptChannel(id: string) {
+    const current = lookups.get(id);
+    if (current) return current;
+    const lookup = options.resolveChannel(id).finally(() => lookups.delete(id));
+    lookups.set(id, lookup);
+    return lookup;
+  }
+
+  // Receipt admission already takes an exclusive channel row lock. Queue
+  // locally before checking out a connection, so one hot channel cannot
+  // occupy the entire pool. PostgreSQL remains authoritative across replicas.
+  const admissions = new Map<string,{tail:Promise<void>;depth:number}>();
+  async function admitSerially<T>(scope:string,run:()=>Promise<T>):Promise<T>{
+    const lane=admissions.get(scope)??{tail:Promise.resolve(),depth:0};
+    if(lane.depth>=64)throw error('QR_ADMISSION_BUSY',503);
+    const previous=lane.tail;
+    let release!:()=>void;
+    lane.tail=new Promise<void>(resolve=>{release=resolve});
+    lane.depth++;
+    admissions.set(scope,lane);
+    try{
+      await previous;
+      return await run();
+    }finally{
+      if(--lane.depth===0)admissions.delete(scope);
+      release();
+    }
+  }
   const groupIngressCustodyScopes = new Map<string, { revision:string; fingerprint:string; afterSeconds:number }>();
   const configuredScopes = (process.env.QR_GROUP_INGRESS_CUSTODY_SCOPES ?? '').trim();
   for (const entry of configuredScopes ? configuredScopes.split(',') : []) {
@@ -199,7 +230,7 @@ export function createQrMessagingService(options: QrServiceOptions) {
       originReceipt?: OriginReceiptInput,
     ) {
       const receivedAt = Date.now();
-      const binding = await options.resolveChannel(channelId);
+      const binding = await (originReceipt ? resolveReceiptChannel(channelId) : options.resolveChannel(channelId));
       if (!binding) throw error("QR_WEBHOOK_UNAUTHORIZED", 401);
       const authority=options.fleet?await options.transact(binding.organizationId,async tx=>{
         const row=(await tx.query<{upstream_instance_key:string}>('SELECT upstream_instance_key FROM instances WHERE organization_id=$1 AND id=$2',[binding.organizationId,binding.instanceId])).rows[0];
@@ -217,7 +248,7 @@ export function createQrMessagingService(options: QrServiceOptions) {
         !timingSafeEqual(expected, received)
       )
         throw error("QR_WEBHOOK_UNAUTHORIZED", 401);
-      const outcome = await options.transact(binding.organizationId, async (tx) => {
+      const persist = () => options.transact(binding.organizationId, async (tx) => {
         const envelope=payload&&typeof payload==='object'?payload as Record<string,unknown>:{};
         // Fleet authority asserts take an instance SHARE lock too. Serialize connection facts first,
         // after channel-token authentication but before any helper can acquire that shared lock.
@@ -354,11 +385,14 @@ export function createQrMessagingService(options: QrServiceOptions) {
             continue;
           }
           if(event.kind==='identity-pending')throw error('QR_IDENTITY_UNEXPECTED');
-          await persistQrContactEvent(tx,channel,event);
+          await persistQrContactEvent(tx,channel,event,originReceipt ? "locked-for-receipt" : undefined);
           if(originReceipt)await assertOriginFactPersisted(tx,{organizationId:binding.organizationId,channelId},event,originReceipt.projectionVersion);
         }
         return {status:'accepted' as const, connection};
       });
+      const outcome = originReceipt
+        ? await admitSerially(binding.organizationId+'/'+channelId.toLowerCase(),persist)
+        : await persist();
       const connection = outcome.connection;
       if (connection && options.onConnectionObserved) {
         try {

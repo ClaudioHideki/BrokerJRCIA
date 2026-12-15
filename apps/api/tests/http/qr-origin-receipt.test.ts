@@ -38,6 +38,7 @@ it.each([
   ['QR_HISTORY_ID_CONFLICT',409,'QR_HISTORY_ID_CONFLICT'],
   ['QR_HISTORY_CONTENT_UNSUPPORTED',503,'QR_HISTORY_CONTENT_UNSUPPORTED'],
   ['QR_IDENTITY_BACKLOG_FULL',503,'QR_IDENTITY_BACKLOG_FULL'],
+  ['QR_ADMISSION_BUSY',503,'QR_ADMISSION_BUSY'],
   ['private-provider-detail',503,'UNCLASSIFIED'],
 ])('classifies %s without logging payloads or unknown error text',async(reason,status,category)=>{
   const h=fixture();
@@ -121,4 +122,34 @@ it('reports a pg-pool acquisition deadline without inviting a success receipt', 
   } finally {
     await pool.end();
   }
+});
+
+it.each([true,false])('shares only identical in-flight requests until commit (success=%s)',async success=>{
+  const h=fixture();
+  const held=Promise.withResolvers<void>();
+  const started=Promise.withResolvers<void>();
+  const post=(body=h.body,headers=h.headers)=>h.app.inject({method:'POST',url:h.url,payload:body,headers}).then(r=>r);
+  h.ingest.mockImplementationOnce(async()=>{
+    started.resolve();
+    await held.promise;
+    if(!success)throw new Error('rollback');
+    return {status:'accepted',sourceEventId:h.sourceEventId,durablyAccepted:true};
+  });
+  const first=post();
+  await started.promise;
+  let replied=false;
+  const twin=post().then(r=>{replied=true;return r});
+  // The fixture accepts distinct raw bytes and auth separately. Neither
+  // can wait on or borrow a result from the original request.
+  await post(h.body,{...h.headers,authorization:'Bearer different'});
+  const other=h.body+' ';
+  await post(other,{...h.headers,'x-jrc-origin-content-sha256':createHash('sha256').update(other).digest('hex')});
+  held.resolve();
+  expect(replied).toBe(false);
+  const results=await Promise.all([first,twin]);
+  expect(h.ingest).toHaveBeenCalledTimes(3);
+  expect(results.map(r=>r.statusCode)).toEqual(success?[200,200]:[503,503]);
+  if(success)expect(results.map(r=>r.json().status)).toEqual(['accepted','duplicate']);
+  await post();
+  expect(h.ingest).toHaveBeenCalledTimes(4);
 });

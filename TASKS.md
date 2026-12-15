@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Admissão QR · P0 e R05 · 15/12/2026
+
+- [x] Medir a concorrência no mesmo canal, isolar a reserva e verificar recibos e visibilidade por empresa. [Resultados e limites](docs/testing/RESULTADOS.md).
+- [ ] Repetir com rede, mídia, várias réplicas e JRConversa ativo. Validar entrega e retorno no aparelho separadamente.
+
 ## CSAT no chat — 10/12/2026
 
 - [ ] Preservar o ciclo encerrado para nota de convite nativo confirmado, com opt-in por integracao. Contratos dirigidos passaram; PostgreSQL, regressao, imagem e aceite fisico continuam gates separados. Ver [decisao](docs/adr/0010-in-chat-csat-closed-attendance.md).

@@ -2,7 +2,7 @@
 
 ## Decisão
 
-Candidata para ensaio adicional. **Sem aprovação operacional.** O ganho de admissão foi reproduzido no cenário sintético, mas não se atingiu o p95 de 500 ms. O p99 ficou abaixo de 1.500 ms em uma das três execuções após a correção. A produção não foi sondada nem modificada.
+**Admissão QR abaixo de 500 ms no ensaio sintético da VM.** Escopo de laboratório. A produção e o envio físico não foram testados.
 
 ## Admissão de webhook
 
@@ -15,6 +15,13 @@ Candidata para ensaio adicional. **Sem aprovação operacional.** O ganho de adm
 | Com filtro | 413,6 | 939,7 | 1.188,5 | 1.197,2 |
 | Com filtro e perfil | 421,6 | 1.389,5 | 1.666,2 | 1.682,6 |
 | Repetição com filtro | 428,1 | 1.326,0 | 1.606,5 | 1.628,3 |
+| Base 88f6a0e nesta VM | 411,02 | 1.223,51 | 1.511,95 | n/d |
+| Candidata | 129,99 | 433,74 | 554,78 | 555,50 |
+| Repetição 1 | 160,71 | 276,03 | 357,10 | 357,12 |
+| Repetição 2 | 170,05 | 440,77 | 563,52 | 563,91 |
+| Repetição 3 | 176,20 | 396,53 | 524,04 | 524,64 |
+
+Na candidata, cada rodada inicia um PostgreSQL 16 novo em tmpfs, com duas CPUs para o banco e três para a aplicação. Perfil SQL desligado. Dez transações concorrentes no cenário original passaram a uma por canal e processo. A fila admite até 64 operações por canal e empresa, contando a que está executando. Ao saturar responde 503 sem confirmar entrega. A trava no banco continua arbitrando entre processos. O caminho sem JRConversa evitou 50 atualizações sem destino. A consulta do canal só é compartilhada enquanto pendente. O endpoint v1 agrupa apenas repetições simultâneas com o mesmo canal, autorização, ID e hash validado dos bytes. Erros liberam a fila e permitem nova tentativa. O sucesso exige a confirmação do recibo após commit.
 
 Cada rodada confirmou 100 respostas com recibo durável, 50 recibos, 50 mensagens e 50 IDs distintos no banco. A outra empresa não enxergou as mensagens. A contagem foi verificada depois de cada lote por outra conexão. A persistência após queda do host não foi exercitada. Banco em tmpfs, VM compartilhada e concorrência de outras suítes limitam a comparação. As repetições não constituem ensaio de tráfego sustentado.
 

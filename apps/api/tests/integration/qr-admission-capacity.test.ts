@@ -14,7 +14,7 @@ describe('QR admission on isolated PostgreSQL', () => {
   let db: IsolatedPostgresDatabase, pool: Pool;
   let org: string, other: string, instance: string, channel: string;
   let qr: ReturnType<typeof createQrMessagingService>;
-  let settlementQueries=0;
+  let settlementQueries=0,mirrorUpdates=0,inFlight=0,peak=0;
   const timings = new Map<string,{n:number;total:number;max:number}>();
   const key = 'test-qr-key-'.repeat(4);
   beforeAll(async () => {
@@ -39,12 +39,15 @@ describe('QR admission on isolated PostgreSQL', () => {
       return (await ensureQrChannel(tx, org, instance)).id;
     });
     qr = createQrMessagingService({ baseUrl: 'https://engine.test', apiKey: 'test-only', signingKey: key, webhookOrigin: 'https://broker.test',
-      transact: (id, op) => withOrganizationTransaction(pool, id, tx => {
+      transact: async (id, op) => {
+        peak=Math.max(peak,++inFlight);
+        try{return await withOrganizationTransaction(pool, id, tx => {
         const profile=process.env.JRC_TEST_QR_PROFILE==='1';
         return op(new Proxy(tx,{get(target,k){
           if(k!=='query')return Reflect.get(target,k);
           return async(sql:string,values:unknown[])=>{
             if(sql.includes('JOIN chatwoot_attendance_observations observation')&&sql.includes('JOIN automation_versions v'))settlementQueries++;
+            if(sql.includes('UPDATE integration_jobs job SET'))mirrorUpdates++;
             if(!profile)return tx.query(sql,values);
             const statement=sql.trim().replace(/\s+/g,' ').split(' ').slice(0,4).join(' ');
             const label=statement.replace(/[^a-zA-Z_ ]/g,'').slice(0,56);
@@ -57,7 +60,8 @@ describe('QR admission on isolated PostgreSQL', () => {
             }
           };
         }}));
-      }),
+      });}finally{inFlight--}
+      },
       async resolveChannel(id) {
         const row = (await pool.query<{ organization_id: string; instance_id: string }>('SELECT * FROM resolve_qr_channel($1)', [id])).rows[0];
         return row ? { organizationId: row.organization_id, instanceId: row.instance_id } : undefined;
@@ -107,7 +111,9 @@ describe('QR admission on isolated PostgreSQL', () => {
       }
       expect(settlementQueries).toBe(0);
       latency.sort((a,b)=>a-b);
-      console.info('QR_ADMISSION',JSON.stringify({requests:latency.length,p50:latency[49],p95:latency[94],p99:latency[98],max:latency.at(-1)}));
+      console.info('QR_ADMISSION',JSON.stringify({requests:latency.length,p50:latency[49],p95:latency[94],p99:latency[98],max:latency.at(-1),peak,mirrorUpdates}));
+      expect(peak).toBe(1);
+      expect(mirrorUpdates).toBe(0);
     }finally{await app.close()}
   },60000);
 });

@@ -53,6 +53,7 @@ const qrIngressStatuses = new Map<string, number>([
   ['GROUP_INGRESS_CUSTODY_CHANGED', 409],
   ['HISTORY_SYNC_SCOPE_CHANGED', 409],
   ['EVOLUTION_ENGINE_DISABLED', 409],
+  ['QR_ADMISSION_BUSY', 503],
   ['QR_HISTORY_ACK_PENDING', 503],
   ['QR_IDENTITY_BACKLOG_FULL', 503],
   ['QR_HISTORY_CONTENT_UNSUPPORTED', 503],
@@ -439,6 +440,10 @@ export async function registerIntegrationRoutes(
     },
   );
   if (options.qr) await app.register(async scope=>{
+    // This map belongs only to this route instance. No completed receipt,
+    // bearer or payload is cached. Different bytes must reach the SQL fence.
+    type Admission = ReturnType<ReturnType<typeof createQrMessagingService>['ingest']>;
+    const inFlight = new Map<string,Admission>();
     // Isolated parser keeps exact bytes for the opt-in receipt hash without changing other APIs.
     scope.addContentTypeParser('application/json',{parseAs:'buffer',bodyLimit:1_048_576},(_request,body,done)=>done(null,body));
     scope.withTypeProvider<ZodTypeProvider>().post(
@@ -464,18 +469,23 @@ export async function registerIntegrationRoutes(
             ||createHash('sha256').update(request.body).digest('hex')!==digest)throw new OriginReceiptError('ORIGIN_RECEIPT_INVALID',400);
           metadata={sourceEventId:eventId,contentSha256:digest};
         }
-        const receipt=await options.qr!.ingest(
-          request.params.id,
-          typeof request.headers.authorization === "string"
-            ? request.headers.authorization
-            : undefined,
-          payload,
-          metadata,
-        );
+        const authorization=typeof request.headers.authorization==='string'?request.headers.authorization:undefined;
+        const key=metadata&&authorization ? createHash('sha256')
+          .update(JSON.stringify([request.params.id,metadata.sourceEventId,metadata.contentSha256,authorization]))
+          .digest('hex') : undefined;
+        const pending=key?inFlight.get(key):undefined;
+        const admission=pending??options.qr!.ingest(request.params.id,authorization,payload,metadata);
+        if(key&&!pending)inFlight.set(key,admission);
+        let receipt:Awaited<Admission>;
+        try {
+          receipt=await admission;
+        } finally {
+          if(key&&!pending)inFlight.delete(key);
+        }
         if(metadata){
           if(!receipt||receipt.sourceEventId!==metadata.sourceEventId||receipt.durablyAccepted!==true)
             throw new OriginReceiptError('ORIGIN_RECEIPT_UNAVAILABLE',503);
-          return reply.code(200).send(receipt);
+          return reply.code(200).send(pending?{...receipt,status:'duplicate'}:receipt);
         }
         return reply.code(200).send({ status: "accepted" });
       },

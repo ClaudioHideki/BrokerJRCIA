@@ -14,12 +14,16 @@ import type {LiveMediaFact} from '../history-sync/writer.js';
 import {findChatCsatReplyConversation} from '../integrations/chatwoot-chat-csat.js';
 const error=(code:string,status=422)=>Object.assign(new Error(code),{code,status});
 /** Shared SQL path. Callers own the tenant transaction and historical/live flag. */
-export async function persistQrContactEvent(tx:TenantTransaction,channel:MessagingChannel,event:QrContactEvent){
+export async function persistQrContactEvent(tx:TenantTransaction,channel:MessagingChannel,event:QrContactEvent,lock?: "locked-for-receipt"){
   const repository=createPostgresMessagingRepository();
   const org=channel.organizationId,channelId=channel.id;
   const observed=event.kind==='outbound'||event.kind==='outbound-media';
-  if(observed)await lockAttendanceChannel(tx,org,channelId);
-  else await repository.findChannel(tx,org,channelId,{lock:true});
+  // The receipt path has already acquired the stronger NO KEY UPDATE
+  // lock in this same transaction, before the receipt trigger runs.
+  if(!lock){
+    if(observed)await lockAttendanceChannel(tx,org,channelId);
+    else await repository.findChannel(tx,org,channelId,{lock:true});
+  }
   const arrivalNotice = 'arrivalNotice' in event && event.arrivalNotice === 'CONTACT_CARD';
   const fact:Extract<HistorySyncRecord,{kind:'MESSAGE'}>|null=!arrivalNotice && !event.historical && 'content' in event && event.content.type==='TEXT'
     ?{kind:'MESSAGE',recipientKind:'INDIVIDUAL',chatJid:`${event.externalId}@s.whatsapp.net`,providerMessageId:event.upstreamMessageId,
