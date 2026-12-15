@@ -9,7 +9,12 @@ import {createFlowDelegationService} from '../../src/modules/flows/delegation/se
 let db:Awaited<ReturnType<typeof attendanceDatabase>>;
 const vault=createIntegrationSecrets(Buffer.alloc(32,33).toString('base64'));
 const graph={nodes:[{id:'s',type:'start',label:'Start',position:{x:0,y:0},data:{}},{id:'e',type:'end',label:'End',position:{x:1,y:0},data:{}}],edges:[{id:'next',source:'s',target:'e',port:'next'}]};
-beforeAll(async()=>{db=await attendanceDatabase();await db.database.pool.query(await readFile(new URL('../../drizzle/migrations/0053_flow_delegation.sql',import.meta.url),'utf8'));});
+beforeAll(async()=>{
+ db=await attendanceDatabase();
+ for(const migration of ['0053_flow_delegation','0100_bot_description']){
+  await db.database.pool.query(await readFile(new URL(`../../drizzle/migrations/${migration}.sql`,import.meta.url),'utf8'));
+ }
+});
 afterAll(async()=>{await db?.dispose();});
 async function fixture(){
  const t=await seedAttendanceTenant(db.database);

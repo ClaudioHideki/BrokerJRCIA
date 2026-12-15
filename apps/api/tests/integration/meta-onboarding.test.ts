@@ -186,6 +186,13 @@ it('deletes event metadata with its connection but retains ownership and denies 
 });
 
 it('keeps two companies separate for one sender, rolls back failed resume and consumes one concurrent reply',async()=>{
+ // Use dedicated tenants so the Flow scenario cannot consume the quotas of the WABA and cleanup fixtures.
+ const [a,b]=await runInAdminTransaction(db.pool,async tx=>{
+   const left=await createOrganization(tx,{name:'Flow Left',slug:'flow-left'});
+   const right=await createOrganization(tx,{name:'Flow Right',slug:'flow-right'});
+   for(const org of [left,right])await createOwnerMembership(tx,{organizationId:org.id,userId:user});
+   return [left.id,right.id] as const;
+ });
  const events:unknown[]=[]
  let fail=true
  const secret=Buffer.alloc(32,8)

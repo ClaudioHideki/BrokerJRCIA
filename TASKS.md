@@ -135,3 +135,8 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - [x] Conferir 14 formulários e 19 perguntas, filtrar o revisor por tipo e testar captura, tentativas e reabertura entre organizações isoladas. Ver [checkpoint](docs/ligo/CONTINUIDADE.md).
 - [ ] Conferir identidade do provedor, erros e mensagens em laboratório. Resolver entradas de campanha, horários, pergunta de outra OS sem destino e esgotamento no mapa completo.
 - [ ] Identificar exemplares seguros para os 65 painéis restantes. Validar Meta e JRConversa em homologação antes de iniciar Sytel.
+
+## Laboratório do Flow R2 · 14/12/2026
+
+- [x] Testar as três demonstrações, revisões concorrentes e isolamento por empresa na VM. Ver docs/ligo/CONTINUIDADE.md.
+- [ ] Conferir CI, imagens assinadas e digests na VM antes da homologação física. Produção permanece fora do escopo.
