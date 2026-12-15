@@ -1,4 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {createServer, type Socket} from 'node:net';
+import {DatabaseError,Pool} from 'pg';
 import {afterEach,expect,it,vi} from 'vitest';
 import {buildApp} from '../../src/app.js';
 import {normalizeQrEvent} from '../../src/modules/messaging/qr-events.js';
@@ -47,4 +49,72 @@ it.each([
   expect(log).toMatchObject({channelId:h.channel,failureCode:category,statusCode:status,reqId:result.json().requestId});
   expect(log.elapsedMs).toEqual(expect.any(Number));
   expect(h.logs.join('')+result.body).not.toMatch(/private-provider-detail|private-payload-detail/);
+});
+
+it.each([
+  ['57014', 'DB_QUERY_CANCELLED'],
+  ['55P03', 'DB_LOCK_UNAVAILABLE'],
+  ['40P01', 'DB_TRANSACTION_CONFLICT'],
+  ['08006', 'DB_CONNECTION_FAILURE'],
+  ['53300', 'DB_CONNECTION_LIMIT'],
+  ['57P03', 'DB_CONNECTION_FAILURE'],
+  ['23514', 'UNCLASSIFIED'],
+])('logs a bounded diagnosis for PostgreSQL SQLSTATE %s', async (sqlState, failureCode) => {
+  const h = fixture();
+  const failure = new DatabaseError('private-database-detail', 0, 'error');
+  failure.code = sqlState;
+  h.ingest.mockRejectedValueOnce(failure);
+  const result = await h.app.inject({method:'POST',url:h.url,payload:h.body,headers:h.headers});
+  expect(result.statusCode).toBe(503);
+  expect(result.json().code).toBe('INTEGRATION_UNAVAILABLE');
+  const log = h.logs.map(line => JSON.parse(line)).find(entry => entry.msg === 'QR webhook refused');
+  expect(log).toMatchObject({failureCode, ...(failureCode === 'UNCLASSIFIED' ? {} : {sqlState})});
+  expect(h.logs.join('') + result.body).not.toContain('private-database-detail');
+});
+
+it('distinguishes a PostgreSQL handshake deadline from waiting for an available pool client', async () => {
+  const h = fixture();
+  const sockets = new Set<Socket>();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('Expected the test PostgreSQL TCP address');
+  const pool = new Pool({host: '127.0.0.1', port: address.port, ssl: false, connectionTimeoutMillis: 50});
+  try {
+    h.ingest.mockImplementationOnce(() => pool.connect());
+    const result = await h.app.inject({method:'POST',url:h.url,payload:h.body,headers:h.headers});
+    expect(result.statusCode).toBe(503);
+    expect(result.json().code).toBe('INTEGRATION_UNAVAILABLE');
+    const log = h.logs.map(line => JSON.parse(line)).find(entry => entry.msg === 'QR webhook refused');
+    expect(log).toMatchObject({failureCode:'DB_CONNECT_TIMEOUT'});
+  } finally {
+    await pool.end();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+it('reports a pg-pool acquisition deadline without inviting a success receipt', async () => {
+  const h = fixture();
+  // A full idle-free pool queues acquisitions without attempting any network connection.
+  class NonConnectingPool extends Pool {
+    _isFull() { return true; }
+  }
+  const pool = new NonConnectingPool({max:1,connectionTimeoutMillis:5,min:0});
+  try {
+    h.ingest.mockImplementationOnce(() => pool.connect());
+    const result = await h.app.inject({method:'POST',url:h.url,payload:h.body,headers:h.headers});
+    expect(result.statusCode).toBe(503);
+    expect(result.json().code).toBe('INTEGRATION_UNAVAILABLE');
+    const log = h.logs.map(line => JSON.parse(line)).find(entry => entry.msg === 'QR webhook refused');
+    expect(log).toMatchObject({failureCode:'DB_POOL_ACQUIRE_TIMEOUT'});
+  } finally {
+    await pool.end();
+  }
 });

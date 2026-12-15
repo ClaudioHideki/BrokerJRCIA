@@ -20,6 +20,8 @@ describe('QR e integração JRC Conversas no PostgreSQL real', () => {
   let qr: ReturnType<typeof createQrMessagingService>;
   let chatwoot: ReturnType<typeof createChatwootService>, cwOptions: ChatwootOptions;
   const externalCalls: { path: string; method: string; body: Record<string, unknown> }[] = [];
+  const connectionObservations: unknown[] = [];
+  const autoHistoryPausedOrganizations = new Set<string>();
   const key = 'test-qr-key-'.repeat(4), repo = createPostgresMessagingRepository();
   beforeAll(async () => {
     const admin = requireTestDatabaseAdminUrl();
@@ -44,6 +46,8 @@ describe('QR e integração JRC Conversas no PostgreSQL real', () => {
     });
     qr = createQrMessagingService({ baseUrl: 'https://engine.test', apiKey: 'test-only', signingKey: key, webhookOrigin: 'https://broker.test',
       transact: (id, op) => withOrganizationTransaction(pool, id, op),
+      autoHistoryPausedOrganizations,
+      onConnectionObserved: (event: unknown) => { connectionObservations.push(event); },
       async resolveChannel(id) {
         const row = (await pool.query<{ organization_id: string; instance_id: string }>('SELECT * FROM resolve_qr_channel($1)', [id])).rows[0];
         return row ? { organizationId: row.organization_id, instanceId: row.instance_id } : undefined;
@@ -86,6 +90,22 @@ describe('QR e integração JRC Conversas no PostgreSQL real', () => {
     expect(rows.rows).toHaveLength(1);
     expect(rows.rows[0].content).toEqual({ type: 'TEXT', text: 'Oi JRC' });
   });
+  it('preserva a pausa de histórico sem confirmar um recibo de origem', async () => {
+    const event = { ...payload(), event: 'messages.set' };
+    const sourceEventId = randomUUID();
+    autoHistoryPausedOrganizations.add(org);
+    try {
+      await expect(qr.ingest(channel, auth(), event)).resolves.toBeUndefined();
+      await expect(qr.ingest(channel, auth(), event, { sourceEventId, contentSha256: 'a'.repeat(64) }))
+        .rejects.toMatchObject({ code: 'QR_HISTORY_OPERATIONS_PAUSED', status: 409 });
+      const result = await withOrganizationTransaction(pool, org, tx => tx.query(
+        'SELECT 1 FROM qr_origin_receipts WHERE organization_id=$1 AND source_event_id=$2', [org, sourceEventId]));
+      expect(result.rows).toEqual([]);
+    } finally {
+      autoHistoryPausedOrganizations.delete(org);
+    }
+  });
+
   it('envia texto QR sem exigir janela específica da Meta', async () => {
     const conversation = (await withOrganizationTransaction(pool, org, tx => repo.listConversations(tx, org, channel, 10)))[0]!;
     await withOrganizationTransaction(pool, org, tx => repo.enqueueOutgoing(tx, { id: randomUUID(), organizationId: org, channelId: channel, conversationId: conversation.id,
@@ -330,5 +350,19 @@ describe('QR e integração JRC Conversas no PostgreSQL real', () => {
     ]);
     expect((await withOrganizationTransaction(pool, org, tx => tx.query('SELECT status FROM instances WHERE id=$1', [instance]))).rows[0].status).toBe('CONNECTED');
     expect((await withOrganizationTransaction(pool, other, tx => tx.query('SELECT connection_observed_at FROM instances WHERE id=$1', [instance]))).rows).toEqual([]);
+  });
+  it('reports a sanitized disconnect reason only for a committed, ordered connection fact', async () => {
+    connectionObservations.length = 0;
+    const event = {event:'connection.update',instance:'private-test-engine',date_time:'2026-01-01T10:00:20Z',
+      data:{state:'close',statusReason:408,disconnectionObject:{detail:'synthetic private diagnostic'}}};
+    await expect(qr.ingest(channel,'Bearer wrong',event)).rejects.toMatchObject({status:401});
+    await qr.ingest(channel,auth(),event);
+    await qr.ingest(channel,auth(),{...event,date_time:'2026-01-01T10:00:19Z'});
+    expect(connectionObservations).toEqual([expect.objectContaining({
+      provider:'EVOLUTION_BAILEYS',channelId:channel,instanceId:instance,state:'DISCONNECTED',
+      reason:'TRANSPORT_LOSS_OR_TIMEOUT',providerCode:408,sourceOccurredAt:'2026-01-01T10:00:20.000Z',
+      receivedAt:expect.any(String),committedAt:expect.any(String),
+    })]);
+    expect(JSON.stringify(connectionObservations)).not.toContain('synthetic private diagnostic');
   });
 });

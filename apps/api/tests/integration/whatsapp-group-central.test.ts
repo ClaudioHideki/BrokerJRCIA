@@ -56,6 +56,27 @@ async function fixture(overrides:Partial<GroupRuntimeOptions>={}) {
   const ingest=(text:string,id?:string,participant?:string,fromMe?:boolean)=>db.transact(t.org,tx=>runtime.ingestWithinTransaction(tx,t.org,t.channel,event(text,id,participant,fromMe) as never));
   return{...t,actor,instance,principal,input,runtime,options,sends,ingest,event};
 }
+it('does not let the automation sweep bypass the cooldown after a provider failure', async () => {
+  const t = await fixture();
+  await t.runtime.configure(t.principal, t.channel, t.input);
+  await db.database.pool.query(`UPDATE whatsapp_group_catalogs
+    SET observed_at=now()-interval '10 minutes',valid_until=now()-interval '5 minutes',
+        last_attempt_at=now()-interval '6 minutes' WHERE organization_id=$1 AND channel_id=$2`, [t.org,t.channel]);
+  const readGroups = vi.fn().mockRejectedValueOnce(Object.assign(new Error('synthetic timeout'), {code:'PROVIDER_TIMEOUT'}))
+    .mockResolvedValue([{groupJid:group,subject:'Synthetic group',participantCount:2,restrict:false,announce:false,
+      isCommunity:false,isCommunityAnnounce:false,linkedParent:null}]);
+  const service = createWhatsAppGroupCatalog({encryptionKey:key,transact:db.transact,
+    readIdentity:async()=>({connected:true,phone}),readGroups});
+  expect(await service.refreshDueForAutomation(t.org)).toMatchObject({status:'FAILED',code:'PROVIDER_TIMEOUT'});
+  await db.database.pool.query(`UPDATE whatsapp_group_catalogs SET last_attempt_at=now()-interval '31 seconds'
+    WHERE organization_id=$1 AND channel_id=$2`, [t.org,t.channel]);
+  expect(await service.refreshDueForAutomation(t.org)).toEqual({processed:false});
+  expect(readGroups).toHaveBeenCalledTimes(1);
+  await db.database.pool.query(`UPDATE whatsapp_group_catalogs SET last_attempt_at=now()-interval '6 minutes'
+    WHERE organization_id=$1 AND channel_id=$2`, [t.org,t.channel]);
+  expect(await service.refreshDueForAutomation(t.org)).toMatchObject({status:'CURRENT'});
+  expect(readGroups).toHaveBeenCalledTimes(2);
+});
 async function drain(t:Awaited<ReturnType<typeof fixture>>) {
   for(let i=0;i<10;i++){const result=await t.runtime.enqueueEffectsOnce(t.org);if(!result.processed)break;}
   for(let i=0;i<10;i++){const result=await t.runtime.dispatchOnce(t.org);if(!result.processed)break;}

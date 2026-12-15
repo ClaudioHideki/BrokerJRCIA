@@ -24,6 +24,26 @@ export type QrContactEvent = ({
     }) & {lid?:string;recoveredIdentity?:boolean;historical?:boolean;historicalState?:'SENT'|'DELIVERED'|'READ'|'FAILED'};
 type WithoutPhone<T> = T extends unknown ? Omit<T,'externalId'> : never;
 export type QrUnresolvedContactEvent=WithoutPhone<QrContactEvent>;
+export interface QrConnectionEvent {
+  kind: 'connection';
+  state: 'CONNECTED' | 'DISCONNECTED';
+  identity?: string;
+  observedAt?: Date;
+  disconnect?: { providerCode: number; reason: string };
+}
+
+const disconnectReasons = new Map([
+  [401, 'LOGGED_OUT'],
+  [403, 'FORBIDDEN'],
+  [408, 'TRANSPORT_LOSS_OR_TIMEOUT'],
+  [411, 'MULTIDEVICE_MISMATCH'],
+  [428, 'TRANSPORT_CLOSED'],
+  [440, 'SESSION_REPLACED'],
+  [500, 'BAD_SESSION'],
+  [503, 'PROVIDER_UNAVAILABLE'],
+  [515, 'RESTART_REQUIRED'],
+]);
+
 export type QrEvent =
   | QrContactEvent
   | {kind:'identity-pending';lid:string;event:QrUnresolvedContactEvent}
@@ -33,7 +53,7 @@ export type QrEvent =
   | {kind:'group-media';mixedSenderKey?:true;groupJid:string;upstreamMessageId:string;fromMe:boolean;participantJid:string|null;
       participantJidAlt:string|null;media:MediaRegistration;caption:string;occurredAt:Date}
   | {kind:'group-status';physicalPeer?:string;groupJid:string;upstreamMessageId:string;state:'SENT'|'DELIVERED'|'READ'|'FAILED'}
-  | { kind: "connection"; state: "CONNECTED" | "DISCONNECTED"; identity?: string; observedAt?: Date }
+  | QrConnectionEvent
   | {
       kind: "status";
       physicalPeer?:string;
@@ -117,10 +137,14 @@ export function normalizeQrEvent(
       observedAt = new Date(parsed.data);
     }
     const clock = observedAt ? { observedAt } : {};
+    const code = data.statusReason;
+    // The pinned Evolution emits a numeric reason and uses 200 when one is missing.
+    const disconnect = typeof code === 'number' && Number.isInteger(code) && code >= 400 && code <= 599
+      ? {disconnect:{providerCode:code,reason:disconnectReasons.get(code) ?? 'UNKNOWN'}} : {};
     return state === "open"
       ? [{ kind: "connection", state: "CONNECTED", ...(identity ? { identity } : {}), ...clock }]
       : state === "close"
-        ? [{ kind: "connection", state: "DISCONNECTED", ...clock }]
+        ? [{ kind: "connection", state: "DISCONNECTED", ...clock, ...disconnect }]
         : [];
   }
   if (!["messages.upsert", "messages.update"].includes(event)) return [];

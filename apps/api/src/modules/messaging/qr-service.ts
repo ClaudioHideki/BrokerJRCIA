@@ -12,7 +12,7 @@ import type {
   TenantTransaction,
 } from "../../db/tenant-transaction.js";
 import { createPostgresMessagingRepository } from "./repository.js";
-import { normalizeQrEvent,normalizeQrHistoryEvent,qrPhone,type QrContactEvent } from "./qr-events.js";
+import { normalizeQrEvent,normalizeQrHistoryEvent,qrPhone,type QrConnectionEvent,type QrContactEvent } from "./qr-events.js";
 import {observeQrIdentityScope,resolveQrIdentityEvents,recoverQrIdentityEvents} from './qr-identity.js';
 import type { MessagingChannel,MessageState,OutboxClaim } from "./types.js";
 import { requireActiveOrganization } from "../tenancy/operational-limits.js";
@@ -22,6 +22,17 @@ import type { createGroupAutomationRuntime } from '../whatsapp-groups/automation
 
 const error = (code: string, status = 422) =>
   Object.assign(new Error(code), { code, status });
+export interface QrConnectionObservation {
+  provider: 'EVOLUTION_BAILEYS';
+  channelId: string;
+  instanceId: string;
+  state: QrConnectionEvent['state'];
+  reason: string | null;
+  providerCode: number | null;
+  sourceOccurredAt: string | null;
+  receivedAt: string;
+  committedAt: string;
+}
 export interface QrServiceOptions {
   fleet?: EvolutionFleetRuntime;
   traceOrganizations?:ReadonlySet<string>;
@@ -35,6 +46,7 @@ export interface QrServiceOptions {
   qrMedia20Organizations?: ReadonlySet<string>;
   groups?: ReturnType<typeof createWhatsAppGroupEvents> | undefined;
   groupAutomation?: Pick<ReturnType<typeof createGroupAutomationRuntime>, 'ingestWithinTransaction'> | undefined;
+  onConnectionObserved?(observation: QrConnectionObservation): void | Promise<void>;
   transact<T>(org: string, operation: OrganizationTransaction<T>): Promise<T>;
   resolveChannel(
     id: string,
@@ -194,6 +206,7 @@ export function createQrMessagingService(options: QrServiceOptions) {
       payload: unknown,
       originReceipt?: OriginReceiptInput,
     ) {
+      const receivedAt = Date.now();
       const binding = await options.resolveChannel(channelId);
       if (!binding) throw error("QR_WEBHOOK_UNAUTHORIZED", 401);
       const authority=options.fleet?await options.transact(binding.organizationId,async tx=>{
@@ -212,7 +225,7 @@ export function createQrMessagingService(options: QrServiceOptions) {
         !timingSafeEqual(expected, received)
       )
         throw error("QR_WEBHOOK_UNAUTHORIZED", 401);
-      const receiptStatus = await options.transact(binding.organizationId, async (tx) => {
+      const outcome = await options.transact(binding.organizationId, async (tx) => {
         const envelope=payload&&typeof payload==='object'?payload as Record<string,unknown>:{};
         // Fleet authority asserts take an instance SHARE lock too. Serialize connection facts first,
         // after channel-token authentication but before any helper can acquire that shared lock.
@@ -238,7 +251,7 @@ export function createQrMessagingService(options: QrServiceOptions) {
         const historical=String(envelope.event).toLowerCase().replace(/_/gu,'.')==='messages.set';
         if (historical && options.autoHistoryPausedOrganizations?.has(binding.organizationId)) {
           if (originReceipt) throw error('QR_HISTORY_OPERATIONS_PAUSED',409);
-          return 'accepted' as const;
+          return {status:'accepted' as const, connection:undefined};
         }
         const groupCustody = groupIngressCustodyScopes.get(binding.organizationId + '/' + channelId);
         let events=historical?normalizeQrHistoryEvent(payload,row.upstream_instance_key):normalizeQrEvent(payload,row.upstream_instance_key,Boolean(groupCustody),
@@ -253,17 +266,21 @@ export function createQrMessagingService(options: QrServiceOptions) {
           await lockAttendanceChannel(tx,binding.organizationId,channelId);
           const receipt=await admitOriginReceipt(tx,{organizationId:binding.organizationId,channelId,instanceId:binding.instanceId,
             bindingFingerprint:bindingFingerprint(authority?.snapshot)},originReceipt,payload);
-          if(receipt==='duplicate')return receipt;
+          if(receipt==='duplicate')return {status:receipt,connection:undefined};
         }
         // A stale connection must never reach identity, group or attendance observers.
         // Take the instance lock before lockAttendanceChannel takes its instance SHARE.
         const orderedEvents: typeof events = [];
+        let connection: QrConnectionEvent | undefined;
         for (const event of events) {
-          if (event.kind === 'connection' && !await persistConnectionFact(tx, {
-            organizationId: binding.organizationId, instanceId: binding.instanceId,
-            fingerprint: bindingFingerprint(authority?.snapshot), state: event.state,
-            ...(event.observedAt ? { observedAt: event.observedAt } : {}),
-          })) continue;
+          if (event.kind === 'connection') {
+            if (!await persistConnectionFact(tx, {
+              organizationId: binding.organizationId, instanceId: binding.instanceId,
+              fingerprint: bindingFingerprint(authority?.snapshot), state: event.state,
+              ...(event.observedAt ? { observedAt: event.observedAt } : {}),
+            })) continue;
+            connection = event;
+          }
           orderedEvents.push(event);
         }
         events = orderedEvents;
@@ -338,9 +355,22 @@ export function createQrMessagingService(options: QrServiceOptions) {
           await persistQrContactEvent(tx,channel,event);
           if(originReceipt)await assertOriginFactPersisted(tx,{organizationId:binding.organizationId,channelId},event,originReceipt.projectionVersion);
         }
-        return 'accepted' as const;
+        return {status:'accepted' as const, connection};
       });
-      if(originReceipt)return{status:receiptStatus,sourceEventId:originReceipt.sourceEventId,durablyAccepted:true as const};
+      const connection = outcome.connection;
+      if (connection && options.onConnectionObserved) {
+        try {
+          void Promise.resolve(options.onConnectionObserved({
+            provider:'EVOLUTION_BAILEYS', channelId, instanceId:binding.instanceId,
+            state:connection.state,
+            reason:connection.state === 'DISCONNECTED' ? connection.disconnect?.reason ?? 'UNKNOWN' : null,
+            providerCode:connection.disconnect?.providerCode ?? null,
+            sourceOccurredAt:connection.observedAt?.toISOString() ?? null,
+            receivedAt:new Date(receivedAt).toISOString(), committedAt:new Date().toISOString(),
+          })).catch(() => {});
+        } catch { /* Telemetry cannot change the already committed result. */ }
+      }
+      if(originReceipt)return{status:outcome.status,sourceEventId:originReceipt.sourceEventId,durablyAccepted:true as const};
     },
   };
 }

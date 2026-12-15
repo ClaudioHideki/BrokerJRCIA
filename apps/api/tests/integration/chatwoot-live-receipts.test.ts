@@ -879,6 +879,30 @@ it.each(['channel','account','destination','head job','receipt'] as const)('defe
  if(receipt)expect(t.calls.filter(path=>path.includes('/receipts/'))).toHaveLength(1);
  expect((await db.database.pool.query('SELECT count(*)::int AS n FROM messaging_outbox WHERE organization_id=$1',[t.org])).rows[0].n).toBe(0);
 },30000);
+it('resumes after a PostgreSQL reservation lock timeout without duplicating the mirror', async () => {
+ const t = await fixture({ admitted: true });
+ const options: ChatwootOptions = {
+  ...t.options,
+  transact: (org, work) => t.options.transact(org, async tx => {
+   await tx.query("SET LOCAL statement_timeout='3s'");
+   return work(tx);
+  }),
+ };
+ const workers = [createChatwootWorker(options), createChatwootWorker(options)];
+ const before = await t.read();
+ await db.transact(t.org, async producer => {
+  await producer.query('LOCK TABLE integration_jobs IN SHARE MODE');
+  await expect(Promise.all(workers.map(worker => worker.runOnce(t.org)))).resolves.toEqual([undefined, undefined]);
+  expect(await t.read()).toEqual(before);
+  expect(t.calls).toEqual([]);
+ });
+ await Promise.all(workers.map(worker => worker.runOnce(t.org)));
+ expect(await t.read()).toMatchObject({ status: 'SUCCEEDED' });
+ expect(t.nativeBodies.map(body => body.broker_message_id)).toEqual([t.message]);
+ const outbox = await db.database.pool.query('SELECT message_id FROM messaging_outbox WHERE organization_id=$1', [t.org]);
+ expect(outbox.rows).toHaveLength(0);
+}, 15000);
+
 it('defers a contended pilot after a pristine claim without classifying an unsent message as unknown',async()=>{
  const t=await fixture({admitted:true}),target=pilot(t),claimed=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
  let intercepted=false;
