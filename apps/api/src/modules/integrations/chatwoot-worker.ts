@@ -452,10 +452,46 @@ export function createChatwootWorker(options: ChatwootOptions) {
           THEN (${job}.payload->>'conversationId')::bigint END
     )`;
   }
+
+  async function reserveQueueWork<T>(
+    org: string,
+    stage: 'claim' | 'native-receipt',
+    work: (t: TenantTransaction) => Promise<T>,
+  ): Promise<T | undefined> {
+    let contention: DatabaseError | undefined;
+    const started = performance.now();
+    try {
+      return await tx(org, async (t) => {
+        await t.query("SELECT set_config('lock_timeout','1s',true),set_config('statement_timeout','5s',true)");
+        try {
+          return await work(t);
+        } catch (error) {
+          if (error instanceof DatabaseError &&
+              (error.code === '55P03' || error.code === '40P01' ||
+                (error.code === '57014' && error.message === 'canceling statement due to statement timeout'))) {
+            contention = error;
+          }
+          throw error;
+        }
+      });
+    } catch (error) {
+      // Only defer failures inside the reservation body after a successful rollback.
+      if (contention === undefined || error !== contention) throw error;
+      if (contention.code !== '55P03' || contention.message === 'canceling statement due to lock timeout') {
+        console.warn('CHATWOOT_QUEUE_RESERVATION_DEFERRED', {
+          stage,
+          sqlstate: contention.code,
+          durationMs: Math.round(performance.now() - started),
+        });
+      }
+      return undefined;
+    }
+  }
+
   async function claim(org: string, target?:ScopedMirrorTarget): Promise<Job | undefined> {
     const laneText=target?.individualOnly?admittedIndividual:liveText;
     const mirrorIntegration=target?.integrationId,mirrorsOnly=target!==undefined;
-    return tx(org, async (t) => {
+    return reserveQueueWork(org, 'claim', async (t) => {
       const pilotActive=target?await isOrganizationActive(t,org):undefined;
       if(target&&!await tryLockPilotBinding(t,target))return;
       // An expired POST might have succeeded remotely. Replies are local, idempotent transactions.
@@ -1575,7 +1611,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
   async function inspectNativeReceipt(org:string,target?:ScopedMirrorTarget){
     const laneText=target?.individualOnly?admittedIndividual:liveText;
     const mirrorIntegration=target?.integrationId;
-    const candidate=await tx(org,async t=>{
+    const candidate=await reserveQueueWork(org,'native-receipt',async t=>{
       if(!(await isOrganizationActive(t,org)))return undefined;
       if(target&&!await tryLockPilotBinding(t,target))return undefined;
       return(await t.query<{id:string}>(`UPDATE integration_jobs SET available_at=now()+interval '15 seconds'
@@ -1692,10 +1728,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       while(completed<maximum && performance.now()<claimDeadline){
         // NOWAIT on the actual queue head protects ordering. Losing that race
         // rolls back this claim before a job or any external effect exists.
-        const job=await claim(org,target).catch(error=>{
-          if((error as {code?:string})?.code==='55P03')return undefined;
-          throw error;
-        });
+        const job=await claim(org,target);
         if(!job)break;
         // Require native persistence for this invocation without changing the
         // recorded authority of legacy jobs returned to the ordinary consumer.

@@ -152,12 +152,12 @@ export function createIntegrationRuntime(
     pausedOrganizations:groupPausedOrganizations,
     configurationScope:fleet!.configurationScope(config.qr.webhookOrigin),
   }:undefined;
-  const groupCatalogLogger=groupPolicy&&config.qr?createRedactedLogger():undefined;
+  const qrLogger=config.qr?createRedactedLogger():undefined;
   const groupCatalog=groupPolicy&&config.qr?createWhatsAppGroupCatalog({
     humanGroupIngressOrganizations: ingressOrganizations,
     pausedOrganizations:groupPausedOrganizations,
     encryptionKey:groupPolicy.encryptionKey,transact,captureBinding:fleet!.capture,assertBinding:fleet!.assert,
-    onRefreshFailure:diagnostic=>groupCatalogLogger!.warn(diagnostic,'WHATSAPP_GROUP_CATALOG_REFRESH_FAILED'),
+    onRefreshFailure:diagnostic=>qrLogger!.warn(diagnostic,'WHATSAPP_GROUP_CATALOG_REFRESH_FAILED'),
     async readIdentity(context,key){const snapshot=await fleet!.workspace.read(context,key);
       return{connected:snapshot.profile.state==='open',phone:snapshot.profile.phone};},
     readGroups:(context,key)=>fleet!.groups.list(context,key),
@@ -189,6 +189,7 @@ export function createIntegrationRuntime(
   const qr = config.qr
     ? createQrMessagingService({
         ...config.qr,
+        onConnectionObserved: diagnostic => qrLogger!.info(diagnostic, 'QR_CONNECTION_OBSERVED'),
         traceOrganizations:dispatchTraceOrganizations(environment.QR_DISPATCH_TRACE_ORGANIZATIONS),
         fleet:fleet!,
         transact,

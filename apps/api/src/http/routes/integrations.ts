@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { DatabaseError } from "pg";
 import {createHash} from 'node:crypto';
 import {OriginReceiptError,type OriginReceiptInput} from '../../modules/messaging/origin-receipt.js';
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -65,6 +66,34 @@ const qrIngressStatuses = new Map<string, number>([
   ['ORIGIN_RECEIPT_UNAVAILABLE', 503],
 ]);
 
+const qrDatabaseFailures = new Map([
+  ['57014', 'DB_QUERY_CANCELLED'],
+  ['55P03', 'DB_LOCK_UNAVAILABLE'],
+  ['40P01', 'DB_TRANSACTION_CONFLICT'],
+  ['40001', 'DB_TRANSACTION_CONFLICT'],
+  ['08000', 'DB_CONNECTION_FAILURE'],
+  ['08001', 'DB_CONNECTION_FAILURE'],
+  ['08003', 'DB_CONNECTION_FAILURE'],
+  ['08006', 'DB_CONNECTION_FAILURE'],
+  ['53300', 'DB_CONNECTION_LIMIT'],
+  ['57P03', 'DB_CONNECTION_FAILURE'],
+]);
+
+function qrIngressFailure(error: unknown): {failureCode: string; sqlState?: string} {
+  if (error instanceof DatabaseError && error.code) {
+    const failureCode = qrDatabaseFailures.get(error.code);
+    if (failureCode) return {failureCode, sqlState: error.code};
+  }
+  // pg-pool emits this exact Error without a code when an enqueued connect expires.
+  if (error instanceof Error && error.message === 'timeout exceeded when trying to connect') {
+    return {failureCode: 'DB_POOL_ACQUIRE_TIMEOUT'};
+  }
+  if (error instanceof Error && error.message === 'Connection terminated due to connection timeout') {
+    return {failureCode: 'DB_CONNECT_TIMEOUT'};
+  }
+  return {failureCode: 'UNCLASSIFIED'};
+}
+
 export async function registerIntegrationRoutes(
   app: FastifyInstance,
   options: IntegrationRouteOptions,
@@ -115,7 +144,7 @@ export async function registerIntegrationRoutes(
       const channel = params.safeParse(request.params);
       request.log.warn({
         channelId: channel.success ? channel.data.id : undefined,
-        failureCode: qrStatus !== undefined ? reason : 'UNCLASSIFIED',
+        ...(qrStatus !== undefined ? {failureCode: reason} : qrIngressFailure(error)),
         statusCode: status,
         elapsedMs: reply.elapsedTime,
       }, 'QR webhook refused');
