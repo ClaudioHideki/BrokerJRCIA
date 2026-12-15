@@ -1,3 +1,4 @@
+import {reviewGraph} from './diagram-family.js';
 import {LigoPlan} from './LigoPlan.js';
 import {applyReviewPlan,type ReviewPlan} from './ligo-review-plan.js';
 import {LigoRules} from './LigoRules.js';
@@ -42,9 +43,9 @@ export function LigoReview({disabled,onCreate,onBatch,onRehearse}:Props){
     const draft=buildLigoDraft(d,includeText)
     return plan?applyReviewPlan(draft,d,plan):adaptApiMethods(draft,methods)
   }
-  function batch(){
+  function batch(review=false){
     try{
-      const items=maps.map(d=>({name:('Ligo · '+d.name).slice(0,120),graph:prepare(d,false),ligo:{bot:maps[0]!.root,group:d.root,revision}}));
+      const items=maps.map(d=>({name:('Ligo · '+d.name).slice(0,120),graph:review?reviewGraph(d,maps):prepare(d,false),ligo:{bot:maps[0]!.root,group:d.root,revision}}));
       if(new Blob([JSON.stringify({items})]).size>2000000)throw new Error();
       onBatch?.(items);
     }catch{setError('Lote incompatível com os limites do Broker. Revise por diagrama.');}
@@ -121,7 +122,11 @@ export function LigoReview({disabled,onCreate,onBatch,onRehearse}:Props){
         <label>Nome do rascunho<input maxLength={120} value={name} disabled={disabled} onChange={e=>setName(e.target.value)}/></label>
         <button className="flows-primary" type="button" disabled={disabled||!name.trim()||!/^[\w.-]{1,80}$/.test(revision)} onClick={()=>onCreate(name.trim(),graph,{bot:maps[0]!.root,group:source.root,revision})}>Criar rascunho da Ligo</button>
         {choices.length>0&&<p role="status">{choices.length} adaptação(ões) na prévia. Salve cada diagrama separadamente ou <button type="button" disabled={disabled} onClick={()=>setChoices([])}>Descartar adaptações</button>.</p>}
-        {onBatch&&maps.length>1&&!copy&&!choices.length&&<button type="button" disabled={disabled||!/^[\w.-]{1,80}$/.test(revision)} onClick={batch}>Importar {maps.length} diagramas {plan?"com adaptações":"sem textos"}</button>}
+        {onBatch&&maps.length>1&&!copy&&!choices.length&&<button type="button" disabled={disabled||!/^[\w.-]{1,80}$/.test(revision)} onClick={()=>batch()}>Importar {maps.length} diagramas {plan?"com adaptações":"sem textos"}</button>}
+        {onBatch&&maps.length>1&&!copy&&!choices.length&&!plan&&!methods.size&&<div>
+          <p>Confirme que os nomes dos grupos, títulos e opções podem ser salvos nesta empresa. O mapa preserva as ligações para revisão e exclui mensagens, scripts e endereços externos.</p>
+          <button type="button" disabled={disabled||!/^[\w.-]{1,80}$/.test(revision)} onClick={()=>batch(true)}>Importar mapa com títulos e opções</button>
+        </div>}
       </>}
     </>}
   </section>;

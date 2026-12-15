@@ -48,3 +48,9 @@ npm run test:integration -- apps/api/tests/integration/flow-r05-journeys.test.ts
 ```
 
 A [migração da Construtora](MIGRACAO_WHATSAPP.md) ainda requer vincular cada porta ao destino comprovado, resolver a decisão de horário sem destino, testar os 35 scripts, os seis POST e os sete nós de atendimento humano em contexto. O teste de menu não homologa regras comerciais, publicação, entrega de mensagens, recepção pelo agente ou operação de números oficiais. A validação visual das quatro abas exige conferência na versão implantada. HOYA e Samaritano continuam seguindo o [levantamento específico](FLUXOS_HOYA_SAMARITANO.md).
+
+## Mapa de revisão na interface JRC
+
+O lote de revisão deve ser separado dos três menus demonstrativos, sem vínculo ou publicação. No mapa R2 conferido há 11 diagramas, 178 nós, 185 ligações, 22 menus e 68 opções. O adaptador retém posições, afasta cartões sobrepostos e conserva as ligações originais. Só inclui títulos e opções curtas filtradas. Rótulos com formatos não aceitos usam alternativas numeradas. Textos de conversas, corpos de scripts, URLs e parâmetros de integrações ficam fora. A ausência de correspondência verificável entre portas e ligações exige revisão de saídas. Nunca inferir a ordem pelos índices.
+
+O botão Diagramas permite abrir cada grupo, inclusive o diagrama sem ligações. O título Principal volta à raiz. Em Detalhes, conferir vizinhos de entrada e saída. Os grupos aparecem por associação exata entre ID do nó de grupo e início do filho na mesma empresa. Ambiguidade, raiz duplicada ou ciclo impedem agrupamento automático. Em caso de filtros, os resultados individuais continuam acessíveis. O editor usa os endpoints de listagem, detalhe e importação transacional já existentes. A visualização não implica execução ou homologação do atendimento.

@@ -1,0 +1,27 @@
+// @vitest-environment jsdom
+import React from 'react';
+import {render,screen,fireEvent,cleanup} from '@testing-library/react';
+import {MemoryRouter} from 'react-router';
+import {expect,it,vi,afterEach} from 'vitest';
+import {FlowCanvas} from '../flows/FlowCanvas.js';
+import type {AutomationDefinitionV1} from '@jrc/contracts';
+
+afterEach(cleanup);
+it('opens a group and lets readers follow the actual branch without editing',async()=>{
+ const graph={nodes:[{type:'start',id:'A',label:'Início',position:{x:20,y:30},data:{}},
+ {type:'unsupported',id:'B',label:'Obra',position:{x:330,y:30},data:{sourceType:'Group',sourceGroup:'A'}}],
+ edges:[{id:'edge',source:'A',target:'B',port:'next'}]};
+ const bot=(id:string,nodes:typeof graph.nodes)=>({id,organizationId:'tenant',name:id,draft:{revision:2,graph:{nodes,edges:[]}}} as unknown as AutomationDefinitionV1);
+ const main=bot('principal',graph.nodes),group=bot('obra',[{...graph.nodes[0]!,id:'B'}]);
+ const onChange=vi.fn();
+ render(<MemoryRouter><FlowCanvas editable={false} graph={graph} onChange={onChange}
+ studio={{item:main,branches:[{item:main,depth:0},{item:group,depth:1}],dirty:false,close:vi.fn(),suffix:''}}/></MemoryRouter>);
+ expect(screen.getByRole('link',{name:'Abrir grupo Obra'}).getAttribute('href')).toBe('/automations/obra/edit');
+ fireEvent.click(screen.getByRole('button',{name:/Diagramas/}));
+ expect(screen.getByRole('link',{name:/obra/})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Configurar Início'}));
+ expect(screen.getByRole('button',{name:/Ir para Obra/})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:/Ir para Obra/}));
+ expect(screen.getByRole('button',{name:/Voltar para Início/})).toBeTruthy();
+ expect(onChange).not.toHaveBeenCalled();
+});

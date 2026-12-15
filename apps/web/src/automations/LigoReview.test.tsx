@@ -28,6 +28,9 @@ it('previews related groups and sends only reviewed graphs with shared origin',a
  fireEvent.click(await view.findByText('Importar 2 diagramas sem textos'))
  expect(save.mock.calls[0]?.[0].map((v:{ligo:unknown})=>v.ligo)).toEqual([{bot:a,group:a,revision:'r2'},{bot:a,group:b,revision:'r2'}])
  expect(JSON.stringify(save.mock.calls)).not.toContain('conteúdo privado')
+ fireEvent.click(view.getByText('Importar mapa com títulos e opções'))
+ expect(save.mock.calls[1]?.[0][0].graph.nodes[1].label).toBe('Outro')
+ expect(save.mock.calls[1]?.[0][0].ligo.revision).toBe('r2')
  view.unmount()
 })
 

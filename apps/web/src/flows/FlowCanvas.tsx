@@ -1,3 +1,5 @@
+import {Link} from 'react-router';
+import {childOf, humanType, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
 import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
 import {RouteReview} from '../automations/RouteReview.js';
 import {LigoPalette,normalizeBlockSearch} from '../automations/LigoPalette';
@@ -25,7 +27,8 @@ import type { ConversationActionTransport } from '../automations/conversation-ap
 const portName=(port:string,node?:FlowNode)=>node?.type==='switch'?(port==='default'?'Saída padrão':String((Array.isArray(node.data.cases)?node.data.cases:[]).find((item:unknown)=>item!==null&&typeof item==='object'&&'id' in item&&'case-'+item.id===port)?.label??port)):port==='selected'?'Atendente escolhido':port==='back'?'Voltar':port==='success'?'Sucesso':port==='error'?'Erro':port==='client_error'?'Erro do cliente':port==='server_error'?'Erro do servidor':port==='exhausted'?'Sem tentativas':port==='timeout'?'Tempo limite':port==='unknown'?'Resultado desconhecido':port==='yes'?'Sim':port==='no'?'Não':port==='open'?'Dentro do horário':port==='closed'?'Fora do horário':port.startsWith('option-')?'Opção '+port.slice(7):'Continuar';
 const ioTypes=['http','sql','code','ai-generate','ai-classify','ai-extract','ai-summarize','ai-agent'];
 type CatalogItem={type:string;label:string;description:string;category?:string;version?:number};
-export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
+export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{studio?:Studio|undefined;preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
+ const [panel,setPanel]=useState<Drawer>('');
  const [selected,setSelected]=useState(graph.nodes[0]?.id??'');
  const [historyVersion,setHistoryVersion]=useState(0);
  const history=useRef<{items:FlowGraph[];index:number}>({items:[graph],index:0});
@@ -56,12 +59,12 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
   const bottom=Math.max(top+106,...nodes.map((n,i)=>n.position.y+(cards[i]?.offsetHeight||140)));
   const width=viewport.clientWidth||800,height=viewport.clientHeight||600;
   const tools=viewport.previousElementSibling;
-  const inset=tools instanceof HTMLElement&&getComputedStyle(tools).position==='absolute'?tools.offsetHeight+16:0;
-  const fitted=Math.min(1,Math.max(1,width-32)/(right-left),Math.max(1,height-inset-32)/(bottom-top));
+  const inset=studio?0:tools instanceof HTMLElement&&getComputedStyle(tools).position==='absolute'?tools.offsetHeight+16:0;
+  const fitted=Math.min(1,Math.max(1,width-32)/(right-left),Math.max(1,height-inset-(studio?172:32))/(bottom-top));
   minimumZoom.current=Math.min(.02,fitted);
   // At very small scales start on the entry card. Overview always shows the full graph.
-  const entry=initial&&fitted<.1?(nodes.find(n=>n.type==='start')??nodes[0]):undefined;
-  const scale=entry ? .25 : fitted;
+  const entry=initial&&fitted<(studio&&nodes.length>9 ? .28 : .1)?(nodes.find(n=>n.type==='start')??nodes[0]):undefined;
+  const scale=entry ? (studio ? .78 : .25) : fitted;
   const cx=entry?entry.position.x+110:(left+right)/2;
   const cy=entry?entry.position.y+70:(top+bottom)/2;
   autoFrame.current=initial?'initial':'overview';
@@ -136,7 +139,7 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
   const id=crypto.randomUUID();
   const defaults=initialData(type);
   emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:definition.label,position:position??{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:defaults}]});
-  setSelected(id);
+  setSelected(id);if(studio)setPanel('details');
  };
  function addWhatsAppDraft(){
    if(!editable||graph.nodes.length>=150||!handoffContext)return;
@@ -146,8 +149,12 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
  }
  const width=Math.max(1200,...graph.nodes.map(n=>n.position.x+offset.x+300));
  const height=Math.max(650,...graph.nodes.map(n=>n.position.y+offset.y+360));
- return <div className="flows-builder">
-  <aside className="flows-palette">
+ function inspect(id:string){setSelected(id);if(studio)setPanel('details')}
+ const jump=(id:string)=>{focusNode(id);if(studio&&window.innerWidth<760)setPanel('')};
+ const child=studio&&node?childOf(studio,node):undefined;
+ return <div className={'flows-builder'+(studio?' jrc-studio':'')} data-drawer={panel} onKeyDown={e=>{if(studio&&e.key==='Escape')setPanel('')}}>
+  {studio&&<StudioBar s={studio} panel={panel} open={setPanel} focus={focusNode} editable={editable}/>}
+  <aside className="flows-palette">{studio&&<button className="jrc-x" type="button" aria-label="Fechar biblioteca" onClick={()=>setPanel('')}>×</button>}
    {catalog.some(item=>item.version===1)&&<LigoPalette catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={add} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
    {catalog.some(item=>item.version===1)&&<RouteReview graph={graph} focus={focusNode}/>}
    <div className="bot-locate"><label>Localizar bloco<input type="search" placeholder="Nome ou ID no fluxo" value={locate} maxLength={160} onChange={e=>setLocate(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setLocate('');if(e.key==='Enter'&&matches[0]){e.preventDefault();focusNode(matches[0].id)}}}/></label>
@@ -158,9 +165,10 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
    <small>Arraste os blocos. Clique em uma saída e depois no bloco de destino, ou use “Próximos passos”.</small>
   </aside>
   <section className="flows-canvas-wrap" aria-label="Canvas do flow">
+   {studio&&graph.nodes.length>9&&<MiniMap graph={graph} node={selected} go={focusNode}/>}
    <div className="flows-canvas-tools"><button type="button" onClick={()=>toolbarZoom(1/1.2)} aria-label="Diminuir zoom">−</button><span>{zoom<.01?'<1':Math.round(zoom*100)}%</span><button type="button" onClick={()=>toolbarZoom(1.2)} aria-label="Aumentar zoom">+</button><button type="button" onClick={()=>fit()}>Visão geral</button><button type="button" aria-label="Centralizar seleção em 100%" onClick={centerSelection}>100%</button><button type="button" onClick={()=>focusNode(graph.nodes.find(n=>n.type==='start')?.id??'')} aria-label="Localizar início">Início</button><button type="button" disabled={!errorNodeIds.some(id=>graph.nodes.some(n=>n.id===id))} onClick={()=>focusNode(errorNodeIds.find(id=>graph.nodes.some(n=>n.id===id))??'')} aria-label="Localizar bloco com erro">Erro</button><button type="button" disabled={!editable||history.current.index===0} onClick={()=>stepHistory(-1)} aria-label="Desfazer">↶</button><button type="button" disabled={!editable||history.current.index>=history.current.items.length-1} onClick={()=>stepHistory(1)} aria-label="Refazer">↷</button><button type="button" disabled={!editable||!node||node.type==='start'||graph.nodes.length>=150} onClick={duplicate} aria-label="Duplicar bloco selecionado">Duplicar</button>{connecting&&<button type="button" onClick={()=>setConnecting(null)}>Cancelar conexão</button>}</div>
    <div ref={scrollRef} className="flows-canvas-scroll" style={{overflow:'hidden',touchAction:'none',cursor:'grab'}}
-    onPointerDown={event=>{if(event.button!==0||(event.target as Element).closest('.flow-node'))return;event.preventDefault();autoFrame.current=null;panning.current={x:event.clientX,y:event.clientY,origin:view.current.pan};event.currentTarget.setPointerCapture(event.pointerId);}}
+    onPointerDown={event=>{if(event.button!==0||(event.target as Element).closest('.flow-node'))return;event.preventDefault();if(studio)setPanel('');autoFrame.current=null;panning.current={x:event.clientX,y:event.clientY,origin:view.current.pan};event.currentTarget.setPointerCapture(event.pointerId);}}
     onPointerMove={event=>{const active=panning.current;if(active)updateView(view.current.zoom,{x:active.origin.x+event.clientX-active.x,y:active.origin.y+event.clientY-active.y});}}
     onPointerUp={event=>{if(panning.current){panning.current=null;event.currentTarget.releasePointerCapture(event.pointerId);}}}
     onPointerCancel={()=>{panning.current=null;}} onLostPointerCapture={()=>{panning.current=null;}}
@@ -172,26 +180,34 @@ export function FlowCanvas({preferredChannel,graph,onChange,editable,catalog=FLO
         const a=graph.nodes.find(n=>n.id===edge.source),b=graph.nodes.find(n=>n.id===edge.target);
         if(!a||!b)return null;
         const x=a.position.x+offset.x+220,y=a.position.y+offset.y+72+Math.max(0,ports(a).indexOf(edge.port))*25,bx=b.position.x+offset.x,by=b.position.y+offset.y+45;
-        return <path key={edge.id} d={'M '+x+' '+y+' C '+(x+70)+' '+y+', '+(bx-70)+' '+by+', '+bx+' '+by}><title>{a.label+' → '+b.label}</title></path>;
+        return <path key={edge.id} data-active={studio&&(edge.source===selected||edge.target===selected)?'yes':undefined} d={'M '+x+' '+y+' C '+(x+70)+' '+y+', '+(bx-70)+' '+by+', '+bx+' '+by}><title>{a.label+' → '+b.label}</title></path>;
        })}
       </svg>
-      {graph.nodes.map(n=><div key={n.id} className={'flow-node '+(selected===n.id?'flow-node--selected ':'')+(errorNodeIds.includes(n.id)?'flow-node--error ':'')+(!catalog.some(c=>c.type===n.type)?'flow-node--unsupported':'')} style={{left:n.position.x+offset.x,top:n.position.y+offset.y}}>
-       <button type="button" className="flow-node-heading" aria-label={'Configurar '+n.label}
-        onClick={()=>{if(connecting&&editable&&n.type!=='start'&&connecting.source!==n.id)connect(connecting.source,connecting.port,n.id);else setSelected(n.id);}}
+      {graph.nodes.map(n=><div key={n.id} className={'flow-node '+(selected===n.id?'flow-node--selected ':'')+(errorNodeIds.includes(n.id)?'flow-node--error ':'')+(!catalog.some(c=>c.type===n.type)?'flow-node--unsupported':'')} data-kind={String(n.data.sourceType??n.type)} style={{left:n.position.x+offset.x,top:n.position.y+offset.y}}>
+       <button type="button" className="flow-node-heading" title={n.label} aria-label={'Configurar '+n.label}
+        onClick={()=>{if(connecting&&editable&&n.type!=='start'&&connecting.source!==n.id)connect(connecting.source,connecting.port,n.id);else inspect(n.id);}}
         onPointerDown={event=>{if(event.button!==0||!editable||connecting)return;drag.current={id:n.id,x:event.clientX,y:event.clientY,originX:n.position.x,originY:n.position.y,moved:false};event.currentTarget.setPointerCapture(event.pointerId);}}
         onPointerMove={event=>{const d=drag.current;if(d?.id!==n.id||!editable)return;const x=Math.min(100000,Math.max(-10000,d.originX+(event.clientX-d.x)/zoom)),y=Math.min(100000,Math.max(-10000,d.originY+(event.clientY-d.y)/zoom));if(Math.abs(event.clientX-d.x)+Math.abs(event.clientY-d.y)>3){emitGraph({...currentGraph.current,nodes:currentGraph.current.nodes.map(item=>item.id===n.id?{...item,position:{x,y}}:item)},d.moved);d.moved=true;}}}
         onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onKeyDown={event=>{if(!editable)return;if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();removeNode(n.id);return;}const delta=event.shiftKey?20:5;if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();const dx=event.key==='ArrowLeft'?-delta:event.key==='ArrowRight'?delta:0,dy=event.key==='ArrowUp'?-delta:event.key==='ArrowDown'?delta:0;emitGraph({...graph,nodes:graph.nodes.map(item=>item.id===n.id?{...item,position:{x:Math.max(-10000,item.position.x+dx),y:Math.max(-10000,item.position.y+dy)}}:item)});}}}>
         <span className={'flow-dot flow-dot--'+n.type}/><strong>{n.label}</strong>
        </button>
-       <small>{catalog.find(c=>c.type===n.type)?.label??(n.type==='whatsapp-flow'?'Prévia Meta':'Requer adaptação')}</small>
-       <div className="flow-node-ports">{ports(n).map(port=><button type="button" key={port} disabled={!editable} aria-label={'Conectar '+n.label+' '+portName(port,n)} onClick={()=>{setSelected(n.id);setConnecting({source:n.id,port});}}>{portName(port,n)}<span/></button>)}</div>
+       <small>{(studio&&humanType(n))||catalog.find(c=>c.type===n.type)?.label||(n.type==='whatsapp-flow'?'Prévia Meta':'Requer adaptação')}</small>
+       {studio&&childOf(studio,n)&&<Link className="jrc-group" aria-label={'Abrir grupo '+n.label} to={pathTo(studio,childOf(studio,n)!)}>Abrir grupo · {childOf(studio,n)!.draft.graph.nodes.length} blocos →</Link>}
+       <div className="flow-node-ports">{ports(n).map(port=><button type="button" key={port} disabled={!editable} aria-label={'Conectar '+n.label+' '+portName(port,n)} onClick={()=>{setSelected(n.id);setConnecting({source:n.id,port});}}>{studio&&n.type==='menu'&&port.startsWith('option-')&&Array.isArray(n.data.options)?String(n.data.options[Number(port.slice(7))-1]?.label??portName(port,n)):portName(port,n)}<span/></button>)}</div>
       </div>)}
      </div>
     </div>
    </div>
-   <p className="flows-canvas-hint" aria-live="polite">{connecting?'Selecione o bloco de destino para esta saída.':'Arraste o fundo para navegar. Use + e − para ajustar o zoom ou 100% para centralizar a seleção.'}</p>
+   <p className="flows-canvas-hint" aria-live="polite">{studio&&!connecting?graph.nodes.length+' blocos · '+graph.edges.length+' conexões'+(graph.edges.some(e=>e.port.startsWith('review-'))?' · Saídas em revisão':''):connecting?'Selecione o bloco de destino para esta saída.':'Arraste o fundo para navegar. Use + e − para ajustar o zoom ou 100% para centralizar a seleção.'}</p>
   </section>
-  <aside className="flows-inspector"><h3>Configurar bloco</h3>{node?<fieldset disabled={!editable}>
+  <aside className="flows-inspector">
+   {studio&&<button type="button" className="jrc-x" aria-label="Fechar detalhes" onClick={()=>setPanel('')}>×</button>}
+   <h3>Configurar bloco</h3>
+   {studio&&node&&<>
+    {child&&<Link className="jrc-group" to={pathTo(studio,child)}>Entrar em {child.name} →</Link>}
+    {node.type==='unsupported'&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
+    <Neighbours graph={graph} node={node} go={jump}/>
+   </>}{node?<fieldset disabled={!editable}>
    <label>Nome do bloco<input value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
    {node.type==='start'&&catalog.some(item=>item.type==='start'&&item.version===1)&&<EntryEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>}

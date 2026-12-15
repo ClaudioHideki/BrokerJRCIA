@@ -4,6 +4,10 @@
 
 [Inventário e versões](broker/01-INVENTARIO-ATUAL.md) · [Topologia editável](broker/02-ARQUITETURA-ATUAL.md) · [Decisão de banco](adr/0011-consolidacao-r05-e-qr.md) · [Resultados](testing/RESULTADOS.md) · [Matriz de paridade](ligo/02-MATRIZ-PARIDADE.csv) · [Painel local](ligo/dashboard/index.html)
 
+## Flow · mapa da Construtora · 15/12/2026
+
+A revisão Web sobre eb739e8 acrescenta o mapa em tela cheia, busca e navegação entre diagramas e nós. O acesso Leitor consulta o mapa. Ferramentas retorna aos controles anteriores. O administrador pode importar o mapa com títulos e opções. Ver [limites da importação](ligo/07-JORNADAS.md). A revisão não muda permissões, migrações nem execução. Conferir CI, imagem Web e navegação na VM separadamente.
+
 ## Revisão do LAB
 
 [Histórico R05 original](adr/0012-historico-r05-lab.md) conferido em leitura. A primeira CI de f7cdcd7 identificou uma simulação defasada da consulta de espelhamento. A revisão cobre com e sem destino e preserva a asserção de agendamento. Na VM passaram 139 testes dirigidos de mensagens e quatro de reconciliação em PostgreSQL descartável. As execuções de CI e imagens devem corresponder ao SHA da nova revisão.

@@ -1,0 +1,103 @@
+/* Studio uses the same graph, history and inspector as the embedded editor. */
+body:has(.jrc-studio){overflow:hidden}
+.flows-page .flows-builder.jrc-studio{
+ --ink:#173351;--sea:#007d76;--line:#d8e3ed;--rail:64px;
+ position:fixed;inset:0;z-index:120;isolation:isolate;display:block;
+ width:100%;height:100dvh;min-height:0;max-height:none;margin:0;padding:0;
+ background:#f3f7fc;color:var(--ink);overflow:hidden;font:14px/1.4 Inter,"Segoe UI",sans-serif;
+}
+.jrc-studio *{box-sizing:border-box}
+.jrc-studio :is(button,a):focus-visible{outline:3px solid #109891;outline-offset:2px}
+.jrc-studio .jrc-top,.jrc-studio .jrc-switch,.jrc-studio .flows-canvas-tools{
+ display:flex;align-items:center;gap:6px;background:white;border:1px solid var(--line);
+ box-shadow:0 4px 16px #1836530d;border-radius:14px;padding:5px;z-index:5;
+}
+.jrc-studio .jrc-top{position:absolute;inset:0 0 auto;height:var(--rail);padding:0 18px;gap:16px;border-radius:0;border-width:0 0 1px}
+.jrc-top nav{min-width:0;flex:1;display:flex;align-items:center;gap:10px}
+.jrc-top strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.jrc-top a,.jrc-studio .jrc-group{font-weight:650;color:var(--sea);text-decoration:none}
+.jrc-top .jrc-back{background:#0d3653;color:white;display:flex;align-items:center;gap:7px;font-size:21px;height:36px;border-radius:10px;padding:0 11px}
+.jrc-back b{font-size:14px;letter-spacing:.06em}
+.jrc-state,.jrc-tree-count{color:#07746b;background:#e3f7f2;font-weight:600;font-size:12px;padding:5px 10px;border-radius:20px}
+.jrc-studio .jrc-switch{position:absolute;top:calc(var(--rail) + 14px);left:16px}
+.jrc-studio :is(.jrc-switch,.jrc-top,.flows-canvas-tools) button,.jrc-studio .jrc-x,.jrc-map-button{
+ margin:0;background:white;border:1px solid transparent;color:var(--ink,#153047);font-family:inherit;
+ font-size:13px;font-weight:600;padding:7px 11px;border-radius:9px;min-height:34px;cursor:pointer;white-space:nowrap
+}
+.jrc-studio button[disabled]{cursor:default}
+.jrc-studio :is(.jrc-switch,.jrc-top,.flows-canvas-tools) button:hover,.jrc-studio .jrc-switch button[aria-expanded=true]{background:#e1f5f2;color:#006860}
+.jrc-studio .jrc-top .jrc-actions,.jrc-map-button{background:#006f69;color:white;padding:8px 16px}
+.jrc-studio .jrc-switch b{font-size:12px;background:#e2f2f3;color:#006860;border-radius:8px;padding:2px 5px}
+.flows-builder.jrc-studio .flows-canvas-wrap{
+ position:absolute;inset:var(--rail) 0 0;min-height:0;max-height:none;overflow:hidden;border:none;border-radius:0;margin:0;
+ background-color:#f4f8fc;background-image:radial-gradient(#c8d7e6 1.05px,transparent 1.05px);background-size:21px 21px
+}
+.flows-builder.jrc-studio .flows-canvas-scroll{position:absolute;inset:0;width:100%;height:100%;min-height:0;max-height:none;background:transparent}
+.jrc-studio .flows-canvas{background:none}
+.jrc-studio .flows-canvas-tools{position:absolute;top:auto;bottom:16px;left:auto;right:16px;width:max-content;max-width:calc(100% - 32px);flex-wrap:wrap;justify-content:center;gap:1px;z-index:2}
+.jrc-studio .flows-canvas-tools button{padding:5px 9px;min-width:32px}
+.jrc-studio .flows-canvas-tools span{color:#0f625d;font-size:12px;min-width:37px;text-align:center;font-weight:700}
+.jrc-studio .flows-canvas-hint{position:absolute;left:16px;bottom:16px;z-index:1;border:1px solid var(--line);background:#ffffffef;padding:9px 13px;border-radius:10px;margin:0;color:#3f5771;pointer-events:none;font-size:12px}
+.jrc-studio .flows-wires path{stroke:#93aac3;stroke-width:2.35;fill:none}
+.jrc-studio .flows-wires path[data-active=yes]{stroke:var(--sea);stroke-width:4}
+.jrc-studio .flow-node{--accent:#3478d1;background:white;border:1.5px solid #cbd9e8;border-top:4px solid var(--accent);border-radius:15px;box-shadow:0 5px 15px #294e7512;min-height:72px;width:220px;color:#183952}
+.jrc-studio .flow-node:is([data-kind=start],[data-kind=Group]){--accent:#00847b}
+.jrc-studio .flow-node:is([data-kind=menu],[data-kind=Conditional]){--accent:#714ac2}
+.jrc-studio .flow-node:is([data-kind=APIV2],[data-kind=Script]){--accent:#bc631a}
+.jrc-studio .flow-node:is([data-kind=Human],[data-kind=Redirect]){--accent:#bb426d}
+.jrc-studio .flow-node--selected{outline:3px solid var(--accent);outline-offset:3px}
+.jrc-studio .flow-node--error{outline:3px solid #b32c30}
+.jrc-studio .flow-node-heading strong{font-size:14px}
+.jrc-studio .flow-node-heading .flow-dot{flex:none;width:10px;height:10px;background:var(--accent);border-radius:4px}
+.jrc-studio .flow-node>small{color:var(--accent);font-size:12px;font-weight:600}
+.jrc-studio .flow-node-ports:empty{display:none}
+.jrc-studio .flow-node-ports button{opacity:1;color:#3a536f;font-size:12px}
+.jrc-studio .jrc-group{display:block;background:#e2f6f1;margin:8px;padding:7px;border-radius:7px;font-size:13px;text-align:center}
+.jrc-studio .jrc-list,.jrc-studio .flows-palette,.jrc-studio .flows-inspector{
+ position:absolute;z-index:6;left:16px;top:calc(var(--rail) + 68px);bottom:15px;margin:0;
+ width:min(354px,calc(100% - 32px));height:max-content;max-height:calc(100% - var(--rail) - 84px);
+ display:block;overflow:auto;overscroll-behavior:contain;padding:16px;
+ background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 42px #14375320
+}
+.jrc-studio .flows-inspector{left:auto;right:16px;top:calc(var(--rail) + 15px);width:min(390px,calc(100% - 32px));max-height:calc(100% - var(--rail) - 30px)}
+.jrc-studio:not([data-drawer=details]) .flows-inspector,.jrc-studio:not([data-drawer=library]) .flows-palette{display:none}
+.jrc-studio .jrc-x{float:right;display:block;width:32px;margin:0;padding:0;font-size:21px;background:#eff4fa;color:#25455d}
+.jrc-studio .jrc-list h3,.jrc-studio .flows-inspector h3{font-size:16px;margin:6px 0 14px;text-align:left}
+.jrc-studio .jrc-list p{font-size:13px;color:#4d637b}
+.jrc-studio .jrc-list input{width:100%;margin:0 0 12px;border:1px solid #99afc6;padding:10px;border-radius:9px}
+.jrc-studio .jrc-list>a,.jrc-studio .jrc-list>button:not(.jrc-x),.jrc-links button{
+ display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--ink);text-decoration:none;text-align:left;
+ line-height:1.4;font-size:13px;border:0;border-radius:9px;width:100%;margin:2px 0;padding:10px;background:#f6f9fc;cursor:pointer
+}
+.jrc-studio .jrc-list :is(a,button):hover,.jrc-studio .jrc-list a[aria-current=page],.jrc-links button:hover{background:#ddf4ef;color:#00645c}
+.jrc-links{margin:14px 0}
+.jrc-warning{padding:10px;border-radius:8px;background:#fff4df;color:#7d451a}
+.jrc-retry{position:fixed;top:126px;left:18px;z-index:130}
+@media(max-width:1000px){
+ .jrc-studio .flows-canvas-hint{top:74px;bottom:auto}
+ .jrc-studio .flows-inspector{top:calc(var(--rail) + 68px);max-height:calc(100% - var(--rail) - 84px)}
+}
+@media(max-width:620px){
+ .flows-page .flows-builder.jrc-studio{--rail:54px}
+ .jrc-studio .jrc-top{padding:0 7px;gap:6px}
+ .jrc-top .jrc-back{padding:0 6px;gap:2px;height:32px}
+ .jrc-top .jrc-back b{font-size:11px}
+ .jrc-top nav{gap:3px;font-size:11px}
+ .jrc-top strong{font-size:12px}
+ .jrc-top .jrc-state{display:none}
+ .jrc-studio .jrc-top .jrc-actions,.jrc-studio .jrc-switch button{padding:5px;font-size:11px;min-height:32px}
+ .jrc-studio .jrc-switch{top:calc(var(--rail) + 6px);left:5px;right:5px;gap:0;justify-content:space-between;padding:2px}
+ .jrc-studio .flows-canvas-tools{left:5px;right:5px;bottom:6px;width:auto;max-width:none;padding:2px}
+ .jrc-studio .flows-canvas-tools button{font-size:11px;padding:4px;min-width:25px}
+ .jrc-studio .flows-canvas-tools button:disabled{display:none}
+ .jrc-studio .flows-canvas-hint{top:52px;left:6px;padding:5px 8px;font-size:10px}
+ .jrc-studio :is(.flows-inspector,.flows-palette,.jrc-list){top:calc(var(--rail) + 52px);max-height:calc(100% - var(--rail) - 62px);width:calc(100% - 12px);left:6px;padding:12px}
+}
+
+.jrc-mini{position:absolute;right:16px;bottom:80px;width:166px;height:112px;padding:5px;background:#ffffffeb;border:1px solid #d2e0ec;border-radius:12px;box-shadow:0 4px 12px #27496912;z-index:2}
+.jrc-mini rect{cursor:pointer}
+.jrc-mini rect:hover{fill:#f29532}
+.jrc-studio .flow-node-ports button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:8px}
+@media(max-width:760px){.jrc-mini{display:none}}
+
+@media(max-width:800px){.jrc-quick{display:none}}
