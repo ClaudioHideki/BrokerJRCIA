@@ -1,3 +1,4 @@
+import {canReuse,rotate} from './permanent-reentry.js';
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseError } from 'pg';
@@ -1286,8 +1287,17 @@ export function createChatwootWorker(options: ChatwootOptions) {
             });
       await progress(job, { conversationId });
       const canonical=brokerOwnsConversation?await client.attendanceConversation(accountId,conversationId):undefined;
+      const reusing=canonical && job.kind==='MIRROR_MESSAGE' && message.direction==='INCOMING' &&
+        message.source==='CONTACT' && !message.has_mirror_attempt &&
+        canReuse(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,attendanceScope,canonical,conversationId,contactId) &&
+        await tx(org,async t=>Boolean((await t.query(
+          'SELECT 1 FROM chatwoot_conversations WHERE organization_id=$1 AND integration_id=$2 AND remote_conversation_id=$3 AND conversation_id<>$4',
+          [org,c.id,conversationId,message.conversation_id])).rowCount));
+      if(reusing)await verifyReviewedContact(client,accountId,inboxId,conversationId,{
+        contact_id:String(contactId),source_id:sourceId,phone:contact.external_id});
       await tx(org, async t => {
         await lockAttendanceChannel(t,org,c.channel_id);
+        if(reusing)await rotate(t,attendanceScope,message.conversation_id,conversationId,contactId,sourceId);
         await t.query(
             `INSERT INTO chatwoot_conversations(organization_id,integration_id,conversation_id,contact_id,source_id,remote_conversation_id)
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(organization_id,integration_id,conversation_id) DO NOTHING`,

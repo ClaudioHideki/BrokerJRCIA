@@ -69,3 +69,7 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - [x] Preparar candidata local sobre a revisão Broker 0298185, com pausas explícitas por UUID e admissão QR de 20 MiB limitada às organizações selecionadas.
 - [x] Conservar o histórico e as filas canônicas existentes. Verificar isolamento do tráfego individual, outro tenant, retenção de respostas de grupos e importação manual em PostgreSQL descartável.
 - [ ] Verificar CI do SHA final, publicação, aplicação da 0099 e aceitação operacional nas imagens efetivas da API, workers e JRC Conversas.
+
+## Reentrada permanente
+- Falha de unicidade na entrega do segundo ciclo ao mesmo destino central. Proposta em docs/adr/0009-permanent-reentry.md.
+- Testes permanent-reentry de escopo, atribuição, origem, recibo incerto e repetição. Testes direcionados e simulação PostgreSQL local passaram. Suíte local completa interrompida por memória e dependências. CI, imagem, implantação e aceite físico pendentes.
