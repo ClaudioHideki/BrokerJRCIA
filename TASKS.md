@@ -73,3 +73,4 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 ## Reentrada permanente
 - Falha de unicidade na entrega do segundo ciclo ao mesmo destino central. Proposta em docs/adr/0009-permanent-reentry.md.
 - Testes permanent-reentry de escopo, atribuição, origem, recibo incerto e repetição. Testes direcionados e simulação PostgreSQL local passaram. Suíte local completa interrompida por memória e dependências. CI, imagem, implantação e aceite físico pendentes.
+Primeira regressão aprovada no CI 49616893223. Nova verificação de fechamento anterior e reabertura manual em validação.

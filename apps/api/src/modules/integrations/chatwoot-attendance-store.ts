@@ -1,3 +1,4 @@
+import {previousClosure} from './permanent-reentry.js';
 import {hasBrokerMirrorMarker,railsAttributes,railsDeleted} from './direct-source-policy.js';
 import {settleResolvedPhysicalCycles} from '../attendance/resolved-cycle.js';
 import {requireCampaignIntent} from './chatwoot-campaign-authority.js';
@@ -241,7 +242,7 @@ async function createControl(tx:TenantTransaction,s:ChatwootObservationScope,con
 }
 
 /** Called after canonical GET, before releasing any bot output for the mapped conversation. */
-export async function initializeChatwootAttendanceMap(tx:TenantTransaction,s:ChatwootObservationScope,input:{conversationId:string;remoteConversationId:number;canonical:unknown}) {
+export async function initializeChatwootAttendanceMap(tx:TenantTransaction,s:ChatwootObservationScope,input:{conversationId:string;remoteConversationId:number;canonical:unknown;rotated?:boolean}) {
   await lockScope(tx,s);
   const raw=record(input.canonical);
   if(raw.id!==input.remoteConversationId||raw.account_id!==s.accountId||raw.inbox_id!==s.inboxId)throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
@@ -263,6 +264,7 @@ export async function initializeChatwootAttendanceMap(tx:TenantTransaction,s:Cha
           AND admission.event->>'newCycleAdmission'='1'))
     ORDER BY created_at,id`,[...scopeValues(s),input.remoteConversationId])).rows;
   for(const observation of pending)await applyObservation(tx,s,observation,{...current,observed_remote_updated_at:null});
+  if(previousClosure(!!input.rotated,canonical.status,canonical.assignee.kind==='NONE'?null:canonical.assignee,canonical.teamId))return;
   if(canonical.interruptsBot||canonical.teamId!==null){
     const human=canonical.assignee.kind==='HUMAN';
     await interruptChatwootAttendance(tx,{organizationId:s.organizationId,channelId:s.channelId,conversationId:input.conversationId},human);

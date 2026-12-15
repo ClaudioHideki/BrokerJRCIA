@@ -30,6 +30,12 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
     await db.query("insert into chatwoot_mirror_attempts values ('o','old','UNKNOWN')");
     await run();assert.equal(await owner(),'old');
     await db.query("update chatwoot_mirror_attempts set state='CONFIRMED'");
+    await db.query('SAVEPOINT manual');
+    await db.query("update chatwoot_attendance_controls set last_observation_id='reopened',observed_remote_updated_at=102");
+    await run();assert.equal(await owner(),'old');
+    await rotate(db as unknown as TenantTransaction,scope,'new',42,7,'src',true);
+    assert.equal(await owner(),'new');
+    await db.query('ROLLBACK TO SAVEPOINT manual');
     await run();await run();assert.equal(await owner(),'new');
     assert.equal((await db.query('select * from integration_audit')).rows.length,1);
     assert.equal((await db.query('select remote_conversation_id from chatwoot_attendance_controls')).rows[0]!.remote_conversation_id,null);
