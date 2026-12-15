@@ -77,6 +77,10 @@ const qrDatabaseFailures = new Map([
   ['08006', 'DB_CONNECTION_FAILURE'],
   ['53300', 'DB_CONNECTION_LIMIT'],
   ['57P03', 'DB_CONNECTION_FAILURE'],
+  ['57P01', 'DB_ADMIN_SHUTDOWN'],
+  ['57P02', 'DB_CRASH_SHUTDOWN'],
+  ['08007', 'DB_TRANSACTION_OUTCOME_UNKNOWN'],
+  ['25P03', 'DB_IDLE_TRANSACTION_TIMEOUT'],
 ]);
 
 function qrIngressFailure(error: unknown): {failureCode: string; sqlState?: string} {

@@ -58,6 +58,10 @@ it.each([
   ['08006', 'DB_CONNECTION_FAILURE'],
   ['53300', 'DB_CONNECTION_LIMIT'],
   ['57P03', 'DB_CONNECTION_FAILURE'],
+  ['57P01', 'DB_ADMIN_SHUTDOWN'],
+  ['57P02', 'DB_CRASH_SHUTDOWN'],
+  ['08007', 'DB_TRANSACTION_OUTCOME_UNKNOWN'],
+  ['25P03', 'DB_IDLE_TRANSACTION_TIMEOUT'],
   ['23514', 'UNCLASSIFIED'],
 ])('logs a bounded diagnosis for PostgreSQL SQLSTATE %s', async (sqlState, failureCode) => {
   const h = fixture();

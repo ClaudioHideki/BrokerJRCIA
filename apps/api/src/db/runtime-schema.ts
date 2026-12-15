@@ -18,17 +18,51 @@ import {centralMediaRuntimeSql} from './central-media-runtime-schema.js';
 import {guidedSetupRuntimeSql} from './guided-setup-runtime-schema.js';
 import {boxRoutingRuntimeSql} from './box-routing-runtime-schema.js';
 import {historySyncRuntimeSql} from './history-sync-runtime-schema.js';
-export const RUNTIME_SCHEMA_BASELINE = '0099_qr_media_20_mib';
+export const RUNTIME_SCHEMA_BASELINE = '0103_meta_flow_waits';
 
 type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean | null }> }>;
 
 // The app role cannot read drizzle.__drizzle_migrations. This is a structural
 // readiness probe, not a migration journal/hash comparison.
 const requiredObjectsSql = `SELECT
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('meta_inboxes','meta_inboxes_tenant','connection_id','meta_inboxes_name',false),
+      ('meta_flow_waits','meta_flow_tenant','receipt_hash','meta_flow_pending',true)
+    ) AS v(tbl,policy_name,writable,index_name,can_delete)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_policy p ON p.polrelid=c.oid AND p.polname=v.policy_name
+      JOIN pg_catalog.pg_index idx ON idx.indrelid=c.oid
+        AND idx.indexrelid=pg_catalog.to_regclass('public.'||v.index_name)
+      WHERE c.oid=pg_catalog.to_regclass('public.'||v.tbl)
+        AND c.relrowsecurity AND c.relforcerowsecurity AND c.relowner='jrc_migrator'::regrole
+        AND idx.indisunique AND idx.indisvalid AND idx.indisready
+        AND p.polroles=ARRAY['jrc_app'::regrole::oid] AND p.polcmd='*' AND p.polpermissive
+        AND pg_catalog.pg_get_expr(p.polqual,c.oid)=pg_catalog.pg_get_expr(p.polwithcheck,c.oid)
+        AND regexp_replace(pg_catalog.pg_get_expr(p.polqual,c.oid),'[[:space:]()]','','g')=
+          $tenant$organization_id=NULLIFcurrent_setting'app.organization_id'::text,true,''::text::uuid$tenant$
+        AND (SELECT count(*) FROM pg_catalog.pg_policy pol WHERE pol.polrelid=c.oid)=2
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy pol WHERE pol.polrelid=c.oid
+          AND pol.polname='lifecycle_migrator' AND pol.polroles=ARRAY['jrc_migrator'::regrole::oid]
+          AND pol.polcmd='*' AND pol.polpermissive AND pg_catalog.pg_get_expr(pol.polqual,c.oid)='true'
+          AND pg_catalog.pg_get_expr(pol.polwithcheck,c.oid)='true')
+        AND has_table_privilege('jrc_app',c.oid,'SELECT') AND has_table_privilege('jrc_app',c.oid,'INSERT')
+        AND has_table_privilege('jrc_app',c.oid,'DELETE')=v.can_delete
+        AND NOT has_table_privilege('jrc_app',c.oid,'UPDATE,TRUNCATE,REFERENCES,TRIGGER')
+        AND (SELECT array_agg(a.attname::text) FROM pg_catalog.pg_attribute a
+          WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+          AND has_column_privilege('jrc_app',c.oid,a.attnum,'UPDATE'))=ARRAY[v.writable]
+    )
+  ) AND
   EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
     WHERE conrelid=pg_catalog.to_regclass('public.messaging_media') AND conname='messaging_media_byte_size_check'
       AND position('20971520' in pg_catalog.pg_get_constraintdef(oid))>0)
   AND
+  EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indexrelid=pg_catalog.to_regclass('public.automation_ligo_origin')
+    AND i.indrelid=pg_catalog.to_regclass('public.automation_definitions') AND i.indisunique AND i.indisvalid)
+  AND (SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('public.automation_definitions')
+    AND NOT attisdropped AND attname IN ('ligo_bot','ligo_group','ligo_revision','ligo_hash','description'))=5 AND
   NOT EXISTS(SELECT 1 FROM (VALUES ('whatsapp_group_ingress_policies'),('whatsapp_group_ingress_exclusions')) v(name)
     WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_policy p ON p.polrelid=c.oid
       WHERE c.oid=pg_catalog.to_regclass('public.'||v.name) AND c.relrowsecurity AND c.relforcerowsecurity

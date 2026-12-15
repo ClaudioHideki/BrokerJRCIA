@@ -2,7 +2,7 @@ import {recordPhysicalAcknowledgment} from '../evolution-fleet/dispatch-trace.js
 import {lockAttendanceChannel} from '../attendance/repository.js';
 import {inboundNoticesEnabled} from './inbound-notices.js';
 import {admitOriginReceipt,assertOriginFactPersisted,type OriginReceiptInput} from './origin-receipt.js';
-import {persistConnectionFact} from './qr-connection-order.js';
+import {persistConnectionFact, type QrConnectionDiagnostic} from './qr-connection-order.js';
 import {persistQrContactEvent} from './qr-contact-persistence.js';
 import type {EvolutionFleetRuntime,EngineSnapshot} from '../evolution-fleet/runtime.js';
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
@@ -12,7 +12,7 @@ import type {
   TenantTransaction,
 } from "../../db/tenant-transaction.js";
 import { createPostgresMessagingRepository } from "./repository.js";
-import { normalizeQrEvent,normalizeQrHistoryEvent,qrPhone,type QrConnectionEvent,type QrContactEvent } from "./qr-events.js";
+import { normalizeQrEvent,normalizeQrHistoryEvent,qrPhone,type QrContactEvent } from "./qr-events.js";
 import {observeQrIdentityScope,resolveQrIdentityEvents,recoverQrIdentityEvents} from './qr-identity.js';
 import type { MessagingChannel,MessageState,OutboxClaim } from "./types.js";
 import { requireActiveOrganization } from "../tenancy/operational-limits.js";
@@ -22,15 +22,7 @@ import type { createGroupAutomationRuntime } from '../whatsapp-groups/automation
 
 const error = (code: string, status = 422) =>
   Object.assign(new Error(code), { code, status });
-export interface QrConnectionObservation {
-  provider: 'EVOLUTION_BAILEYS';
-  channelId: string;
-  instanceId: string;
-  state: QrConnectionEvent['state'];
-  reason: string | null;
-  providerCode: number | null;
-  sourceOccurredAt: string | null;
-  receivedAt: string;
+export interface QrConnectionObservation extends QrConnectionDiagnostic {
   committedAt: string;
 }
 export interface QrServiceOptions {
@@ -271,15 +263,25 @@ export function createQrMessagingService(options: QrServiceOptions) {
         // A stale connection must never reach identity, group or attendance observers.
         // Take the instance lock before lockAttendanceChannel takes its instance SHARE.
         const orderedEvents: typeof events = [];
-        let connection: QrConnectionEvent | undefined;
+        let connection: QrConnectionDiagnostic | undefined;
         for (const event of events) {
           if (event.kind === 'connection') {
+            const diagnostic: QrConnectionDiagnostic = {
+              provider:'EVOLUTION_BAILEYS', channelId, instanceId:binding.instanceId,
+              engineId:authority?.snapshot.engineId ?? null, generation:authority?.snapshot.generation ?? null,
+              state:event.state,
+              reason:event.state === 'DISCONNECTED' ? event.disconnect?.reason ?? 'UNKNOWN' : null,
+              providerCode:event.disconnect?.providerCode ?? null,
+              sourceOccurredAt:event.observedAt?.toISOString() ?? null,
+              receivedAt:new Date(receivedAt).toISOString(),
+            };
             if (!await persistConnectionFact(tx, {
+              diagnostic,
               organizationId: binding.organizationId, instanceId: binding.instanceId,
               fingerprint: bindingFingerprint(authority?.snapshot), state: event.state,
               ...(event.observedAt ? { observedAt: event.observedAt } : {}),
             })) continue;
-            connection = event;
+            connection = diagnostic;
           }
           orderedEvents.push(event);
         }
@@ -361,12 +363,7 @@ export function createQrMessagingService(options: QrServiceOptions) {
       if (connection && options.onConnectionObserved) {
         try {
           void Promise.resolve(options.onConnectionObserved({
-            provider:'EVOLUTION_BAILEYS', channelId, instanceId:binding.instanceId,
-            state:connection.state,
-            reason:connection.state === 'DISCONNECTED' ? connection.disconnect?.reason ?? 'UNKNOWN' : null,
-            providerCode:connection.disconnect?.providerCode ?? null,
-            sourceOccurredAt:connection.observedAt?.toISOString() ?? null,
-            receivedAt:new Date(receivedAt).toISOString(), committedAt:new Date().toISOString(),
+            ...connection, committedAt:new Date().toISOString(),
           })).catch(() => {});
         } catch { /* Telemetry cannot change the already committed result. */ }
       }

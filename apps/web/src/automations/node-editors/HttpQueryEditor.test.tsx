@@ -56,3 +56,13 @@ describe('HTTP query configuration and simulation controls',()=>{
   const respond=vi.fn();render(<HttpSimulationControl nodeId="query" disabled={false} onResponse={respond}/>);fireEvent.change(screen.getByLabelText('Resultado fictício'),{target:{value:'timeout'}});fireEvent.click(screen.getByRole('button',{name:'Usar resposta fictícia no teste'}));expect(respond).toHaveBeenCalledWith({type:'HTTP_RESPONSE',nodeId:'query',outcome:'timeout'});
  });
 });
+
+it('edits the API v2 JSON profile and disables automatic mutation retries',async()=>{
+ const {changed}=harness(vi.fn().mockResolvedValue(page()))
+ await screen.findByText(/ERP da empresa/)
+ fireEvent.change(screen.getByLabelText('Método HTTP'),{target:{value:'POST'}})
+ fireEvent.change(screen.getByLabelText('Corpo JSON'),{target:{value:'{"text":"{{message}}"}'}})
+ fireEvent.change(screen.getByLabelText('Accept-Language'),{target:{value:'pt-BR'}})
+ expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({httpConfigVersion:2,method:'POST',bodyJson:'{"text":"{{message}}"}',headers:{'accept-language':'pt-BR'},retryAttempts:0}))
+ expect(screen.getByLabelText('Novas tentativas de consulta')).toBeDisabled()
+})

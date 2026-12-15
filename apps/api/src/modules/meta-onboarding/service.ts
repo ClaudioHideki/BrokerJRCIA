@@ -26,6 +26,31 @@ export function createMetaOnboardingService(options:Options) {
   if(!allowed) throw new TenantOperationalError();
  }
  const service = {
+  async inboxes(organizationId:string) {
+   return options.transact(organizationId,async tx=>(await tx.query<{id:string;name:string;connectionId:string|null}>(
+    'SELECT id,name,connection_id AS "connectionId" FROM meta_inboxes WHERE organization_id=$1 ORDER BY name',[organizationId])).rows);
+  },
+  async createInboxes(organizationId:string,names:string[]) {
+   await active(organizationId);
+   return options.transact(organizationId,async tx=>{
+    const result=await tx.query(`INSERT INTO meta_inboxes(organization_id,name)
+     SELECT $1,n FROM unnest($2::text[]) AS n ORDER BY lower(n) ON CONFLICT DO NOTHING`,[organizationId,names]);
+    return {created:result.rowCount};
+   });
+  },
+  async bindInbox(organizationId:string,id:string,connectionId:string) {
+   await active(organizationId);
+   return options.transact(organizationId,async tx=>{
+    const params=[organizationId,connectionId];
+    const ready=await tx.query("SELECT id FROM meta_connections WHERE organization_id=$1 AND id=$2 AND status='READY' FOR UPDATE",params);
+    if(!ready.rowCount) throw fail(409);
+    const updated=await tx.query(`UPDATE meta_inboxes SET connection_id=$2 WHERE organization_id=$1 AND id=$3
+     AND (connection_id IS NULL OR connection_id=$2)
+     AND NOT EXISTS(SELECT 1 FROM meta_inboxes WHERE organization_id=$1 AND connection_id=$2 AND id<>$3)`,[...params,id]);
+    if(!updated.rowCount) throw fail(409);
+    return {id,connectionId};
+   });
+  },
   async list(organizationId:string) {
    return {configured,connections:await options.transact(organizationId,async tx=>{
     const rows=(await tx.query<MetaConnectionView>(`SELECT ${columns} FROM meta_connections WHERE organization_id=$1 ORDER BY updated_at DESC`,[organizationId])).rows;

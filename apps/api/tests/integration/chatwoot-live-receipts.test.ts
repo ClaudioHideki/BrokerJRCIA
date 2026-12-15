@@ -1204,3 +1204,78 @@ it.each([
  expect(['DISPATCHED','UNKNOWN']).toContain(attempts[0].state);
  expect(t.calls.filter(path=>path.endsWith('/messages'))).toHaveLength(1);
 });
+
+it('skips expensive connection selection on idle ticks and wakes when a mirror becomes due', async () => {
+ const t=await fixture({admitted:true});
+ let selections=0;
+ const options:ChatwootOptions={...t.options,transact:(org,work)=>t.options.transact(org,async tx=>{
+   const traced=new Proxy(tx,{get(target,key){
+     if(key!=='query')return Reflect.get(target,key);
+     return async (sql:string,values:unknown[])=>{
+       if(sql.includes('SELECT c.id FROM chatwoot_connections c') && sql.includes('SKIP LOCKED')){
+         selections++;
+         if(process.env.JRC_TEST_MIRROR_PLAN==='1'){
+           const plan=(await tx.query('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) '+sql,values)).rows[0]['QUERY PLAN'][0];
+           console.info('JRC_TEST_MIRROR_PLAN',JSON.stringify({cost:plan.Plan['Total Cost'],executionMs:plan['Execution Time'],
+             planningMs:plan['Planning Time'],jitMs:plan.JIT?.Timing?.Total??0,hits:plan.Plan['Shared Hit Blocks']}));
+         }
+       }
+       return tx.query(sql,values);
+     };
+   }});
+   return work(traced);
+ })};
+ const worker=createChatwootWorker(options);
+ await db.database.pool.query("UPDATE integration_jobs SET available_at='infinity' WHERE id=$1",[t.job]);
+ const began=performance.now();
+ for(let i=0;i<5;i++)await worker.runOnce(t.org);
+ const idle=selections;
+ if(process.env.JRC_TEST_MIRROR_PLAN==='1')console.info('JRC_TEST_MIRROR_PLAN',{idle,elapsedMs:performance.now()-began});
+ expect(t.calls).toEqual([]);
+ await db.database.pool.query('UPDATE integration_jobs SET available_at=now() WHERE id=$1',[t.job]);
+ await worker.runOnce(t.org);
+ expect((await t.read()).status).toBe('SUCCEEDED');
+ expect(t.nativeBodies.map(body=>body.broker_message_id)).toEqual([t.message]);
+ expect(selections).toBeGreaterThan(idle);
+ expect(idle).toBe(0);
+});
+
+// Optional synthetic capacity probe. Run only with disposable PostgreSQL and no external services.
+if(process.env.JRC_TEST_MIRROR_VOLUME==='1')it('measures the blocked queue without replaying uncertain deliveries',async()=>{
+ const t=await fixture({admitted:true});
+ const {pool}=db.database;
+ await pool.query("UPDATE integration_jobs SET available_at='infinity' WHERE id=$1",[t.job]);
+ await pool.query(`WITH inserted AS (
+     INSERT INTO messaging_messages(organization_id,channel_id,conversation_id,direction,source,content,state)
+     SELECT $1,$3,$4,'INCOMING','CONTACT','{"type":"TEXT","text":"Synthetic blocked contact"}','DELIVERED'
+     FROM generate_series(1,7431) RETURNING id
+   )
+   INSERT INTO integration_jobs(organization_id,integration_id,dedupe_key,kind,status,message_id)
+   SELECT $1,$2,'load-'||id,'MIRROR_MESSAGE',CASE WHEN n<=7387 THEN 'PENDING' ELSE 'UNKNOWN' END,id
+   FROM (SELECT id,row_number() OVER () n FROM inserted) messages`,[t.org,t.integration,t.channel,t.conversation]);
+ await pool.query(`INSERT INTO integration_jobs(organization_id,integration_id,dedupe_key,kind,status)
+   SELECT $1,$2,'load-reply-'||n,'CHATWOOT_REPLY','PENDING' FROM generate_series(1,202) n`,[t.org,t.integration]);
+ await pool.query('ANALYZE integration_jobs; ANALYZE messaging_messages');
+ const samples:number[]=[];
+ const worker=createChatwootWorker({...t.options,transact:(org,work)=>t.options.transact(org,tx=>work(new Proxy(tx,{
+  get(target,key){
+   if(key!=='query')return Reflect.get(target,key);
+   return async(sql:string,values:unknown[])=>{
+    if(sql.includes('SELECT c.id FROM chatwoot_connections c')&&sql.includes('SKIP LOCKED')){
+     const plan=(await tx.query('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) '+sql,values)).rows[0]['QUERY PLAN'][0];
+     const sample={cost:plan.Plan['Total Cost'],executionMs:plan['Execution Time'],planningMs:plan['Planning Time'],
+       jitMs:plan.JIT?.Timing?.Total??0,hits:plan.Plan['Shared Hit Blocks']};
+     console.info('JRC_TEST_MIRROR_PLAN',JSON.stringify(sample));
+     samples.push(sample.executionMs);
+    }
+    return tx.query(sql,values);
+   };
+  }
+ })))});
+ for(let tick=0;tick<3;tick++)await worker.runOnce(t.org);
+ expect(t.calls).toEqual([]);
+ const counts=await pool.query(`SELECT status,count(*)::int AS n FROM integration_jobs
+   WHERE organization_id=$1 AND integration_id=$2 AND dedupe_key LIKE 'load-%' GROUP BY status ORDER BY status`,[t.org,t.integration]);
+ expect(counts.rows).toEqual([{status:'PENDING',n:7589},{status:'UNKNOWN',n:44}]);
+ expect(samples).toHaveLength(3);
+},45000);

@@ -82,6 +82,24 @@ describe('eventos QR canônicos', () => {
     expect(normalizeQrEvent({ ...envelope({ state: 'close' }, 'connection.update'), date_time: occurredAt }, 'jrc-private-instance'))
       .toEqual([{ kind: 'connection', state: 'DISCONNECTED', observedAt: new Date(occurredAt) }]);
   });
+  it.each([
+    [401,'LOGGED_OUT'], [403,'FORBIDDEN'], [408,'TRANSPORT_LOSS_OR_TIMEOUT'], [411,'MULTIDEVICE_MISMATCH'],
+    [428,'TRANSPORT_CLOSED'], [440,'SESSION_REPLACED'], [500,'BAD_SESSION'], [503,'PROVIDER_UNAVAILABLE'],
+    [515,'RESTART_REQUIRED'], [599,'UNKNOWN'],
+  ] as const)('keeps only the numeric disconnect code %i and its normalized reason', (statusReason, reason) => {
+    const raw = {state:'close',statusReason,disconnectionObject:{message:'synthetic-private'},wuid:'15555550100@s.whatsapp.net'};
+    expect(normalizeQrEvent(envelope(raw,'connection.update'),'jrc-private-instance')).toEqual([
+      {kind:'connection',state:'DISCONNECTED',disconnect:{providerCode:statusReason,reason}},
+    ]);
+    expect(normalizeQrEvent(envelope({...raw,state:'open',wuid:null},'connection.update'),'jrc-private-instance'))
+      .toEqual([{kind:'connection',state:'CONNECTED'}]);
+  });
+  it('does not infer a disconnect reason from default, malformed or out-of-range codes', () => {
+    for (const statusReason of [200,'401',null,{statusCode:401},399,440.5,600]) {
+      expect(normalizeQrEvent(envelope({state:'close',statusReason},'connection.update'),'jrc-private-instance'))
+        .toEqual([{kind:'connection',state:'DISCONNECTED'}]);
+    }
+  });
   it('rejects malformed connection clocks rather than treating them as legacy facts', () => {
     for (const date_time of ['invalid', ['2026-01-01T10:00:00Z'], null, '2026-02-30T10:00:00Z']) {
       expect(() => normalizeQrEvent({ ...envelope({ state: 'open' }, 'connection.update'), date_time }, 'jrc-private-instance'))

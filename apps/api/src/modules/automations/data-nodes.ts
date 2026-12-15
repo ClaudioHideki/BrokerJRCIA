@@ -1,3 +1,4 @@
+import {orderSummary} from './order-summary.js';
 import type { RuntimeJson } from './types.js';
 import { runtimeJson } from './runtime-state.js';
 import {getDataNodeV2Schema,isDataNodeType} from '@jrc/contracts';
@@ -14,8 +15,8 @@ export function parseData(value:string):unknown{try{return JSON.parse(value);}ca
 export function stringifyData(value:unknown):string{const output=typeof value==='string'?value:JSON.stringify(value);if(output===undefined)throw new Error('AUTOMATION_DATA_VALUE_INVALID');if(Buffer.byteLength(output)>65536)throw new Error('AUTOMATION_DATA_LIMIT');return output;}
 function path(value:unknown,key:string):unknown{let current=value;for(const segment of key.split('.')){if(!isSafeDataPath(segment)||!current||typeof current!=='object'||!Object.hasOwn(current,segment))return undefined;current=(current as Record<string,unknown>)[segment];}return current;}
 export function evaluateSafeExpression(expression:string,variables:Variables,format:Format = 'legacy'):unknown{const source=expression.trim();if(source.length>4096)throw new Error('AUTOMATION_EXPRESSION_LIMIT');const reference=(raw:string)=>{const key=raw.slice(2);if(!isSafeDataPath(key))throw new Error('AUTOMATION_EXPRESSION_INVALID');return read(variables,key,'',format);};if(/^\$\.[a-zA-Z_][a-zA-Z0-9_.-]{0,99}$/.test(source))return reference(source);const call=/^(lower|upper|trim|length)\((\$\.[a-zA-Z_][a-zA-Z0-9_.-]{0,99})\)$/.exec(source);if(call){const value=reference(call[2]!),text=typeof value==='string'?value:JSON.stringify(value);return call[1]==='lower'?text.toLowerCase():call[1]==='upper'?text.toUpperCase():call[1]==='trim'?text.trim():Array.isArray(value)||typeof value==='string'?value.length:Object.keys(value&&typeof value==='object'?value:{}).length;}try{return JSON.parse(source);}catch{throw new Error('AUTOMATION_EXPRESSION_INVALID');}}
-export function executeDataNode(type:string,data:Record<string,unknown>,variables:Variables,format:Format = 'legacy'):Record<string,unknown>{
- if(Object.hasOwn(data,'configVersion'))return executeTypedDataNode(type,data,variables,format);
+export function executeDataNode(type:string,data:Record<string,unknown>,variables:Variables,format:Format = 'legacy',now?:Date):Record<string,unknown>{
+ if(Object.hasOwn(data,'configVersion'))return executeTypedDataNode(type,data,variables,format,now);
  const target=data.target;if(!isSafeDataPath(target))throw new Error('AUTOMATION_DATA_TARGET_INVALID');let output:unknown,remove:string|undefined;
  if(type==='data-set')output=data.value;
  else if(type==='data-rename'){const from=data.source;if(!isSafeDataPath(from))throw new Error('AUTOMATION_DATA_SOURCE_INVALID');output=read(variables,from,'',format);remove=from;}
@@ -28,7 +29,7 @@ export function executeDataNode(type:string,data:Record<string,unknown>,variable
  else if(type==='expression'){if(typeof data.expression!=='string')throw new Error('AUTOMATION_EXPRESSION_INVALID');output=evaluateSafeExpression(data.expression,variables,format);}
  else throw new Error('AUTOMATION_DATA_NODE_UNSUPPORTED');const stored=format==='json'?runtimeJson(output):stringifyData(output);if(remove)delete variables[remove];variables[target]=stored;return {target,value:output};}
 
-function executeTypedDataNode(type:string,data:Record<string,unknown>,variables:Variables,format:Format):Record<string,unknown> {
+function executeTypedDataNode(type:string,data:Record<string,unknown>,variables:Variables,format:Format,now?:Date):Record<string,unknown> {
  if(format!=='json')throw new Error('AUTOMATION_DATA_RUNTIME_VERSION_MISMATCH');
  if(!isDataNodeType(type)||!getDataNodeV2Schema(type).safeParse(data).success)throw new Error('AUTOMATION_DATA_CONFIG_INVALID');
  const target=data.target as string;
@@ -75,9 +76,33 @@ function executeTypedDataNode(type:string,data:Record<string,unknown>,variables:
   const source=reference(data.source as string);if(typeof source!=='string')throw new Error('AUTOMATION_JSON_STRING_REQUIRED');
   try{output=JSON.parse(source);}catch{throw new Error('AUTOMATION_JSON_INVALID');}
  }else if(type==='json-stringify')output=JSON.stringify(reference(data.source as string));
- else if(type==='expression'){
+ else if(type==='expression'&&data.operation==='PROTOCOL_SP'){
+  if(!now||!Number.isFinite(now.getTime()))throw new Error('AUTOMATION_DATA_EVENT_TIME_REQUIRED')
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hourCycle:'h23',
+   year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(now)
+  output=['year','month','day','hour','minute','second'].map(k=>parts.find(p=>p.type===k)!.value).join('')
+ }else if(type==='expression'){
   const source=reference(data.source as string);
   if(data.operation==='REFERENCE')output=source;
+  else if(data.operation==='ORDER_SUMMARY')output=orderSummary(source);
+  else if(data.operation==='FIRST_RECORD'){
+   const first=array(source)[0]
+   if(first===undefined)throw new Error('AUTOMATION_DATA_EMPTY_LIST')
+   output=object(first)
+  }else if(data.operation==='PHONE_BR'||data.operation==='CPF_FORMAT'){
+   if(typeof source!=='string'||source.length>48)throw new Error('AUTOMATION_DATA_STRING_REQUIRED')
+   const clean=source.trim(),digits=clean.replace(/\D/g,'')
+   if(data.operation==='CPF_FORMAT'){
+    if(!/^[0-9.\s-]+$/.test(clean)||digits.length!==11)throw new Error('AUTOMATION_DATA_DOCUMENT_FORMAT')
+    output=digits.slice(0,3)+'.'+digits.slice(3,6)+'.'+digits.slice(6,9)+'-'+digits.slice(9)
+   }else{
+    const international=digits.length===12||digits.length===13
+    if(!/^\+?[0-9()\s.-]+$/.test(clean)||(clean.startsWith('+')&&!international)||(international&&!digits.startsWith('55')))throw new Error('AUTOMATION_DATA_PHONE_FORMAT')
+    const national=international?digits.slice(2):digits
+    if(!/^[1-9]\d(?:\d{8}|9\d{8})$/.test(national))throw new Error('AUTOMATION_DATA_PHONE_FORMAT')
+    output=national
+   }
+  }
   else if(data.operation==='FIELD')output=field(source,data.field as string);
   else if(data.operation==='LENGTH'){
    if(typeof source!=='string'&&(source===null||typeof source!=='object'))throw new Error('AUTOMATION_DATA_LENGTH_REQUIRED');

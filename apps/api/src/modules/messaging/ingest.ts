@@ -34,6 +34,7 @@ const incomingSchema = z.discriminatedUnion("type", [
   incomingBase.extend({ type: z.literal("sticker"), sticker: mediaSchema }),
   incomingBase.extend({ type: z.literal("button"), button: z.object({ text: z.string().min(1).max(1024), payload: z.string().max(1024).optional() }) }),
   incomingBase.extend({ type: z.literal("interactive"), interactive: z.discriminatedUnion("type", [
+    z.object({type:z.literal("nfm_reply"),nfm_reply:z.object({name:z.literal("flow"),response_json:z.string().max(16384)})}),
     z.object({ type: z.literal("button_reply"), button_reply: replySchema }),
     z.object({ type: z.literal("list_reply"), list_reply: replySchema.extend({ description: z.string().max(1024).optional() }) }),
   ]) }),
@@ -96,6 +97,7 @@ export function loadMetaAssetBindings(
   }
 }
 export interface MetaIngestOptions {
+  flowReceiver?:import("./flow-replies.js").FlowReceiver;
   repository: MessagingRepository;
   bindings: Readonly<Record<string, MetaAssetBinding>>;
   resolveBinding?(
@@ -112,6 +114,7 @@ export function createMetaIngestor(options: MetaIngestOptions) {
   return async (rawPayload: unknown): Promise<void> => {
     const parsed = envelopeSchema.safeParse(rawPayload);
     if (!parsed.success) throw new Error("META_EVENT_UNSUPPORTED");
+    if(!options.flowReceiver&&parsed.data.entry.some(entry=>entry.changes.some(change=>change.value.messages.some(message=>message.type==="interactive"&&message.interactive.type==="nfm_reply"))))throw new Error("META_EVENT_UNSUPPORTED");
     for (const entry of parsed.data.entry) {
       for (const change of entry.changes) {
         const phoneId = change.value.metadata.phone_number_id;
@@ -141,6 +144,10 @@ export function createMetaIngestor(options: MetaIngestOptions) {
               occurredAt.getTime() > Date.now() + 300_000
             )
               throw new Error("INVALID_META_TIMESTAMP");
+            if(message.type==="interactive"&&message.interactive.type==="nfm_reply"){
+              await options.flowReceiver!(tx,{organizationId:binding.organizationId,channelId:binding.channelId,sender:message.from},message.id,message.interactive);
+              continue;
+            }
             const contact = await options.repository.upsertContact(tx, {
               id: randomUUID(),
               organizationId: binding.organizationId,
@@ -165,6 +172,7 @@ export function createMetaIngestor(options: MetaIngestOptions) {
             else if (message.type === "button")
               content = { type: "TEXT", text: message.button.text };
             else if (message.type === "interactive") {
+              if(message.interactive.type==="nfm_reply")throw new Error("META_EVENT_UNSUPPORTED");
               const reply = message.interactive.type === "button_reply"
                 ? message.interactive.button_reply : message.interactive.list_reply;
               content = { type: "TEXT", text: reply.title };

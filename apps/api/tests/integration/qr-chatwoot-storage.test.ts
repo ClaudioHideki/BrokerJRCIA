@@ -364,5 +364,37 @@ describe('QR e integração JRC Conversas no PostgreSQL real', () => {
       receivedAt:expect.any(String),committedAt:expect.any(String),
     })]);
     expect(JSON.stringify(connectionObservations)).not.toContain('synthetic private diagnostic');
+    await qr.ingest(channel,auth(),event);
+    await qr.ingest(channel,auth(),{...event,date_time:'2026-01-01T10:00:21Z'});
+    await qr.ingest(channel,auth(),{...event,date_time:'2026-01-01T10:00:22Z',data:{state:'open',wuid:'15555550100@s.whatsapp.net'}});
+    const history = (await db.pool.query(`SELECT organization_id,resource_id,metadata FROM audit_logs
+      WHERE event_type='QR_CONNECTION_TRANSITION' AND resource_id=$1
+        AND metadata->>'sourceOccurredAt'>='2026-01-01T10:00:19.000Z' ORDER BY metadata->>'sourceOccurredAt'`,[instance])).rows;
+    const common = {provider:'EVOLUTION_BAILEYS',channelId:channel,instanceId:instance,engineId:null,generation:null,receivedAt:expect.any(String)};
+    expect(history).toEqual([
+      {organization_id:org,resource_id:instance,metadata:{...common,state:'DISCONNECTED',reason:'TRANSPORT_LOSS_OR_TIMEOUT',
+        providerCode:408,sourceOccurredAt:'2026-01-01T10:00:20.000Z'}},
+      {organization_id:org,resource_id:instance,metadata:{...common,state:'CONNECTED',reason:null,
+        providerCode:null,sourceOccurredAt:'2026-01-01T10:00:22.000Z'}},
+    ]);
+  });
+  it('rolls back the watermark and diagnostic together without emitting telemetry on failure', async () => {
+    const service = createQrMessagingService({
+      baseUrl:'https://engine.test',apiKey:'test-only',signingKey:key,webhookOrigin:'https://broker.test',
+      resolveChannel:async () => ({organizationId:org,instanceId:instance}),
+      transact:(id,work) => withOrganizationTransaction(pool,id,async tx => {
+        await work(tx);
+        throw new Error('synthetic abort');
+      }),
+      onConnectionObserved:event => { connectionObservations.push(event); },
+    });
+    connectionObservations.length = 0;
+    const before = (await db.pool.query('SELECT status,connection_observed_at FROM instances WHERE id=$1',[instance])).rows;
+    await expect(service.ingest(channel,auth(),{event:'connection.update',instance:'private-test-engine',
+      date_time:'2026-01-01T10:00:23Z',data:{state:'close',statusReason:440}})).rejects.toThrow('synthetic abort');
+    expect((await db.pool.query('SELECT status,connection_observed_at FROM instances WHERE id=$1',[instance])).rows).toEqual(before);
+    expect((await db.pool.query(`SELECT id FROM audit_logs WHERE event_type='QR_CONNECTION_TRANSITION'
+      AND resource_id=$1 AND metadata->>'sourceOccurredAt'='2026-01-01T10:00:23.000Z'`,[instance])).rows).toEqual([]);
+    expect(connectionObservations).toEqual([]);
   });
 });

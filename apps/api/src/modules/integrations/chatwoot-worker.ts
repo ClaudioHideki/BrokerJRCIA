@@ -413,7 +413,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
       AND original.kind='CHATWOOT_REPLY' AND original.status='PENDING' AND original.available_at='infinity'
       AND original.payload->>'messageId'=j.payload->>'messageId'
       AND original.payload->'frozenReply' @> jsonb_build_object('version',1,'origin',target.base_url,'accountId',target.account_id,'inboxId',c.inbox_id)))`;
-  const eligibleJob = (org: string) => `${dueJob} AND (${noUnknown(org)} OR (${independentMirror})
+  // The three queue scans bind j.organization_id to $1. Build the blocked
+  // integration set once per statement instead of probing the same UNKNOWN
+  // rows for every due job. Dispatch still uses the locked per-job check.
+  const queueClear = (org:string) => `j.integration_id NOT IN (
+    SELECT blocked.integration_id FROM integration_jobs blocked
+    WHERE blocked.organization_id=$1 AND blocked.status='UNKNOWN'
+      AND blocked.integration_id IS NOT NULL AND ${outsidePausedGroups(org,'blocked')})`;
+  const eligibleJob = (org: string) => `${dueJob} AND (${queueClear(org)} OR (${independentMirror})
     OR (${independentCampaignReply}) OR (${independentHumanReply}) OR (${waitingHumanCycle}) OR (${provenHumanStatus}))`;
   const claimPriority = `CASE WHEN j.payload->>'historical'='true' THEN 2
           WHEN (j.payload ? 'reviewedInboxTarget')=(c.live_claims_since_review>=3) THEN 0 ELSE 1 END`;
@@ -504,7 +511,18 @@ export function createChatwootWorker(options: ChatwootOptions) {
             AND c.id=j.integration_id AND ${laneText})`:''}`,
         mirrorsOnly?[org,mirrorIntegration]:[org],
       );
-      if (!(pilotActive??await isOrganizationActive(t, org))) return;
+      // This is only a negative hint. Keep the locked eligibility and ordering
+      // checks below, including after recovery of expired leases. Use the
+      // existing (organization_id,status,available_at,created_at) index.
+      if (pilotActive === false) return;
+      const ready = await t.query<{ready:boolean}>(
+        `SELECT ${mirrorsOnly?'':'tenant_is_active($1::uuid) AND '}EXISTS(
+          SELECT 1 FROM integration_jobs WHERE organization_id=$1 ${mirrorsOnly?'AND integration_id=$2':''}
+          AND status IN ('PENDING','HISTORY_PENDING') AND available_at<=now()
+          AND payload->>'historySyncVersion' IS DISTINCT FROM '2'
+        ) AS ready`, mirrorsOnly?[org,mirrorIntegration]:[org],
+      );
+      if (!ready.rows[0]?.ready) return;
       const began=mirrorsOnly?performance.now():0;
       const connection = (
         await t.query<{ id: string }>(

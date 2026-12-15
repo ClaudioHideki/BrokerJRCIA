@@ -7,7 +7,7 @@ type Props={node:FlowNode;nodes:readonly FlowNode[];editable:boolean;onChange:(d
 export function DataNodeEditor({node,nodes,editable,onChange}:Props){
  const id=useId(),config=node.data;
  if(!isDataNodeType(node.type))return null;
- const change=(field:string,value:unknown)=>{if(!editable)return;const next={...config,[field]:value};if(field==='operation'&&value!=='FIELD')delete next.field;onChange(next);};
+ const change=(field:string,value:unknown)=>{if(!editable)return;const next={...config,[field]:value};if(field==='operation'&&value!=='FIELD')delete next.field;if(field==='operation'&&value==='PROTOCOL_SP')delete next.source;onChange(next);};
  if(config.configVersion!==2)return <><p role="note">Configuração histórica preservada. Para usar campos tipados e saídas de sucesso/erro, adicione um novo bloco e revise suas conexões.</p><label>Variável de destino<input disabled={!editable} value={String(config.target??'')} onChange={event=>change('target',event.target.value)}/></label></>;
  const parsed=getDataNodeV2Schema(node.type).safeParse(config);
  const error=(field:string)=>parsed.success?undefined:parsed.error.issues.find(issue=>issue.path[0]===field)?.message;
@@ -25,13 +25,16 @@ export function DataNodeEditor({node,nodes,editable,onChange}:Props){
  return <div className="automation-data-editor">
   {field('target','Variável de destino')}{field('errorVariable','Variável de erro')}
   {node.type==='data-set'&&valueSource()}
-  {!['data-set','data-merge'].includes(node.type)&&reference('source','Variável de origem')}
+  {!['data-set','data-merge'].includes(node.type)&&config.operation!=='PROTOCOL_SP'&&reference('source','Variável de origem')}
   {node.type==='data-pick'&&list('keys','Campos selecionados',64)}
   {node.type==='data-merge'&&list('sources','Objetos de origem',16)}
   {['data-map','data-filter'].includes(node.type)&&field('field','Caminho do campo')}
   {node.type==='data-filter'&&<><label>Comparação<select disabled={!editable} value={String(config.operator??'equals')} onChange={event=>change('operator',event.target.value)}><option value="equals">Igual a</option><option value="not_equals">Diferente de</option><option value="contains">Contém texto</option></select></label>{valueSource()}</>}
   {node.type==='expression'&&config.operation==='FIELD'&&field('field','Caminho do campo')}
-  {node.type==='expression'&&<label>Operação<select disabled={!editable} value={String(config.operation??'REFERENCE')} {...attrs('operation')} onChange={event=>change('operation',event.target.value)}><option value="REFERENCE">Copiar valor</option><option value="LOWER">Texto em minúsculas</option><option value="UPPER">Texto em maiúsculas</option><option value="TRIM">Remover espaços nas pontas</option><option value="LENGTH">Tamanho do texto, objeto ou lista</option><option value="FIELD">Campo de objeto</option></select></label>}
+  {node.type==='expression'&&<label>Operação<select disabled={!editable} value={String(config.operation??'REFERENCE')} {...attrs('operation')} onChange={event=>change('operation',event.target.value)}><option value="REFERENCE">Copiar valor</option><option value="LOWER">Texto em minúsculas</option><option value="UPPER">Texto em maiúsculas</option><option value="TRIM">Remover espaços nas pontas</option><option value="LENGTH">Tamanho do texto, objeto ou lista</option><option value="FIELD">Campo de objeto</option><option value="ORDER_SUMMARY">Resumo de pedidos</option><option value="FIRST_RECORD">Primeiro registro da lista</option><option value="PHONE_BR">Telefone brasileiro sem DDI</option><option value="CPF_FORMAT">Formatar CPF</option><option value="PROTOCOL_SP">Protocolo por data e hora de São Paulo</option></select></label>}
+  {config.operation==='PROTOCOL_SP'&&<p>Usa a hora do evento até os segundos. Combine com um identificador único se precisar distinguir atendimentos simultâneos.</p>}
+  {config.operation==='ORDER_SUMMARY'&&<p>Lista JSON, data ou pedidos. Retorna status, total, truncated e até 40 itens em items. Confira OK, EMPTY e BUSINESS_ERROR antes de exibir os dados.</p>}
+  {config.operation==='CPF_FORMAT'&&<p>Aplica a máscara de onze dígitos. A validação do documento é separada.</p>}
   <p>Sucesso grava o resultado no destino. Erro mantém o destino e grava um código na variável de erro.</p>
  </div>;
 }

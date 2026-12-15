@@ -1,0 +1,32 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Broker JRC · Paridade Ligo</title>
+<style>body{background:#f3f6f9;color:#173249;font:15px/1.5 system-ui;margin:3%}h1{font-size:clamp(24px,4vw,42px);margin:8px 0}small{color:#126863;font-weight:700}select,input,article,details{padding:12px;border:1px solid #c7d5df;background:white;border-radius:8px}section,form{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0}article{flex:1;min-width:110px}b{display:block;font-size:25px;color:#00685a}details{margin-bottom:14px}summary{cursor:pointer;font-weight:650}table{width:100%;border-collapse:collapse;text-align:left;background:white}th,td{padding:10px;border-bottom:1px solid #dce6ea}th{background:#16344c;color:white}pre{white-space:pre-wrap}label{display:grid;gap:4px}main{overflow:auto}tr:hover{background:#effbf8}</style>
+<small>GRUPO JRC &nbsp; / &nbsp; ENGENHARIA &nbsp; · &nbsp; 14 DE DEZEMBRO DE 2026</small>
+<h1>Paridade funcional da Ligo</h1><nav><a href="../frontend/galeria.html">Galeria desktop e celular</a> · <a href="../MATRIZ_FRONT_BACK.md">Matriz de implementação</a> · <a href="../frontend/BLOCOS.md">Biblioteca de blocos</a></nav>
+<p>O painel conta cenários do inventário. Um teste de importação cobre apenas a operação descrita. A homologação exige comparação das jornadas.</p>
+<form onsubmit="return false"><label>Buscar<input type="search" id="q" placeholder="Nome ou identificador"></label></form>
+<section></section><p id="rates"></p><details><summary>Distribuição por módulo e prioridade</summary><div id="groups"></div></details>
+<details><summary>Dependências, próximos passos e revisões</summary><p>Conferir rotas, calendário e interrupções em simulação. Validar mídia e integrações com contratos autorizados. Telefonia, Sytel e IMBridge permanecem adiados.</p><pre></pre></details>
+<main><table><thead><tr><th>ID</th><th>Módulo</th><th>Recurso</th><th>Estado</th><th>Prioridade</th><th>Dependência</th><th>Critério e evidência</th></tr></thead><tbody></tbody></table></main>
+<script>
+const {data,commits}=/*DATA*/;
+const get=s=>document.querySelector(s),add=(el,tag,text='')=>{const n=document.createElement(tag);n.textContent=text;el.append(n);return n};
+get('pre').textContent=commits;
+const filters=Object.entries({module:'Módulo',category:'Categoria',name:'Bloco ou recurso',priority:'Prioridade',status:'Estado',owner:'Responsável'}).map(([key,label])=>{
+ const select=add(add(get('form'),'label',label),'select');select.add(new Option('Todos',''));
+ for(const value of [...new Set(data.map(r=>r[key]||'Sem atribuição'))].sort())select.add(new Option(value,value))
+ return r=>!select.value||select.value===(r[key]||'Sem atribuição')
+});
+function show(){
+ const rows=data.filter(r=>filters.every(fn=>fn(r))&&(r.id+' '+r.name).toLowerCase().includes(get('#q').value.toLowerCase()))
+ const count=(...s)=>rows.filter(r=>s.includes(r.status)).length,n=rows.length,h=count('HOMOLOGADO'),t=count('TESTADO')+h,i=t+count('IMPLEMENTADO'),pct=v=>n?(100*v/n).toFixed(1)+'%':'—';
+ get('section').replaceChildren()
+ for(const [title,val] of Object.entries({'Inventário':n,'Existentes sem validação':count('EXISTENTE_NAO_VALIDADO'),'Pendentes de implementação':n-i,'Em desenvolvimento':count('EM_DESENVOLVIMENTO'),'Implementados':i,'Testados':t,'Homologados':h,'Bloqueados':count('BLOQUEADO'),'Adiados':count('ADIADO')}))add(add(get('section'),'article',title),'b',val)
+ get('#rates').textContent='Cobertura implementada '+pct(i)+' · Testada '+pct(t)+' · Homologada '+pct(h)+' · Indicadores cumulativos sobre o filtro atual'
+ get('#groups').replaceChildren()
+ for(const key of ['module','priority'])for(const v of new Set(rows.map(r=>r[key]))){const subset=rows.filter(r=>r[key]===v);add(get('#groups'),'p',v+' · '+subset.filter(r=>['TESTADO','HOMOLOGADO'].includes(r.status)).length+' de '+subset.length+' testados')}
+ get('tbody').replaceChildren()
+ for(const r of rows){const tr=add(get('tbody'),'tr');for(const val of [r.id,r.module,r.name,r.status,r.priority,r.dependencies,r.expected+' · '+(r.evidence||r.pending)])add(tr,'td',val)}
+}
+get('form').oninput=show;show()
+</script></html>

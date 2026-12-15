@@ -78,6 +78,36 @@ describe('imported graph viewport', () => {
     expect(parseFloat(node.style.top)).toBeGreaterThanOrEqual(0);
     expect(change).not.toHaveBeenCalled();
   });
+  it('centers the actual blocks even when the imported origin is far away',()=>{
+    const graph=welcomeFlow(),change=vi.fn();
+    graph.nodes.forEach((node,i)=>{node.position={x:20000+300*i,y:9900};});
+    const {container}=render(<FlowCanvas graph={graph} editable onChange={change}/>);
+    const viewport=container.querySelector('.flows-canvas-scroll')!;
+    Object.defineProperties(viewport,{clientWidth:{value:320},clientHeight:{value:450}});
+    fireEvent.click(screen.getByRole('button',{name:'Visão geral'}));
+    const canvas=container.querySelector('.flows-canvas') as HTMLElement;
+    const [x,y,k]=canvas.style.transform.match(/-?[\d.]+/g)!.map(Number) as [number,number,number];
+    const blocks=Array.from(container.querySelectorAll<HTMLElement>('.flow-node'));
+    const left=x+parseFloat(blocks[0]!.style.left)*k;
+    const right=x+(parseFloat(blocks.at(-1)!.style.left)+220)*k;
+    expect(left+right).toBeCloseTo(320);
+    expect(left).toBeGreaterThan(0);
+    expect(right-left).toBeGreaterThan(250);
+    expect(y+parseFloat(blocks[0]!.style.top)*k).toBeGreaterThan(100);
+    expect(change).not.toHaveBeenCalled();
+  });
+  it('can fit the full supported coordinate range and zoom in progressively',()=>{
+    const graph=welcomeFlow();
+    graph.nodes[0]!.position.x=-10000;
+    graph.nodes[1]!.position.x=100000;
+    const {container}=render(<FlowCanvas graph={graph} editable={false} onChange={vi.fn()}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Visão geral'}));
+    const scale=()=>Number((container.querySelector('.flows-canvas') as HTMLElement).style.transform.split('scale(')[1]!.split(')')[0]);
+    const before=scale();
+    expect(before*110220).toBeLessThanOrEqual(800);
+    fireEvent.click(screen.getByRole('button',{name:'Aumentar zoom'}));
+    expect(scale()).toBeCloseTo(before*1.2,5);
+  });
   it('fits a distant imported graph and resets scrolling when requesting the overview', () => {
     const graph=welcomeFlow();graph.nodes=graph.nodes.map(node=>({...node,position:{x:node.position.x+12000,y:node.position.y+5000}}));
     const {container}=render(<FlowCanvas graph={graph} editable onChange={vi.fn()}/>);

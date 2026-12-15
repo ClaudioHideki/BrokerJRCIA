@@ -16,6 +16,7 @@ it('converts an unpublished imported draft from the Flow page without first conf
  });
  const client={request,restore:async()=>({user:{id:org,email:'owner@example.test'},activeOrganization:organization,organizations:[organization]}),registerTenantPurge:()=>()=>{},subscribeToSessionExpiration:()=>()=>{}} as any;
  render(<SessionProvider client={client}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
+ fireEvent.click(await screen.findByRole('button',{name:'Opções'}));
  fireEvent.click(await screen.findByRole('button',{name:'Usar configuração da caixa'}));
  await waitFor(()=>expect(request.mock.calls.some(([path,init])=>path==='/v1/automations'&&init?.method==='POST')).toBe(true));
  const create=request.mock.calls.find(([path,init])=>path==='/v1/automations'&&init?.method==='POST')!;

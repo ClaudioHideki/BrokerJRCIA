@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import {automationEntryConfig,matchesAutomationEntry,AUTOMATION_SIMULATION_MAX_EVENTS,AUTOMATION_SIMULATION_MAX_INPUT_BYTES,AUTOMATION_SIMULATION_MAX_OUTPUT_BYTES,
+import {WhatsAppFlowResponseSchema,automationEntryConfig,matchesAutomationEntry,AUTOMATION_SIMULATION_MAX_EVENTS,AUTOMATION_SIMULATION_MAX_INPUT_BYTES,AUTOMATION_SIMULATION_MAX_OUTPUT_BYTES,
   AiSimulationResponseSchema,AiNodeConfigSchema,validateAiOutput,type AiSimulationWait,HttpSimulationResponseSchema,
   ActionSimulationResponseSchema,ConversationEffectWaitSchema,AutomationMediaSimulationEventSchema,type ConversationEffectWait} from '@jrc/contracts';
 import { executeAutomation } from './engine.js';
@@ -8,6 +8,7 @@ import type { PublishedAutomation, RuntimeInput, RuntimeResult, RuntimeState } f
 import {simulationBoxDirectory} from './box-simulation-directory.js';
 
 export const SimulationEventSchema=z.union([
+  WhatsAppFlowResponseSchema,
   z.strictObject({type:z.literal('MESSAGE'),text:z.string().max(4096)}),
   z.strictObject({type:z.literal('ELAPSE'),seconds:z.number().int().min(1).max(604800)}),
   HttpSimulationResponseSchema,AiSimulationResponseSchema,ActionSimulationResponseSchema,AutomationMediaSimulationEventSchema,
@@ -45,7 +46,7 @@ export async function simulateConversation(root:PublishedAutomation,input:Simula
     const hash=createHash('sha256').update(JSON.stringify(['jrc-simulation-effect/2',seed,scope.automationId,scope.version,scope.nodeId,scope.step])).digest('hex');
     return `${hash.slice(0,8)}-${hash.slice(8,12)}-8${hash.slice(13,16)}-${((parseInt(hash[16]!,16)&3)|8).toString(16)}${hash.slice(17,20)}-${hash.slice(20,32)}`;
   };
-  const run=(input:Omit<RuntimeInput,'effectWaitId'>,state?:RuntimeState)=>executeAutomation(root,{...input,effectWaitId},resolve,state);
+  const run=(input:Omit<RuntimeInput,'effectWaitId'>,state?:RuntimeState)=>executeAutomation(root,{...input,effectWaitId,flowSimulation:true},resolve,state);
   const boxDirectory=simulationBoxDirectory(root.graph);
   let result=await run({text:parsed.text,eventType:'MESSAGE',now,...(boxDirectory?{boxDirectory}:{})});
   const effects:RuntimeResult['effects']=[],trace:RuntimeResult['trace']=[];
@@ -60,7 +61,12 @@ export async function simulateConversation(root:PublishedAutomation,input:Simula
   const events=parsed.events??parsed.replies?.map(text=>({type:'MESSAGE' as const,text}))??[];
   for(const event of events){
     if(result.status!=='WAITING')throw new Error('AUTOMATION_SIMULATION_NOT_WAITING');
-    if(event.type==='MEDIA'){
+    if(event.type==='FLOW_REPLY'||event.type==='FLOW_ERROR'){
+      if(!result.flowWait||result.flowWait.waitId!==event.waitId||result.flowWait.nodeId!==event.nodeId)throw Error('AUTOMATION_SIMULATION_FLOW_WAIT_MISMATCH');
+      result=await run({text:'',eventType:'RESUME',now,flowResponse:event,inputWait:{waitId:event.waitId}},result.state);
+    }else if(result.flowWait&&event.type!=='ELAPSE'){
+      throw Error('AUTOMATION_SIMULATION_FLOW_WAIT_MISMATCH');
+    }else if(event.type==='MEDIA'){
       if(result.wait?.kind!=='EVENT'||result.state.waiting?.inputConfigVersion!==3||!result.wait.waitId)throw new Error('AUTOMATION_SIMULATION_MEDIA_NOT_WAITING');
       result=await run({text:'',eventType:'MESSAGE',now,media:{source:'SIMULATION_FIXTURE',kind:event.kind,fileName:event.fileName},
         inputWait:{waitId:result.wait.waitId,admittedAt:now.getTime()}},result.state);

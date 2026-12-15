@@ -658,7 +658,16 @@ export function createPostgresMessagingRepository(): MessagingRepository {
     },
 
     async getOrCreateConversation(transaction, input) {
-      const previous=(await transaction.query<{id:string}>(`SELECT id FROM messaging_conversations WHERE organization_id=$1 AND channel_id=$2 AND contact_id=$3 AND remote_conversation_key IS NULL`,[input.organizationId,input.channelId,input.contactId])).rows[0];
+      // A physical cycle can only close for an individual HUMAN conversation
+      // with a JRC control and an observation. Reject impossible candidates
+      // before planning the full eligibility query under the channel lock.
+      // Settlement still rechecks every condition after acquiring its locks.
+      const previous=(await transaction.query<{id:string}>(`SELECT m.id FROM messaging_conversations m
+        WHERE m.organization_id=$1 AND m.channel_id=$2 AND m.contact_id=$3
+          AND m.remote_conversation_key IS NULL AND m.recipient_kind='INDIVIDUAL' AND m.mode='HUMAN'
+          AND EXISTS (SELECT 1 FROM chatwoot_attendance_controls co
+            WHERE co.organization_id=m.organization_id AND co.channel_id=m.channel_id
+              AND co.conversation_id=m.id AND co.last_observation_id IS NOT NULL)`,[input.organizationId,input.channelId,input.contactId])).rows[0];
       if(previous)await settleResolvedPhysicalCycles(transaction,input.organizationId,previous.id);
       const result = await transaction.query<ConversationDatabaseRow>(
         `INSERT INTO messaging_conversations

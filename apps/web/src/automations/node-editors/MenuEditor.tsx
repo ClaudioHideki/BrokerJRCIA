@@ -34,7 +34,7 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
     if (!editable || !allowAttemptLimit) return;
     if (enabled) onChange({ ...node.data, menuConfigVersion: 1, maxAttempts: 3 }, edges);
     else {
-      const data = { ...node.data }; delete data.menuConfigVersion; delete data.maxAttempts; delete data.errorMessage; delete data.timeoutSeconds;
+      const data = { ...node.data }; delete data.menuConfigVersion; delete data.maxAttempts; delete data.errorMessage;delete data.choiceStorage; delete data.timeoutSeconds;
       onChange(data, edges.filter(edge => edge.source !== node.id || !['exhausted','timeout'].includes(edge.port)));
     }
   }
@@ -85,10 +85,14 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
         <label><input type="checkbox" checked={extended} onChange={event=>{
           if(!editable)return;
           if(event.target.checked)onChange({...node.data,menuConfigVersion:2,errorMessage:'Opção inválida. Tente novamente.',timeoutSeconds:300},edges);
-          else{const data:FlowNode['data']={...node.data,menuConfigVersion:1};delete data.errorMessage;delete data.timeoutSeconds;
+          else{const data:FlowNode['data']={...node.data,menuConfigVersion:1};delete data.errorMessage;delete data.choiceStorage;delete data.timeoutSeconds;
             onChange(data,edges.filter(edge=>edge.source!==node.id||edge.port!=='timeout'));}
         }}/>Mensagem de erro e prazo do menu</label>
         {extended&&<>
+          <label>Armazenar opção escolhida<select disabled={!editable} value={String(node.data.choiceStorage??'NUMBER')} onChange={event=>{if(editable)onChange({...node.data,choiceStorage:event.target.value},edges);}}>
+            <option value="NUMBER">Número da opção</option><option value="LABEL">Texto da opção</option><option value="NONE">Não gravar na variável</option>
+          </select></label>
+          <small>A escolha define a saída pelo número. O histórico e os valores anteriores são preservados.</small>
           <label>Mensagem de opção inválida<textarea required maxLength={4096} value={text(node.data.errorMessage)} onChange={event=>{if(editable)onChange({...node.data,errorMessage:event.target.value},edges);}}/></label>
           <label>Prazo em segundos<input type="number" min={1} max={604800} step={1} value={text(node.data.timeoutSeconds)} onChange={event=>{
             if(!editable)return;const data={...node.data};

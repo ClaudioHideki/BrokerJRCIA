@@ -56,3 +56,8 @@ export * from './automation-box-routing.js';
 export * from './automation-box-template.js';
 
 export * from './history-sync-v2.js';
+export * from './idle-reception.js';
+export {appendFlowQuestion} from './flow-question.js';
+export * from './whatsapp-flow.js';
+
+export * from './api-assistant-draft.js';
