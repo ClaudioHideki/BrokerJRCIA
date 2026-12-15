@@ -4,6 +4,10 @@
 
 [Inventário e versões](broker/01-INVENTARIO-ATUAL.md) · [Topologia editável](broker/02-ARQUITETURA-ATUAL.md) · [Decisão de banco](adr/0011-consolidacao-r05-e-qr.md) · [Resultados](testing/RESULTADOS.md) · [Matriz de paridade](ligo/02-MATRIZ-PARIDADE.csv) · [Painel local](ligo/dashboard/index.html)
 
+## Revisão do LAB
+
+[Histórico R05 original](adr/0012-historico-r05-lab.md) conferido em leitura. A primeira CI de f7cdcd7 identificou uma simulação defasada da consulta de espelhamento. A revisão cobre com e sem destino e preserva a asserção de agendamento. Na VM passaram 139 testes dirigidos de mensagens e quatro de reconciliação em PostgreSQL descartável. As execuções de CI e imagens devem corresponder ao SHA da nova revisão.
+
 ## Prioridades de continuidade
 
 | Frente | Entrega com evidência | Próximo critério |

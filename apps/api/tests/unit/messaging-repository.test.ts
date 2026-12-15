@@ -242,7 +242,7 @@ describe('PostgresMessagingRepository idempotency behavior', () => {
 });
 
 describe('PostgresMessagingRepository webhook dedupe', () => {
-  it('vincula evento novo à mensagem recebida durável', async () => {
+  it.each([true, false])('vincula evento novo à mensagem recebida durável (espelho=%s)', async hasMirror => {
     const incoming = {
       ...MESSAGE,
       direction: 'INCOMING' as const,
@@ -250,7 +250,9 @@ describe('PostgresMessagingRepository webhook dedupe', () => {
       upstreamMessageId: 'wamid.incoming',
       state: 'DELIVERED' as const,
     };
-    const transaction = transactionReturning([{ id: 'event-id' }], [incoming], [], [], [{ scheduled: true }]);
+    const transaction = transactionReturning(
+      [{ id: 'event-id' }], [incoming], [{ hasMirror }], ...(hasMirror ? [[]] : []), [{ scheduled: true }],
+    );
 
     const result = await createPostgresMessagingRepository().recordIncoming(transaction, {
       id: MESSAGE_ID,
