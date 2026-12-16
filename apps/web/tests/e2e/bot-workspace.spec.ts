@@ -79,6 +79,7 @@ test("creates, finds and configures a draft bot without activating a channel", a
   await expect(page.getByRole("heading", { name: label })).toBeVisible();
   await capture("bots");
   await page.getByLabel("Buscar bots").fill(label);
+  await page.getByText("Filtros e indicadores", {exact:true}).click();
   await page.getByLabel("Estado do bot").selectOption("DRAFT");
   await expect(page.getByRole("article")).toHaveCount(1);
   const card = page.getByRole("article").filter({ hasText: label }).first();
@@ -174,12 +175,18 @@ test("API v2 and AI draft with Flow dashboard",async({page,isMobile})=>{
  await expect(page.getByLabel('Corpo JSON')).toHaveValue('{"pergunta":"{{message}}"}')
  await page.goto('/automations')
  await page.getByLabel('Buscar bots').fill(title)
+ await page.getByText('Filtros e indicadores',{exact:true}).click()
  const overview=page.getByRole('region',{name:'Visão geral do Flow'})
  await expect(overview.locator('dd')).toHaveText(['1','1','1','0'])
  await expect(overview.getByText('Números da Meta')).toHaveAttribute('href','/channels/meta/connect')
  await expect(overview.getByText('Relatório de execuções')).toHaveAttribute('href','/automation-executions')
  if(process.env.JRC_VISUAL_DIR)await overview.screenshot({path:join(process.env.JRC_VISUAL_DIR,isMobile?'overview-mobile.png':'overview.png')})
  const card=page.getByRole('article').filter({hasText:title})
+ await card.getByRole('button',{name:'Opções'}).click()
+ await card.getByRole('button',{name:'APIs e webhooks'}).click()
+ await expect(page.getByRole('button',{name:'Integrações',exact:true})).toHaveAttribute('aria-pressed','true')
+ await expect(page.getByRole('link',{name:/Consultar API v2/})).toBeVisible()
+ await page.getByRole('button',{name:'Voltar aos bots'}).click()
  await card.getByRole('button',{name:'Opções'}).click()
  await card.getByRole('button',{name:'Configurações'}).click()
  const nav=page.getByRole('navigation',{name:'Configuração do fluxo'})

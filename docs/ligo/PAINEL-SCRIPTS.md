@@ -36,3 +36,28 @@ Seguindo o [guia de evidências do REA](https://github.com/weltonJRC/reverse-eng
 Do grafo de módulos do REA, 141 blocos são estruturalmente alcançáveis a partir do início. O #97 está entre eles. O #98 só tem #85 como predecessor. Retrocedendo, a única cadeia é #78 → #80 → #79 → #96 → #84 → #85 → #98. Nenhuma entrada aponta ao #78. A condição de horário verdadeira após os três campos permite o POST. O outro ramo segue para #90. O atalho no simulador não é um gatilho do bot. Uma ação externa ou outra revisão exigiria evidência específica. Não há inspeção do servidor proprietário, execução do código do cliente ou chamada real.
 
 Evidência do modelo `ev_6f2285cd1af21e7050602be4826fb62952bf6e7127415a755e6bac877b830198`. O resultado vale apenas para a cobertura do modelo e os painéis observados. Próxima verificação útil é correlacionar uma sessão autorizada que tenha chegado ao #98 com a versão e o evento anterior ao #78. Não registrar conteúdo de conversas.
+
+## Entrada do Flow, empresas e biblioteca
+
+Em Bots, pesquise pelo nome ou ID. A empresa selecionada vem da sessão autenticada. A troca usa a operação existente do console e reinicia a lista. Não há varredura das empresas de outros usuários. O acesso por caixa mantém a empresa do contexto. A lista mostra o ciclo de vida do rascunho. Uma versão publicada não comprova número vinculado ou atendimento em curso.
+
+| Caminho | Resultado esperado | Limite |
+|---|---|---|
+| Empresa → Bots → Criar bot | Escolher modelo, nome, descrição e abrir rascunho | Proprietário ou administrador com edição habilitada |
+| Nome do bot ou Opções → Painel do bot | Diagramas e blocos da mesma empresa | Indicadores limitados aos diagramas carregados e aos filtros |
+| Opções → Scripts e variáveis | Localizar produção de dados, abrir bloco, experimentar com valores fictícios | Operações tipadas, sem JavaScript arbitrário |
+| Opções → APIs e webhooks | Buscar por nome, método ou domínio HTTPS. Abrir o bloco para conferir URL, credencial e retorno | Não exibe caminhos e parâmetros no resumo. Não dispara chamadas |
+| Opções → Testar fluxo | Playground abre sem executar. Acionar o teste explicitamente após salvar | Exige permissão de simulação. Não testa o provedor |
+| Filtros e indicadores | Estado, arquivados, indicadores, Meta e relatório | Bot conta uma vez mesmo se houver muitas APIs em subdiagramas |
+| Biblioteca → Disponibilidade do bloco | Separar atalhos de configuração, prévias e consulta. Pesquisar webhook ou variáveis | Depende do catálogo do ambiente e do contexto |
+| Pesquisa | Insere menu com notas de 1 a 5. Editar pergunta, nome de variável e destinos | Sem serviço NPS externo |
+
+Catálogo de referência com 82 entradas de chatbot e 60 de voz. No canvas com catálogo completo e suporte à prévia há 16 atalhos básicos, uma pesquisa local, uma prévia de WhatsApp Flow e 64 referências de chatbot sem inserção direta. São atalhos e adaptações, não comprovação de equivalência integral dos painéis. Telefonia e Sytel permanecem adiadas.
+
+### Critério para migração por empresa
+
+1. Confirmar para cada jornada da HOYA e da JRC o diagrama de entrada, os destinos de cada saída, as variáveis de sessão e os contratos dos scripts. Repetir a edição e a reabertura do rascunho em duas organizações.
+2. Validar destinos autorizados, credenciais por empresa, payload, respostas de sucesso, falhas, tempo excedido e entrega incerta com serviço de teste. Os testes simulados não autorizam envio ou reenvio real.
+3. Conferir número oficial e roteamento por caixa, WhatsApp Flow, respostas correlacionadas, transferência e retorno do JRConversa. Comparar uma jornada representativa ponta a ponta com a origem e verificar histórico e indicadores.
+4. Resolver o gatilho anterior ao bloco 78 na Construtora e os demais caminhos isolados com evidência da versão e da sessão. Não criar uma entrada artificial no atendimento real.
+5. Antes de qualquer migração, registrar a versão testada, a cobertura por cliente e os desvios aceitos. Nenhuma migração foi liberada por esta alteração.

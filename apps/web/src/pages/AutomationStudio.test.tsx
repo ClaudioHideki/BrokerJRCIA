@@ -426,3 +426,27 @@ it('reopens imported drafts from history within the current organization',async(
  fireEvent.click(await screen.findByRole('link',{name:'Grupo piloto · r3'}))
  expect(await screen.findByText('Editor aberto')).toBeVisible()
 })
+
+it('abre os atalhos certos no cartão e não mistura empresas',async()=>{
+ const request=vi.fn(async(path:string)=>path.endsWith('/status')?{enabled:true,canEdit:true,canSimulate:true}:{data:[definition,{...definition,id:'bc3d1ea3-65c8-43da-b132-6924db490c15',organizationId:'a99a1043-71a9-435b-bca7-1c2b714b8cc0',name:'Fora da empresa'}]}) as ApiClient['request'];
+ render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
+ const options=await screen.findByRole('button',{name:'Opções'});
+ expect(screen.getByRole('heading',{name:'Bots'})).toBeVisible();
+ expect(screen.getByLabelText('Empresa dos bots')).toHaveDisplayValue('Empresa');
+ expect(screen.queryByText('Fora da empresa')).toBeNull();
+ fireEvent.click(options);
+ expect(screen.getByRole('link',{name:'Testar fluxo'})).toHaveAttribute('href','/automations/'+automationId+'/edit?area=teste');
+ fireEvent.click(screen.getByRole('button',{name:'Scripts e variáveis'}));
+ expect(screen.getByRole('button',{name:'Scripts e variáveis'})).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(screen.getByRole('button',{name:'Voltar aos bots'}));
+ fireEvent.click(screen.getByRole('button',{name:'Opções'}));
+ fireEvent.click(screen.getByRole('button',{name:'APIs e webhooks'}));
+ expect(screen.getByRole('button',{name:'Integrações'})).toHaveAttribute('aria-pressed','true');
+});
+
+it('abre o teste do rascunho sem executar até o usuário pedir',async()=>{
+ const request=vi.fn(async(path:string)=>path.endsWith(automationId)?definition:{data:AUTOMATION_NODE_CATALOG_V1});
+ mountEditor(request as ApiClient['request'],'?area=teste');
+ expect(await screen.findByRole('tab',{name:'Playground',selected:true})).toBeVisible();
+ expect(request.mock.calls.some(([path])=>path.endsWith('/simulate'))).toBe(false);
+});

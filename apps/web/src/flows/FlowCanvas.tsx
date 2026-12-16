@@ -137,12 +137,12 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   if(['tag','attribute','note','resolve'].includes(type))Object.assign(defaults,{conversationEffectVersion:2,operation:type,channelId:'',target:'action.result',timeoutMs:15000,...(type==='note'?{text:''}:type==='resolve'?{status:'RESOLVED'}:{resourceId:'',resourceRevision:'',...(type==='attribute'?{valueSource:{kind:'LITERAL',value:''}}:{})})});
   return defaults;
  };
- const add=(type:string,position?:{x:number;y:number},script=false)=>{
+ const add=(type:string,position?:{x:number;y:number},script=false,survey=false)=>{
   if(!editable||graph.nodes.length>=150)return;
   const definition=catalog.find(n=>n.type===type)!;
   const id=crypto.randomUUID();
-  const defaults=script?{variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}}:initialData(type);
-  emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:script?'Novo script':definition.label,position:position??{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:defaults}]});
+  const defaults=survey?makeSurvey():script?{variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}}:initialData(type);
+  emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:survey?'Pesquisa local':script?'Novo script':definition.label,position:position??{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:defaults}]});
   setSelected(id);if(studio)setPanel('details');
  };
  function addWhatsAppDraft(){
@@ -160,7 +160,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   {studio&&<StudioBar s={studio} panel={panel} open={setPanel} focus={focusNode} editable={editable}
    style={style} apply={setStyle} add={type=>type==='script'?add('variable',undefined,true):add(type)} allowed={type=>graph.nodes.length<150&&catalog.some(entry=>entry.type===type)}/>}
   <aside className="flows-palette">{studio&&<button className="jrc-x" type="button" aria-label="Fechar biblioteca" onClick={()=>setPanel('')}>×</button>}
-   {catalog.some(item=>item.version===1)&&<LigoPalette expanded={!!studio} catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={type=>add(type,undefined,type==='variable')} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
+   {catalog.some(item=>item.version===1)&&<LigoPalette expanded={!!studio} catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={type=>add(type,undefined,type==='variable')} onSurvey={()=>add('menu',undefined,false,true)} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
    {catalog.some(item=>item.version===1)&&<RouteReview graph={graph} focus={focusNode}/>}
    <div className="bot-locate"><label>Localizar bloco<input type="search" placeholder="Nome ou ID no fluxo" value={locate} maxLength={160} onChange={e=>setLocate(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setLocate('');if(e.key==='Enter'&&matches[0]){e.preventDefault();focusNode(matches[0].id)}}}/></label>
    {term&&<div aria-live="polite">{!matches.length?'Nenhum bloco encontrado':matches.map(n=><button type="button" key={n.id} title={n.id} onClick={()=>focusNode(n.id)}>Ir para {n.label}</button>)}</div>}</div>

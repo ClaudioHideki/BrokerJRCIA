@@ -2,15 +2,16 @@ import { Link } from "react-router";
 import type { AutomationDefinitionV1, } from "@jrc/contracts";
 
 export function FlowOverview({
-  items,
+  items, families,
   more,
   admin,
 }: {
   items: AutomationDefinitionV1[];
+  families?:ReadonlyMap<string,readonly {item:AutomationDefinitionV1}[]>;
   more: boolean;
   admin: boolean;
 }) {
-  const graphs = items.map((i) => i.draft.graph.nodes);
+  const graphs = items.map(i => families?.get(i.id)?.filter(b=>b.item.organizationId===i.organizationId).flatMap(b=>b.item.draft.graph.nodes) ?? i.draft.graph.nodes);
   const count = (match: (type: string) => boolean) =>
     graphs.filter((nodes) => nodes.some((n) => match(n.type))).length;
   const groups = [

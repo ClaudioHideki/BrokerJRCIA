@@ -214,3 +214,6 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 ## 16/12 · Painel do bot e scripts
 
 [Mapa das nove abas, editor, contrato, evidência REA e pendências](docs/ligo/PAINEL-SCRIPTS.md). Paridade parcial. O sexto POST depende da condição de horário após captura e a entrada de #78 permanece sem vínculo comprovado. Testes em BotConsole, ScriptDesk, DiagramStudio e grouped-flow.
+
+- [x] Flow por empresa com atalhos no cartão, filtro de disponibilidade, origem HTTPS no painel e pesquisa local. Ver docs/ligo/PAINEL-SCRIPTS.md.
+- [ ] Homologar jornadas por empresa, respostas externas e a entrada anterior ao bloco 78.

@@ -288,3 +288,7 @@ Não somar estas verificações a uma contagem de tipos inteiramente implementad
 ## 16/12 · Painel do bot e scripts
 
 [Mapa das nove abas, editor, contrato, evidência REA e pendências](PAINEL-SCRIPTS.md). Paridade parcial. O sexto POST depende da condição de horário após captura e a entrada de #78 permanece sem vínculo comprovado. Testes em BotConsole, ScriptDesk, DiagramStudio e grouped-flow.
+
+### Revisão da biblioteca e da entrada do Flow
+
+[Mapa do portal e limites dos atalhos](PAINEL-SCRIPTS.md). JRC-006 agora oferece uma adaptação local com menu 1 a 5. Nenhuma nova paridade integral ou homologação de NPS externo atribuída.

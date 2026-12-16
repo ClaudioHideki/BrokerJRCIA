@@ -372,3 +372,7 @@ Ver [evidências, testes e limites](EXECUCAO-GRUPOS.md). Foram 40 testes focados
 ## 16/12 · Painel do bot e scripts
 
 [Mapa das nove abas, editor, contrato, evidência REA e pendências](PAINEL-SCRIPTS.md). Paridade parcial. O sexto POST depende da condição de horário após captura e a entrada de #78 permanece sem vínculo comprovado. Testes em BotConsole, ScriptDesk, DiagramStudio e grouped-flow.
+
+## Portal de bots por empresa
+
+Ver [Painel, atalhos e homologação](PAINEL-SCRIPTS.md). Indicadores usam famílias carregadas. Nova pesquisa local por menu, atalhos de scripts e APIs, prévia separada de integração real. Pendente validar contratos por cliente e o disparo de entrada de #78.

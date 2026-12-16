@@ -5,7 +5,17 @@ import { outputNames } from "./ScriptDesk.js";
 import "./bot-console.css";
 
 const sections = ["Resumo","Identidade","Canais","Atendimento humano","Comportamento","Integrações","Inteligência artificial","Fraseologia","Forks","Scripts e variáveis"] as const;
-type Section = typeof sections[number];
+export type BotSection = typeof sections[number];
+type Section=BotSection;
+function destination(node:FlowNode){
+  if(node.type!=="http")return "";
+  const method=["GET","POST","PUT","PATCH"].find(v=>node.data.method===v)??"HTTP";
+  try {
+    const url=new URL(String(node.data.url));
+    if(url.protocol==="https:"&&!url.username&&!url.password)return method+" · "+url.origin;
+  } catch { /* A draft may still have no URL. */ }
+  return method+" · revisar destino";
+}
 function matches(section:Section,node:FlowNode) {
   const {type,data}=node;
   switch(section) {
@@ -20,10 +30,10 @@ function matches(section:Section,node:FlowNode) {
   }
 }
 
-export function BotConsole({bot,family,company,suffix,admin,identity,close,boxes}:{
-  bot:Bot;family:Bot[];company:string;suffix:string;admin:boolean;identity?:(()=>void)|undefined;close:()=>void;boxes:()=>void;
+export function BotConsole({initialSection="Resumo",bot,family,company,suffix,admin,identity,close,boxes}:{
+  initialSection?:Section|undefined;bot:Bot;family:Bot[];company:string;suffix:string;admin:boolean;identity?:(()=>void)|undefined;close:()=>void;boxes:()=>void;
 }) {
-  const [section,setSection]=useState<Section>("Resumo");
+  const [section,setSection]=useState<Section>(initialSection);
   const [term,setTerm]=useState("");
   const [metric,setMetric]=useState("");
   const diagrams=family.filter(b=>b.organizationId===bot.organizationId);
@@ -32,7 +42,7 @@ export function BotConsole({bot,family,company,suffix,admin,identity,close,boxes
   const names=outputNames(entries.map(e=>e.node));
   const api=entries.filter(({node})=>node.type==="http");
   const home="/automations/"+encodeURIComponent(bot.id);
-  const list=entries.filter(({node,b})=>(metric==="Scripts"?!!node.data.scriptV1:metric==="APIs"?node.type==="http":metric==="Blocos"?true:matches(section,node))&&[node.label,b.name,...outputNames([node])].join(" ").toLowerCase().includes(term.trim().toLowerCase()));
+  const list=entries.filter(({node,b})=>(metric==="Scripts"?!!node.data.scriptV1:metric==="APIs"?node.type==="http":metric==="Blocos"?true:matches(section,node))&&[node.label,b.name,destination(node),...outputNames([node])].join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   const select=(name:Section)=>{setMetric("");setTerm("");setSection(name)};
   return <section className="bot-console" aria-label="Visão do bot">
     <header><div><small>{company}</small><h2>{bot.name}</h2></div>
@@ -57,6 +67,7 @@ export function BotConsole({bot,family,company,suffix,admin,identity,close,boxes
         <Link to={home+"/versions"+suffix}>Versões anteriores</Link>
       </>:<>
         {section==="Canais"&&<p><button type="button" onClick={boxes}>Caixas vinculadas e operação</button> {admin&&<Link to="/channels/meta/connect">Números da Meta</Link>}</p>}
+        {section==="Integrações"&&<p>Confira o método e o domínio. Abra o bloco para revisar o endereço completo, a credencial e a resposta. A prévia usa dados simulados.</p>}
         {section==="Fraseologia"&&<p>Mensagens nos blocos do mapa. A biblioteca de frases compartilhadas ainda não está disponível.</p>}
         {section==="Scripts e variáveis"&&<p>Selecione o bloco para {identity?"editar a regra e salvar o mapa":"consultar a regra ou experimentar um script em modo de leitura"}.</p>}
         {metric&&<p>{metric} · {list.length} <button type="button" onClick={()=>setMetric("")}>Limpar seleção</button></p>}
@@ -66,7 +77,7 @@ export function BotConsole({bot,family,company,suffix,admin,identity,close,boxes
           const params=new URLSearchParams(suffix);params.set("node",node.id);
           return <Link key={b.id+":"+node.id} className="bot-row" to={"/automations/"+encodeURIComponent(b.id)+"/edit?"+params}>
             <span>{node.data.scriptV1?"Script · ":""}{node.label}</span>
-            <small>{b.name} {outputNames([node]).join(", ")}</small></Link>;
+            {node.type==="http"&&<b>{destination(node)}</b>}<small>{b.name} {outputNames([node]).join(", ")}</small></Link>;
         })}
       </>}
     </div>

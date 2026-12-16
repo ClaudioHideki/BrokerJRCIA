@@ -17,3 +17,14 @@ it('groups scripts across diagrams without crossing organizations or granting ed
  expect(screen.queryByText('Editar identidade')).toBeNull();
  cleanup();
 });
+
+it('mostra o domínio das APIs sem expor caminho, parâmetros ou senha',()=>{
+ const bot={organizationId:'a',id:'root',name:'Bot',draft:{revision:1,graph:{edges:[],nodes:['https://example.test/private?key=secret','https://user:password@other.test/path'].map((url,i)=>({id:'api'+i,label:'Chamada '+i,type:'http',data:{method:'POST',url}}))}}} as unknown as Bot;
+ render(<MemoryRouter><BotConsole company="LAB" bot={bot} family={[bot]} suffix="" admin={false} close={vi.fn()} boxes={vi.fn()}/></MemoryRouter>);
+ fireEvent.click(screen.getByRole('button',{name:'Integrações'}));
+ expect(screen.getByText('POST · https://example.test')).toBeVisible();
+ expect(document.body.textContent).not.toMatch(/private|secret|password|other.test/);
+ fireEvent.change(screen.getByLabelText('Buscar nos diagramas'),{target:{value:'example.test'}});
+ expect(screen.queryByText('Chamada 1')).toBeNull();
+ cleanup();
+});

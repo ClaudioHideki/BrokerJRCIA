@@ -64,3 +64,30 @@ it("filters the open studio catalog and inserts a variable for Script", () => {
   fireEvent.change(page.getByLabelText("Biblioteca de origem"), {target:{value:"URA"}});
   expect(page.getAllByRole("listitem")).toHaveLength(60);
 });
+
+it("separa inserção, prévia e consulta e ensina a testar API v2",()=>{
+ const view=render(<LigoPalette expanded editable catalog={AUTOMATION_NODE_CATALOG_V1} onAdd={vi.fn()} onPreview={vi.fn()}/>);
+ const mode=view.getByLabelText("Disponibilidade do bloco");
+ fireEvent.change(mode,{target:{value:"native"}});
+ expect(view.getAllByRole("listitem")).toHaveLength(16);
+ fireEvent.change(view.getByLabelText("Pesquisar referência"),{target:{value:"webhook"}});
+ expect(view.getAllByRole("listitem")).toHaveLength(2);
+ const api=within(view.getByText("API v2").closest("li")!);
+ fireEvent.click(api.getByText("Como configurar e testar"));
+ expect(api.getByText(/resposta simulada/i)).toBeVisible();
+ fireEvent.change(view.getByLabelText("Pesquisar referência"),{target:{value:""}});
+ fireEvent.change(mode,{target:{value:"preview"}});
+ expect(view.getAllByRole("listitem")).toHaveLength(1);
+ fireEvent.change(mode,{target:{value:"reference"}});
+ expect(view.getAllByRole("listitem")).toHaveLength(65);
+});
+
+it("insere pesquisa local apenas com o menu habilitado",()=>{
+ const survey=vi.fn();
+ const props={expanded:true,editable:true,onAdd:vi.fn(),onSurvey:survey};
+ const view=render(<LigoPalette {...props} catalog={AUTOMATION_NODE_CATALOG_V1}/>);
+ fireEvent.click(view.getByRole("button",{name:"Adicionar pesquisa de 1 a 5"}));
+ expect(survey).toHaveBeenCalledOnce();
+ view.rerender(<LigoPalette {...props} catalog={[]}/>);
+ expect(view.queryByRole("button",{name:"Adicionar pesquisa de 1 a 5"})).toBeNull();
+});
