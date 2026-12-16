@@ -126,10 +126,13 @@ it("keeps reference actions read-only and never exposes a disabled catalog type"
   const button = screen.getByRole("button", { name: "Adicionar Enviar texto" });
   expect(button).toBeDisabled();
   fireEvent.click(button);
+  fireEvent.change(search, { target: { value: "JRC-029" } });
+  expect(screen.getByText("Script").closest("li")?.querySelector("button")).toBeDisabled();
+  fireEvent.change(search, { target: { value: "JRC-001" } });
   rerender(
     <FlowCanvas
       graph={graph}
-      catalog={catalog.filter((n) => n.type !== "message")}
+      catalog={catalog.filter((n) => n.type !== "message" && n.type !== "variable")}
       editable
       onChange={change}
     />,

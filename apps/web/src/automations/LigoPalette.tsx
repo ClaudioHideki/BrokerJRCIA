@@ -78,13 +78,13 @@ export function LigoPalette({
               <option>URA</option>
             </select>
           </label>
-          <label>
+          {expanded && <label>
             Categoria de bloco
             <select value={group} onChange={e=>setGroup(e.target.value)}>
               <option value="">Todas as categorias</option>
               {Array.from(new Set(references.filter(r=>r[1]===origin).map(r=>r[2]))).map(c=><option key={c}>{c}</option>)}
             </select>
-          </label>
+          </label>}
           <label>
             Pesquisar referência
             <input

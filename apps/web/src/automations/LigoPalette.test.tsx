@@ -52,3 +52,15 @@ it("checks each of 142 rows and the complete allowlist of native shortcuts", () 
   }
   expect(add).toHaveBeenCalledTimes(16);
 });
+
+it("filters the open studio catalog and inserts a variable for Script", () => {
+  const add = vi.fn();
+  const page = render(<LigoPalette expanded editable catalog={AUTOMATION_NODE_CATALOG_V1} onAdd={add} />);
+  fireEvent.change(page.getByLabelText("Categoria de bloco"), {target:{value:"PROGRAMAÇÃO"}});
+  expect(page.getAllByRole("listitem")).toHaveLength(4);
+  const script = page.getByText("Script").closest("li")!;
+  fireEvent.click(within(script).getByRole("button"));
+  expect(add).toHaveBeenCalledWith("variable");
+  fireEvent.change(page.getByLabelText("Biblioteca de origem"), {target:{value:"URA"}});
+  expect(page.getAllByRole("listitem")).toHaveLength(60);
+});
