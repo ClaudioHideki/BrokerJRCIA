@@ -27,10 +27,10 @@ test.describe('jornadas da console JRC com API isolada e provider sintético', (
 
     await context.clearCookies();
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Acesse sua console' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Entrar no Broker' })).toBeVisible();
     await signIn(page);
     await page.getByRole('button', { name: 'Sair' }).click();
-    await expect(page.getByRole('heading', { name: 'Acesse sua console' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Entrar no Broker' })).toBeVisible();
   });
 
   test('cria, lista, conecta por QR e pairing, acompanha status e desconecta', async ({ page }, testInfo) => {

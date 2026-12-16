@@ -2,7 +2,7 @@
 
 ## Como testar no LAB
 
-1. Escolha **Flow · Bots e automações** no login e selecione a organização autorizada. A entrada padrão continua em Caixas. O seletor aceita apenas os dois destinos internos.
+1. Entre com e-mail e senha. Selecione a organização autorizada. Em **Visão geral**, escolha **Flow**. Caixas de entrada e Relatórios também ficam no painel. O login não escolhe o módulo.
 2. Abra o mapa completo, depois **Simular**. O ensaio usa os rascunhos salvos da árvore da empresa. O leitor também pode testar. Use dados fictícios. Fechar o painel encerra o ensaio.
 3. Em horário, escolha Comercial, Financeiro ou Atendimento. Volte e compare sucesso, erro, tempo esgotado e entrega incerta. Só o sucesso simulado permite chegar à transferência.
 4. Fora do horário, escolha lançamentos, preencha os campos de teste e percorra os menus até a pesquisa. Tente também credenciamento. Veja **Variáveis** e a sequência de passos no painel.

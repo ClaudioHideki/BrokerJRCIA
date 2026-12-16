@@ -46,6 +46,33 @@ function client(): ApiClient {
 }
 
 describe('Console JRC', () => {
+  it('só oferece os módulos no painel da empresa após entrar', async () => {
+    const api = client();
+    api.restore = vi.fn(async () => { throw new Error('Sem sessão'); });
+    render(<App client={api} initialEntries={['/automations']} />);
+    const email=await screen.findByLabelText('E-mail');
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByText(/Abrir após entrar|Flow · Bots/)).toBeNull();
+    fireEvent.change(email,{target:{value:'owner@example.test'}});
+    fireEvent.change(screen.getByLabelText('Senha'),{target:{value:'teste-sintetico'}});
+    fireEvent.click(screen.getByRole('button',{name:'Entrar'}));
+    const access=await screen.findByRole('button',{name:'Acessar JRC Matriz'});
+    expect(screen.queryByRole('navigation',{name:'Áreas da empresa'})).toBeNull();
+    fireEvent.click(access);
+    const nav=await screen.findByRole('navigation',{name:'Áreas da empresa'});
+    expect(nav).toBeVisible();
+    expect(nav.querySelector('a[href="/channels"]')).toHaveTextContent('Caixas de entrada');
+    expect(nav.querySelector('a[href="/automations"]')).toHaveTextContent('Flow');
+    expect(nav.querySelector('a[href="/relatorios"]')).toHaveTextContent('Relatórios');
+    fireEvent.click(screen.getByRole('link',{name:'Abrir Flow'}));
+    expect(await screen.findByRole('heading',{name:'Bots'})).toBeVisible();
+  });
+  it('mostra o painel na raiz com sessão válida mesmo sem indicadores',async()=>{
+    render(<App client={client()} initialEntries={['/']} />);
+    expect(await screen.findByRole('heading',{name:'Visão geral'})).toBeVisible();
+    expect(screen.getByRole('navigation',{name:'Áreas da empresa'})).toBeVisible();
+  });
+
   it('opens operational health directly at its console URL without using the API liveness path', async () => {
     const api = client();
     api.request = vi.fn(async () => ({

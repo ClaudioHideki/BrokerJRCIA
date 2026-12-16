@@ -35,7 +35,7 @@ it('requires an explicit selection and consent after showing user, account and a
 });
 it('keeps the public request through the existing login and organization selection', async () => {
   const h = fixture({ anonymous: true }); render(<App client={h.client} initialEntries={[`/embed/authorize?requestId=${id}`]} />);
-  await screen.findByRole('heading', { name: 'Acesse sua console' });
+  await screen.findByRole('heading', { name: 'Entrar no Broker' });
   fireEvent.change(screen.getByLabelText('E-mail'), { target: { value: 'synthetic@example.test' } });
   fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'synthetic-password' } });
   fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));

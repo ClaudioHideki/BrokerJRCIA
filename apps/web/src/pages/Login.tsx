@@ -1,18 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useLocation } from 'react-router';
+import { Link, Navigate } from 'react-router';
 
 import { useSession } from '../auth/SessionProvider.js';
 
 export function LoginPage() {
   const { status, notice, login } = useSession();
-  const location = useLocation();
-  const [landing, setLanding] = useState(/^\/automations(?:\/|$)/.test(location.state?.from ?? '') ? '/automations' : '/channels');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  if (status === 'authenticated') return <Navigate replace to={landing} />;
-  if (status === 'selecting') return <Navigate replace to="/selecionar-organizacao" state={{ landing }} />;
+  if (status === 'authenticated') return <Navigate replace to="/dashboard" />;
+  if (status === 'selecting') return <Navigate replace to="/selecionar-organizacao" />;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -27,13 +25,9 @@ export function LoginPage() {
 
   return (
     <main className="auth-page">
-      <section className="auth-card" aria-labelledby="login-title">
+      <section className="auth-card tenant-login" aria-labelledby="login-title">
         <img src="/brand/logo-jrc-2024.png" alt="JRC PABX" width="131" height="88" />
-        <div>
-          <p className="eyebrow">JRC WhatsApp Broker</p>
-          <h1 id="login-title">Acesse sua console</h1>
-          <p>Acesse os canais, bots e fluxos de atendimento da sua organização.</p>
-        </div>
+        <h1 id="login-title">Entrar no Broker</h1>
         {notice ? (
           <div className="notice notice--error" role="alert">
             {notice.message}
@@ -41,11 +35,6 @@ export function LoginPage() {
           </div>
         ) : null}
         <form onSubmit={(event) => void submit(event)}>
-          <label htmlFor="landing">Abrir após entrar</label>
-          <select id="landing" value={landing} onChange={event => setLanding(event.target.value)}>
-            <option value="/channels">Caixas de entrada</option>
-            <option value="/automations">Flow · Bots e automações</option>
-          </select>
           <label htmlFor="email">E-mail</label>
           <input
             id="email"
@@ -70,7 +59,6 @@ export function LoginPage() {
             {submitting ? 'Entrando…' : 'Entrar'}
           </button>
         </form>
-        <p>Este acesso é para usuários das empresas clientes.</p>
         <Link to="/jrc">Acessar administração JRC</Link>
       </section>
     </main>

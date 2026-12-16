@@ -1,4 +1,4 @@
-import { Navigate, useLocation } from 'react-router';
+import { Navigate } from 'react-router';
 
 import { useSession } from '../auth/SessionProvider.js';
 
@@ -17,8 +17,7 @@ export function OrganizationSelectPage() {
     notice,
     selectOrganization,
   } = useSession();
-  const landing = useLocation().state?.landing === '/automations' ? '/automations' : '/channels';
-  if (status === 'authenticated') return <Navigate replace to={landing} />;
+  if (status === 'authenticated') return <Navigate replace to="/dashboard" />;
   if (status !== 'selecting') return <Navigate replace to="/login" />;
 
   return (

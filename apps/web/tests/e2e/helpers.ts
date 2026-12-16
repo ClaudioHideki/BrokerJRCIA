@@ -12,14 +12,18 @@ export function requiredSyntheticCredential(name: 'JRC_E2E_EMAIL' | 'JRC_E2E_PAS
 
 export async function signIn(page: Page, organizationName = 'JRC E2E Matriz'): Promise<void> {
   await page.goto('/login');
+  await expect(page.getByLabel('Abrir após entrar')).toHaveCount(0);
   await page.getByLabel('E-mail').fill(requiredSyntheticCredential('JRC_E2E_EMAIL'));
   await page.getByLabel('Senha').fill(requiredSyntheticCredential('JRC_E2E_PASSWORD'));
   await page.getByRole('button', { name: 'Entrar' }).click();
   const organization = page.getByRole('listitem').filter({ hasText: organizationName });
   await organization.getByRole('button', { name: `Acessar ${organizationName}` }).click();
+  const areas = page.getByRole('navigation', { name: 'Áreas da empresa' });
+  await expect(areas.getByRole('link', { name: 'Abrir Flow' })).toHaveAttribute('href', '/automations');
+  await areas.getByRole('link', { name: 'Abrir caixas de entrada' }).click();
   await expect(page.getByRole('heading', { name: 'Caixas de entrada' })).toBeVisible();
   // The connection lifecycle scenarios intentionally exercise the preserved
-  // legacy console while /channels is the canonical post-login destination.
+  // legacy console after choosing the inbox in the company dashboard.
   await page.goto('/legacy/conexoes');
   await expect(page.getByRole('heading', { name: 'Conexões' })).toBeVisible();
 }

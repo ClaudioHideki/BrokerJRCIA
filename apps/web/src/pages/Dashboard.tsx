@@ -19,7 +19,7 @@ export function DashboardPage() {
     <section>
       <PageHeading
         title="Visão geral"
-        description="Toda a sua operação WhatsApp, em um só lugar."
+        description="Escolha uma área ou acompanhe os indicadores da empresa."
       >
         <Period days={days} setDays={setDays} />
         <button
@@ -31,6 +31,23 @@ export function DashboardPage() {
           <Icon name="refresh" />
         </button>
       </PageHeading>
+      <nav className="company-areas" aria-label="Áreas da empresa">
+        <Link to="/channels" aria-label="Abrir caixas de entrada">
+          <span className="area-symbol"><Icon name="messages" size={22} /></span>
+          <span><strong>Caixas de entrada</strong><small>Conexões, números e canais</small></span>
+          <Icon name="arrow" size={18} />
+        </Link>
+        <Link to="/automations" aria-label="Abrir Flow">
+          <span className="area-symbol"><Icon name="brain" size={22} /></span>
+          <span><strong>Flow</strong><small>Bots, fluxos e automações</small></span>
+          <Icon name="arrow" size={18} />
+        </Link>
+        <Link to="/relatorios" aria-label="Abrir relatórios">
+          <span className="area-symbol"><Icon name="reports" size={22} /></span>
+          <span><strong>Relatórios</strong><small>Mensagens e indicadores</small></span>
+          <Icon name="arrow" size={18} />
+        </Link>
+      </nav>
       <DataState loading={loading} error={error} refresh={refresh} />
       {data ? (
         <>

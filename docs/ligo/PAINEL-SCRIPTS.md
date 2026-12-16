@@ -61,3 +61,7 @@ Catálogo de referência com 82 entradas de chatbot e 60 de voz. No canvas com c
 3. Conferir número oficial e roteamento por caixa, WhatsApp Flow, respostas correlacionadas, transferência e retorno do JRConversa. Comparar uma jornada representativa ponta a ponta com a origem e verificar histórico e indicadores.
 4. Resolver o gatilho anterior ao bloco 78 na Construtora e os demais caminhos isolados com evidência da versão e da sessão. Não criar uma entrada artificial no atendimento real.
 5. Antes de qualquer migração, registrar a versão testada, a cobertura por cliente e os desvios aceitos. Nenhuma migração foi liberada por esta alteração.
+
+## Entrada pelo painel da empresa · 16/12/2026
+
+O login do cliente pede apenas e-mail e senha. Depois da seleção da organização o destino é /dashboard. Os três atalhos levam a /channels, /automations e /relatorios. Os atalhos ficam disponíveis mesmo se a consulta dos indicadores falhar. Com sessão válida os links diretos continuam abrindo o módulo. O acesso administrativo permanece separado em /jrc. Validar com App.test.tsx, OrganizationSelect.test.tsx, SessionProvider.test.tsx e AuthorizePage.test.tsx.

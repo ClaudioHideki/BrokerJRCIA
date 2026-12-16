@@ -217,3 +217,5 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 
 - [x] Flow por empresa com atalhos no cartão, filtro de disponibilidade, origem HTTPS no painel e pesquisa local. Ver docs/ligo/PAINEL-SCRIPTS.md.
 - [ ] Homologar jornadas por empresa, respostas externas e a entrada anterior ao bloco 78.
+
+- [x] Escolher Caixas, Flow ou Relatórios no painel da empresa após autenticação. Preservar links diretos com sessão válida.

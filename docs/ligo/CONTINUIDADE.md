@@ -376,3 +376,7 @@ Ver [evidências, testes e limites](EXECUCAO-GRUPOS.md). Foram 40 testes focados
 ## Portal de bots por empresa
 
 Ver [Painel, atalhos e homologação](PAINEL-SCRIPTS.md). Indicadores usam famílias carregadas. Nova pesquisa local por menu, atalhos de scripts e APIs, prévia separada de integração real. Pendente validar contratos por cliente e o disparo de entrada de #78.
+
+## Entrada pelo painel da empresa · 16/12/2026
+
+O login do cliente pede apenas e-mail e senha. Depois da seleção da organização o destino é /dashboard. Os três atalhos levam a /channels, /automations e /relatorios. Os atalhos ficam disponíveis mesmo se a consulta dos indicadores falhar. Com sessão válida os links diretos continuam abrindo o módulo. O acesso administrativo permanece separado em /jrc. Validar com App.test.tsx, OrganizationSelect.test.tsx, SessionProvider.test.tsx e AuthorizePage.test.tsx.
