@@ -18,3 +18,11 @@
 .jrc-trial .trial-entry {display:grid;gap:4px;font-weight:600}
 .jrc-trial .trial-entry select {width:100%;min-width:0;text-overflow:ellipsis}
 .jrc-trial .trial-entry+small {display:block;margin:6px 0;color:#775213}
+
+.jrc-trial .trial-entry+.trial-entry,.jrc-trial small+.trial-entry {margin-top:10px}
+.jrc-trial .trial-entry {grid-template-columns:minmax(0,1fr)}
+.jrc-studio .jrc-trial .trial-shortcut {font-weight:600;color:#075f5a;background:#e1f5f2;white-space:normal;text-align:left}
+.jrc-studio .trial-stop,.jrc-studio .trial-warning {display:block;color:#804411;background:#fff2dc;padding:7px 10px;border-radius:8px;margin-top:5px;font-weight:500}
+.jrc-studio .trial-stop strong {padding-top:0}
+.jrc-studio .trial-fields summary {cursor:pointer;padding:8px 0;color:#075f5a;font-weight:600}
+.jrc-studio .trial-fields input[type=checkbox] {width:auto;margin-right:5px}

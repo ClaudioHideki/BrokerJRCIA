@@ -14,6 +14,11 @@ const messages={
 };
 export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>void;client?:ApiClient|undefined}){
  const [point,choose]=useState('');
+ const [agentsOnline,setAgentsOnline]=useState<boolean>();
+ const checkAgents=branches.some(({item})=>item.draft.graph.nodes.some(n=>{
+  const rule=readRule(n.data);
+  return rule?.op==='handoff'&&rule.checkOnline;
+ }));
  const entries=branches.map(({item})=>{
   const {nodes,edges}=item.draft.graph;
   const next=(id:string)=>nodes.find(n=>n.id===edges.find(e=>e.source===id&&e.port==='next')?.target);
@@ -23,7 +28,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
    const post=ctx&&readRule(ctx.data)?.op==='context'?next(ctx.id):undefined;
    const api=post&&readRule(post.data);
    const title=api?.op==='post'?'API '+api.service+' · '+node.label:node.label;
-   return {nodeId:node.id,key:JSON.stringify([item.id,node.id]),title:(i+1)+' · '+title};
+   return {nodeId:node.id,shortcut:node.data.previewEntry===true?node.label:'',key:JSON.stringify([item.id,node.id]),title:(i+1)+' · '+title};
   })};
  });
  const selected=entries.find(e=>e.options.some(o=>o.key===point));
@@ -43,7 +48,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
  const [remote,setRemote]=useState<{key:string;value:GroupResult|null}>();
  const [attempt,retry]=useState(0);
  const path='/v1/automations/'+branches[0]!.item.id+'/grouped-preview';
- const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome,start,idleMinutes,localTime});
+ const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome,start,idleMinutes,localTime,agentsOnline});
  const key=attempt+'-'+body;
  useEffect(()=>{
   if(!client)return;
@@ -54,7 +59,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
   return ()=>controller.abort();
  },[client,path,body,key]);
  const result=client?(remote?.key===key?remote.value:undefined):
-  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome,idleMinutes,localTime,...(selected&&nodeId?{start:[entryId(selected.item)??'',nodeId] as [string,string]}:{})});
+  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome,idleMinutes,localTime,agentsOnline,...(selected&&nodeId?{start:[entryId(selected.item)??'',nodeId] as [string,string]}:{})});
  if(!result)return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
   <h3>Simular conversa</h3>
@@ -65,6 +70,11 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
  const last=result.trace.at(-1);
  function reset(){idle(undefined);respond([]);type('');scrollBack(false)}
  function reply(value:string){if(value.trim()){idle(undefined);respond([...answers,value.trim()]);type('')}}
+ const active=branches.find(({item})=>entryId(item)===last?.root)?.item;
+ const diagnostic=result.diagnostic;
+ const hint=diagnostic==='empty'?'Este diagrama tem apenas o início.':
+  diagnostic==='detached'?'Início sem conexão. Os outros blocos não formam uma sequência.':'';
+ const retryLabel=diagnostic==='email'?'E-mail inválido':diagnostic==='phone'?'Telefone inválido':'Opção inválida';
  const lines=result.trace.filter(e=>e.text||e.detail);
  return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
@@ -78,7 +88,17 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
     </optgroup>)}
    </select>
   </label>
-  {start&&<small>Trecho isolado · começa sem variáveis anteriores. Para testar uma API, escolha a opção marcada com API A ou B.</small>}
+  {entries.flatMap(e=>e.options.filter(o=>o.shortcut).map(o=>
+   <button key={o.key} type="button" className="trial-shortcut" aria-pressed={o.key===point}
+    onClick={()=>{choose(point===o.key?'':o.key);reset()}}>{point===o.key?'↩ Voltar ao início':'▶ Testar trecho · '+o.shortcut}</button>))}
+  {start&&<small>Trecho isolado · começa sem variáveis anteriores. Não altera a entrada do bot.</small>}
+  {checkAgents&&<label className="trial-entry">Disponibilidade da equipe
+   <select aria-label="Disponibilidade da equipe" value={agentsOnline===false?'offline':'online'}
+    onChange={e=>{setAgentsOnline(e.target.value==='online');reset()}}>
+    <option value="online">Com atendentes</option>
+    <option value="offline">Sem atendentes</option>
+   </select>
+  </label>}
   <div className="trial-settings">
    <select aria-label="Horário" value={mode} onChange={e=>{setMode(e.target.value);reset()}}>
     <option value="on">Em horário</option><option value="off">Fora do horário</option>
@@ -110,7 +130,8 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
   <div className="trial-chat" aria-live="polite">
    {(back?lines:lines.slice(-2)).map((e,i)=><div key={i}>{e.text&&<p>{e.text}</p>}{e.detail&&<b>{e.detail}</b>}</div>)}
    {result.provisional&&<small>Ordem das opções pendente de confirmação.</small>}
-   <strong>{result.attempts?'Opção inválida · restam '+(3-result.attempts):messages[result.status]}</strong>
+   {hint?<div className="trial-stop" role="status"><strong>{active?.name}</strong>{hint}</div>:
+    <strong>{result.attempts?retryLabel+' · restam '+(3-result.attempts):messages[result.status]}</strong>}
   </div>
   {result.status==='waiting'&&<>
    {result.choices.map((choice,i)=><button key={i} type="button" onClick={()=>reply(String(i+1))}>{i+1} · {choice}</button>)}
@@ -156,6 +177,22 @@ export function TrialFields({node,change}:{node:FlowNode;change:(data:FlowNode['
   change(native&&'variable' in script?{...node.data,variable:script.variable,scriptV1:script}:{...node.data,trial:script});
  };
  return <div className="trial-fields">{mode}
+  {r.op==='handoff'&&r.offline&&<>
+   <strong>Atendimento humano</strong>
+   <label><input type="checkbox" checked={!!r.checkOnline} onChange={e=>set({checkOnline:e.target.checked})}/> Checar se há atendentes online</label>
+   <p>{r.checkOnline?'Sem atendentes, seguir para o bloco de escape.':'A transferência não consulta a disponibilidade.'}</p>
+  </>}
+  {r.op==='form'&&<>
+   <strong>Formulário · {r.fields.length} perguntas</strong>
+   {r.fields.map((field,i)=><details key={i}>
+    <summary>{i+1} · {field.prompt}</summary>
+    <ValueField label="Pergunta" value={field.prompt} commit={prompt=>set({fields:r.fields.map((f,j)=>i===j?{...f,prompt}:f)})}/>
+    <p>Salvar em <b>{field.variable}</b></p>
+    <p>{field.format==='text'?'Qualquer texto':(field.format==='email'?'E-mail':'Telefone')+' · até 3 tentativas'}</p>
+    {field.invalid&&<small>Após três erros, seguir para o bloco de escape.</small>}
+   </details>)}
+  </>}
+  {r.op==='capture'&&r.format&&<p>Validação · {r.format==='text'?'Qualquer texto':r.format==='email'?'E-mail':'Telefone'} · 3 tentativas</p>}
   {native&&r.op==='context'&&<ValueField variable label="Variável de saída" value={r.variable} commit={variable=>set({variable})}/>}
   {r.op==='post'?<p>POST · Serviço {r.service} · corpo em {r.variable}. Resposta simulada.</p>
    :r.op==='context'?<p>Gerar {r.variable} com as variáveis destino e contact. No ensaio, o contato é fictício.</p>

@@ -49,3 +49,24 @@ A aba Comportamento da origem mostrou entradas por palavras-chave que não são 
 - Em **Escala semanal**, selecione dia e hora local. A API recebe `localTime` com dia ISO 1 a 7 e minuto desde meia-noite. A abertura é inclusiva e o fechamento exclusivo. A interface continua aceitando o modo manual. O calendário consultado não listava folgas.
 - **Inatividade** envia `idleMinutes` para observar o último ponto de espera. As mensagens são representativas. A prévia não agenda jobs, não mantém relógio de sessão nem cria histórico.
 - As rotas globais levaram a duas APIs adicionais. Cinco das seis agora são alcançadas em ensaios desde o início com respostas ou gatilhos. O sexto acesso permanece por teste isolado. A origem de entrada desse trecho e o uso real dos serviços seguem pendentes.
+
+
+## 16/12/2026 · Condição de atendimento e formulário
+
+A conferência usou a versão publicada da Construtora no editor autorizado, sem salvar ou testar o bot na origem. A visualização inicial do corretor mostrava oito cartões. Após enquadrar o mapa, o editor mostrou 24 cartões e 23 conexões. Os painéis de propriedades revelaram destinos de escape que não aparecem entre as conexões comuns.
+
+| Evidência | Comportamento no LAB |
+|---|---|
+| O início do grupo já tem destino | Mantida a sequência que chega ao primeiro POST do grupo |
+| A primeira pergunta do segundo trecho não tem seta de entrada | Atalho de teste isolado. Nenhum salto acrescentado ao fluxo principal |
+| Nome, e-mail e telefone levam à comparação de horário | Na igualdade com verdadeiro, segue para a fila, montagem do JSON, sexto POST e humano imediato. Fora do horário, pergunta a motivação |
+| Dois humanos com o mesmo escape e estados diferentes da verificação de disponibilidade | Apenas o imediato consulta a opção de disponibilidade. A simulação sem atendentes usa o formulário após sucesso do POST |
+| Formulário com três campos | Nome livre, e-mail e telefone validados. Após três erros no e-mail ou telefone, a pesquisa recebe o controle. Resposta válida segue para e-mail simulado, mensagem e pesquisa |
+| Vista289 com sete cartões e nenhuma conexão | Aviso de início desconectado. Condição sem comparações, mensagem final vazia e dois direcionadores sem destino nem último checkpoint |
+| Gate Residence com apenas um cartão | Aviso de grupo contendo somente o início |
+
+A API de prévia aceita o booleano opcional `agentsOnline` e considera a equipe disponível se o campo não vier. O grafo salvo determina se o nó deve consultar essa opção e qual destino pode receber a conversa. A validação local usa e-mail do Zod e telefone de 10 a 15 dígitos com pontuação usual. Os limites exatos do validador telefônico da origem não foram comprovados. Os blocos de texto com último checkpoint habilitado ficam em limite de tentativas se o trecho isolado não tiver checkpoint anterior. O formulário tem saída explícita para pesquisa.
+
+A resposta inclui o diagnóstico de grupo vazio ou de início desconectado e erros de validação por campo. O replay interrompe a transferência em resultado HTTP incerto, falha ou timeout. A disponibilidade, o formulário, o e-mail e a pesquisa fazem parte do ensaio do rascunho. Não há consulta a presença real ou comunicação externa.
+
+O início alternativo ainda exige a confirmação da regra que o invoca. Antes de publicação, obter o evento de entrada ou uma versão autorizada que o vincule. Para as duas reservas é preciso definir a jornada pretendida. Preservar os diagramas sem gerar decisões comerciais artificiais.

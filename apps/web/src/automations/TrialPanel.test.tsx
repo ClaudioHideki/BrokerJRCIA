@@ -63,3 +63,22 @@ it('offers only the saved shortcuts and simulates an idle session without a time
  fireEvent.change(view.getByLabelText('Rota de fuga'),{target:{value:'Sair'}});
  expect(view.getByText('Conversa concluída')).toBeVisible();
 });
+
+
+it('displays a detached entry and allows exercising unavailable agents from that entry',()=>{
+ const graph={nodes:[
+  {id:'s',type:'start',label:'Início',data:{trial:{op:'blocked'}}},
+  {id:'h',label:'Atender',data:{trial:{op:'handoff',checkOnline:true,offline:['s','f']}}},
+  {id:'f',label:'Formulário',data:{trial:{op:'form',fields:[{variable:'email',format:'email',prompt:'Seu e-mail'}]}}}
+ ],edges:[]};
+ const branches=[{item:{id:'bot',name:'Teste',draft:{graph}},depth:0}] as unknown as Branch[];
+ const view=render(<TrialPanel branches={branches} close={vi.fn()}/>);
+ expect(view.getByText(/Início sem conexão/)).toBeVisible();
+ const choice=view.getByRole('option',{name:/Atender/}) as HTMLOptionElement;
+ fireEvent.change(view.getByLabelText('Começar por'),{target:{value:choice.value}});
+ fireEvent.change(view.getByLabelText('Disponibilidade da equipe'),{target:{value:'offline'}});
+ expect(view.getByText('Seu e-mail')).toBeVisible();
+ fireEvent.change(view.getByLabelText('Resposta de teste'),{target:{value:'x'}});
+ fireEvent.click(view.getByText('Responder'));
+ expect(view.getByText(/E-mail inválido/)).toBeVisible();
+});

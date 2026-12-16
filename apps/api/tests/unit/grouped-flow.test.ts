@@ -102,3 +102,57 @@ it('handles saved shortcuts before a menu, weekly windows and idle boundaries on
  }
  expect(GroupedInputSchema.safeParse({...input,localTime:{day:1,minute:1440}}).success).toBe(false);
 });
+
+
+it('requires the configured agent check before falling back to the saved questionnaire',async()=>{
+ const copy=structuredClone(row);
+ const graph=copy.draftGraph;
+ const handoff=graph.nodes[4]!;
+ handoff.data.trial={op:'handoff',checkOnline:true,offline:['n0','questions']};
+ const fields=[
+  {prompt:'Nome',variable:'nome',format:'text'},
+  {prompt:'E-mail',variable:'email',format:'email',invalid:['n0','survey']},
+  {prompt:'Telefone',variable:'telefone',format:'phone',invalid:['n0','survey']}
+ ];
+ graph.nodes.push({...handoff,id:'questions',label:'Formulário',data:{trial:{op:'form',fields}}},
+  {...handoff,id:'survey',label:'Pesquisa',data:{trial:{op:'end'}}});
+ graph.edges.push({...graph.edges[0]!,id:'exit',source:'questions',target:'survey'});
+ const run=(answers:string[],agentsOnline=false,outcome='ok')=>previewGroupedDraft('tenant',id,GroupedInputSchema.parse({...input,agentsOnline,answers,outcome}),[copy]);
+ expect((await run([],true)).status).toBe('handoff');
+ expect((await run([],false,'unknown')).status).toBe('unknown');
+ expect((await run([])).trace.at(-1)?.text).toBe('Nome');
+ const retry=await run(['Teste','bad']);
+ expect(retry).toMatchObject({status:'waiting',attempts:1,vars:{nome:'Teste'}});
+ expect(retry.vars.email).toBeUndefined();
+ for(const answers of [['Teste','bad','bad','bad'],['Teste','lab@example.test','x','x','x']]){
+  const result=await run(answers);
+  expect(result.status).toBe('end');
+  expect(result.trace.at(-1)?.id).toBe('survey');
+  expect(result.vars.telefone).toBeUndefined();
+ }
+ const ok=await run(['Teste','lab@example.test','(11) 00000-0000']);
+ expect(ok.vars).toMatchObject({nome:'Teste',email:'lab@example.test',telefone:'(11) 00000-0000'});
+ expect(ok.requests).toHaveLength(1);
+ handoff.data.trial={op:'handoff',checkOnline:false,offline:['n0','questions']};
+ expect((await run([])).status).toBe('handoff');
+ handoff.data.trial={op:'handoff',checkOnline:true,offline:['foreign','questions']};
+ expect((await run([])).status).toBe('blocked');
+});
+it('distinguishes an empty start from a group with detached nodes and will not infer an edge',async()=>{
+ const copy=structuredClone(row);
+ const graph=copy.draftGraph;
+ graph.edges=[];
+ graph.nodes[0]!.data.trial={op:'blocked'};
+ const run=()=>previewGroupedDraft('tenant',id,GroupedInputSchema.parse(input),[copy]);
+ expect(await run()).toMatchObject({status:'blocked',diagnostic:'detached',requests:[]});
+ graph.nodes.splice(1);
+ expect(await run()).toMatchObject({status:'blocked',diagnostic:'empty'});
+});
+it('validates an isolated contact field before applying the next rule',async()=>{
+ const copy=structuredClone(row);
+ const first=copy.draftGraph.nodes[0]!;
+ first.data.trial={op:'capture',variable:'email',format:'email'};
+ const run=(answers:string[])=>previewGroupedDraft('tenant',id,GroupedInputSchema.parse({...input,answers}),[copy]);
+ expect((await run(['bad','bad','bad'])).status).toBe('invalid');
+ expect((await run(['bad','lab@example.test'])).status).toBe('handoff');
+});

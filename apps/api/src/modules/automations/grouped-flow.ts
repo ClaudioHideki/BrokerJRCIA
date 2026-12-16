@@ -9,7 +9,7 @@ import {AutomationHttpError} from '../automation-integrations/safe-http.js';
 export const GroupedInputSchema=z.strictObject({
  diagrams:z.array(z.strictObject({id:z.uuid(),revision:z.number().int().positive()})).min(1).max(32)
   .refine(items=>new Set(items.map(i=>i.id)).size===items.length),
- localTime:PreviewTimeSchema.optional(),idleMinutes:z.int().min(0).max(1440).optional(),
+ agentsOnline:z.boolean().optional(),localTime:PreviewTimeSchema.optional(),idleMinutes:z.int().min(0).max(1440).optional(),
  start:z.strictObject({diagramId:z.uuid(),nodeId:z.string().min(1).max(250)}).optional(),
  answers:z.array(z.string().trim().min(1).max(100)).max(80),
  hours:z.boolean(),outcome:z.enum(['ok','error','timeout','unknown'])
@@ -84,7 +84,7 @@ export async function previewGroupedDraft(org:string,id:string,input:GroupedInpu
   if(!sheet||sheet.nodes.filter(node=>node.id===nodeId).length!==1)throw new AutomationError('AUTOMATION_PREVIEW_INVALID');
   start=[sheet.root,nodeId];
  }
- const runner=walkGroupedDraft(sheets,input.answers,{hours:input.hours,localTime:input.localTime,idleMinutes:input.idleMinutes,...(start?{start}:{})});
+ const runner=walkGroupedDraft(sheets,input.answers,{hours:input.hours,agentsOnline:input.agentsOnline,localTime:input.localTime,idleMinutes:input.idleMinutes,...(start?{start}:{})});
  const requests=[];
  let step=runner.next();
  while(!step.done){

@@ -5778,6 +5778,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "agentsOnline": {
+                    "type": "boolean"
+                  },
                   "answers": {
                     "items": {
                       "maxLength": 100,

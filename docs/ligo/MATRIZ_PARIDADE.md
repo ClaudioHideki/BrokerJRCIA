@@ -271,3 +271,15 @@ Cada linha mede um cenário. A presença de um candidato não confirma equivalê
 ## 16/12 · [Prévia no servidor e motor nativo](EXECUCAO-GRUPOS.md)
 
 TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta as três regras de script e o worker HTTP v2 valida o perfil de encaminhamento. Conferidas as 176 saídas. Pendem ligações ausentes na origem e homologação do atendimento externo.
+
+
+### 16/12 · Atendimento humano e reservas
+
+| Função | Evidência e estado |
+|---|---|
+| Entrada de atendimento imediato | Sequência e condição confirmadas. Gatilho de origem não localizado. Teste a partir da primeira pergunta |
+| Presença do atendente | Dois painéis verificados. Desvio condicional em prévia, presença real pendente |
+| Formulário | Três perguntas, validação e escape para pesquisa. Limites de formato e atendimento externo pendentes |
+| Grupos de reserva | Dois inícios sem continuação confirmados. O editor alerta e o servidor não avança |
+
+Não somar estas verificações a uma contagem de tipos inteiramente implementados. [Detalhes](EXECUCAO-GRUPOS.md).

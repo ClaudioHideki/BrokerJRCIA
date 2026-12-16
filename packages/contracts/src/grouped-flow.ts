@@ -22,9 +22,18 @@ export function runFlowScript(script:z.infer<typeof FlowScriptSchema>,last:strin
 }
 export type GroupPost={nodeId:string;service:'A'|'B';destination:string;contact:string};
 export type GroupOutcome='ok'|'error'|'timeout'|'unknown';
+const fieldFormat=z.enum(['text','email','phone']);
+const question=z.strictObject({prompt:label,variable:name,format:fieldFormat,invalid:address.optional()});
+function accepts(format:z.infer<typeof fieldFormat>,value:string){
+ if(format==='email')return z.email().safeParse(value).success;
+ if(format==='phone')return /^\+?[\d\s().-]+$/.test(value)&&/^\d{10,15}$/.test(value.replace(/\D/g,''));
+ return value.length>0;
+}
 const rule=z.discriminatedUnion('op',[
- z.object({op:z.enum(['next','end','group','handoff','email','media','blocked'])}),
- z.object({op:z.literal('capture'),variable:name}),
+ z.object({op:z.enum(['next','end','group','email','media','blocked'])}),
+ z.object({op:z.literal('handoff'),checkOnline:z.boolean().optional(),offline:address.optional()}),
+ z.object({op:z.literal('form'),fields:z.array(question).min(1).max(16).refine(fields=>new Set(fields.map(f=>f.variable)).size===fields.length)}),
+ z.object({op:z.literal('capture'),variable:name,format:fieldFormat.optional()}),
  ...scripts,
  z.object({op:z.literal('post'),variable:name,service:z.enum(['A','B'])}),
  z.object({op:z.literal('jump'),to:address}),
@@ -61,10 +70,11 @@ export const FlowBehaviorSchema=z.strictObject({
   &&b.idle.every((v,i)=>v.minute<b.expire&&v.minute>(b.idle[i-1]?.minute??0));
 });
 export const PreviewTimeSchema=z.strictObject({day:z.int().min(1).max(7),minute:z.int().min(0).max(1439)});
-type Options={localTime?:z.infer<typeof PreviewTimeSchema>|undefined;idleMinutes?:number|undefined;start?:[string,string];hours?:boolean;outcome?:'ok'|'error'|'timeout'|'unknown'};
+type Options={agentsOnline?:boolean|undefined;localTime?:z.infer<typeof PreviewTimeSchema>|undefined;idleMinutes?:number|undefined;start?:[string,string];hours?:boolean;outcome?:'ok'|'error'|'timeout'|'unknown'};
 const menu=z.array(z.object({label})).min(1).max(50);
 type Status='expired'|'waiting'|'blocked'|'invalid'|'handoff'|'end'|'limit'|'error'|'timeout'|'unknown';
-export type GroupResult={status:Status;trace:{root:string;id:string;title:string;text:string;detail:string}[];vars:Record<string,string>;choices:string[];attempts:number;provisional:boolean};
+type Diagnostic='detached'|'empty'|'email'|'phone'|'text';
+export type GroupResult={diagnostic?:Diagnostic;status:Status;trace:{root:string;id:string;title:string;text:string;detail:string}[];vars:Record<string,string>;choices:string[];attempts:number;provisional:boolean};
 export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Options={}):Generator<GroupPost,GroupResult,GroupOutcome>{
  const vars:Record<string,string>=Object.create(null);
  const trace:{root:string;id:string;title:string;text:string;detail:string}[]=[];
@@ -74,14 +84,14 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
  const behavior=FlowBehaviorSchema.safeParse(config).data;
  const time=options.localTime;
  const hours=time&&behavior?behavior.week.some(w=>w.day===time.day&&w.open<=time.minute&&time.minute<w.close):options.hours??true;
- const stop=(status:Status,choices:string[]=[],attempts=0)=>{
+ const stop=(status:Status,choices:string[]=[],attempts=0,diagnostic?:Diagnostic)=>{
   if(status==='waiting'&&behavior&&options.idleMinutes){
    for(const rule of behavior.idle)if(rule.minute<=options.idleMinutes){
     trace.push({root,id,title:'Inatividade',text:rule.message,detail:rule.minute+' min'});
    }
    if(options.idleMinutes>=behavior.expire){status='expired';choices=[];attempts=0}
   }
-  return {status,trace,vars,choices,attempts,provisional};
+  return {status,trace,vars,choices,attempts,provisional,...(diagnostic&&status!=='expired'?{diagnostic}:{})};
  };
  if(config!==undefined&&!behavior)return stop('blocked');
  // A message shortcut keeps the current question open. A jump consumes the answer exactly once.
@@ -148,12 +158,38 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
     }
     break;
    }
-   case 'capture':{
-    const raw=answer();
-    if(raw===null)continue walk;
-    const input=raw?.slice(0,100);
-    if(!input)return stop('waiting');
-    vars[r.variable]=last=input;event.detail=input;break;
+   case 'handoff':{
+    if(!r.checkOnline||options.agentsOnline!==false)return stop('handoff');
+    event.detail='Nenhum atendente online';
+    if(!r.offline)return stop('blocked');
+    [root,id]=r.offline;
+    continue;
+   }
+   case 'form':case 'capture':{
+    const fields=r.op==='form'?r.fields:[{variable:r.variable,prompt:text,format:r.format??'text',invalid:undefined}];
+    for(const [position,field] of fields.entries()){
+     const current=position===0?event:{...event,detail:''};
+     if(position>0)trace.push(current);
+     current.text=field.prompt;
+     for(let attempt=0;attempt<3;attempt++){
+      const raw=answer();
+      if(raw===null)continue walk;
+      if(!raw)return stop('waiting',[],attempt,attempt?field.format:undefined);
+      const value=raw.slice(0,100);
+      if(accepts(field.format,value)){
+       vars[field.variable]=last=value;
+       current.detail=value;
+       break;
+      }
+      if(attempt===2){
+       current.detail='Limite de tentativas atingido';
+       if(!field.invalid)return stop('invalid');
+       [root,id]=field.invalid;
+       continue walk;
+      }
+     }
+    }
+    break;
    }
    case 'set':case 'translate':case 'context':{
     const value=runFlowScript(r,last,vars.destino??'','LAB');
@@ -170,7 +206,10 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
    }
    case 'media':event.detail='Mídia omitida';break;
    case 'email':event.detail='E-mail simulado';break;
-   case 'handoff':case 'end':case 'blocked':return stop(r.op);
+   case 'blocked':
+    if(root===id&&!edges.length)return stop('blocked',[],0,sheet.nodes.length===1?'empty':'detached');
+    return stop('blocked');
+   case 'end':return stop('end');
   }
   const links=edges.filter(e=>e.port===port);
   if(links.length!==1)return stop('blocked');

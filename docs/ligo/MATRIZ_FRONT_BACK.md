@@ -265,3 +265,11 @@ Cada linha é um recorte. TESTADO significa evidência do cenário local indicad
 ## 16/12 · [Prévia no servidor e motor nativo](EXECUCAO-GRUPOS.md)
 
 TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta as três regras de script e o worker HTTP v2 valida o perfil de encaminhamento. Conferidas as 176 saídas. Pendem ligações ausentes na origem e homologação do atendimento externo.
+
+
+### 16/12 · Corretor e reservas
+
+| Tela | React | API e serviço | Persistência e worker | Teste e estado |
+|---|---|---|---|---|
+| Humano e formulário | TrialPanel e TrialFields | POST grouped-preview, previewGroupedDraft e walkGroupedDraft | Regras no rascunho da empresa. Sem tarefa externa | grouped-flow.test.ts e TrialPanel.test.tsx. Simulado |
+| Diagrama sem saída | DiagramStudio e TrialPanel | Diagnósticos empty e detached no mesmo interpretador | Leitura do grafo salvo. Sem avanço automático | Dois grupos verificados, jornada de negócio pendente |

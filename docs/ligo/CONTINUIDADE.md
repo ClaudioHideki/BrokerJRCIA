@@ -356,3 +356,14 @@ O seletor **Começar por** permite exercitar cada uma das seis sequências de AP
 ### 16/12/2026 · Regras globais da Construtora
 
 Conferidas oito regras de palavras-chave com 13 frases, três avisos de inatividade, duração da sessão e grade semanal. Cinco regras levam a blocos. Três exibem mensagens adaptadas para o LAB. O simulador atende cinco das seis sequências de POST desde a conversa e a sexta a partir do bloco de destino. O comportamento é do rascunho, sem agendamento ou envio. A matriz privada tem 186 ensaios, incluindo 42 verificações da escala semanal. Build e 36 testes focados passaram. Confirmar os resultados na imagem da VM. Ver [regras globais](EXECUCAO-GRUPOS.md).
+
+
+### 16/12/2026 · Conferência do corretor e das reservas
+
+- [x] Conferir na origem os 24 blocos e 23 ligações do grupo do corretor. Confirmada a sequência das três perguntas e a condição para o sexto POST.
+- [x] Distinguir no painel o humano que verifica atendentes e o que segue direto. Implementar o formulário de indisponibilidade e a saída para pesquisa.
+- [x] Confirmar as reservas sem continuidade em versão publicada e manter a interrupção explícita no LAB.
+- [ ] Identificar o evento anterior à primeira pergunta do trecho alternativo. Não há seta de entrada ou gatilho observado para ela. Cinco POSTs seguem alcançáveis pelo início ou por gatilhos.
+- [ ] Obter as regras faltantes de reserva antes de ligar os grupos. Nenhum encaminhamento externo foi habilitado.
+
+Ver [evidências, testes e limites](EXECUCAO-GRUPOS.md). Foram 40 testes focados e 202 casos privados locais, com os 35 scripts, seis contratos, 185 ligações e duas verificações adicionais de grupos incompletos.

@@ -130,7 +130,9 @@ export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:
    <h3>Diagramas</h3><p>{total} blocos em {s.branches.length} diagramas</p>
    {s.branches.map(({item,depth})=><Link key={item.id} aria-current={item.id===s.item.id?'page':undefined}
     style={{paddingLeft:12+Math.min(depth,4)*12}} onClick={()=>open('')} to={pathTo(s,item)}>
-    <span>{depth?'↳ '+item.name:'Principal'}</span><b>{item.draft.graph.nodes.length}</b></Link>)}
+    <span>{depth?'↳ '+item.name:'Principal'}
+     {depth>0&&!item.draft.graph.edges.length&&<small className="trial-warning">{item.draft.graph.nodes.length===1?'Somente início':'Sem conexões'}</small>}
+    </span><b>{item.draft.graph.nodes.length}</b></Link>)}
   </aside>}
   {panel==='find'&&<aside className="jrc-list">
    <button type="button" className="jrc-x" aria-label="Fechar busca" onClick={()=>open('')}>×</button>
