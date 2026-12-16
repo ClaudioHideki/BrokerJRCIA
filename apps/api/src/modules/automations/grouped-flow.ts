@@ -9,6 +9,7 @@ import {AutomationHttpError} from '../automation-integrations/safe-http.js';
 export const GroupedInputSchema=z.strictObject({
  diagrams:z.array(z.strictObject({id:z.uuid(),revision:z.number().int().positive()})).min(1).max(32)
   .refine(items=>new Set(items.map(i=>i.id)).size===items.length),
+ start:z.strictObject({diagramId:z.uuid(),nodeId:z.string().min(1).max(250)}).optional(),
  answers:z.array(z.string().trim().min(1).max(100)).max(80),
  hours:z.boolean(),outcome:z.enum(['ok','error','timeout','unknown'])
 });
@@ -75,7 +76,14 @@ export async function previewGroupedDraft(org:string,id:string,input:GroupedInpu
   }
  }
  if(linked.size!==sheets.length||byRoot.size!==linked.size)throw new AutomationError('AUTOMATION_PREVIEW_INVALID');
- const runner=walkGroupedDraft(sheets,input.answers,{hours:input.hours});
+ let start:[string,string]|undefined;
+ if(input.start){
+  const {diagramId,nodeId}=input.start;
+  const sheet=sheets[rows.findIndex(r=>r.id===diagramId)];
+  if(!sheet||sheet.nodes.filter(node=>node.id===nodeId).length!==1)throw new AutomationError('AUTOMATION_PREVIEW_INVALID');
+  start=[sheet.root,nodeId];
+ }
+ const runner=walkGroupedDraft(sheets,input.answers,{hours:input.hours,...(start?{start}:{})});
  const requests=[];
  let step=runner.next();
  while(!step.done){

@@ -13,6 +13,22 @@ const messages={
  invalid:'Limite de três tentativas atingido.',error:'Falha simulada. Transferência suspensa.'
 };
 export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>void;client?:ApiClient|undefined}){
+ const [point,choose]=useState('');
+ const entries=branches.map(({item})=>{
+  const {nodes,edges}=item.draft.graph;
+  const next=(id:string)=>nodes.find(n=>n.id===edges.find(e=>e.source===id&&e.port==='next')?.target);
+  return {item,options:nodes.map((node,i)=>{
+   const rule=readRule(node.data);
+   const ctx=rule?.op==='set'&&rule.variable==='destino'?next(node.id):undefined;
+   const post=ctx&&readRule(ctx.data)?.op==='context'?next(ctx.id):undefined;
+   const api=post&&readRule(post.data);
+   const title=api?.op==='post'?'API '+api.service+' · '+node.label:node.label;
+   return {nodeId:node.id,key:JSON.stringify([item.id,node.id]),title:(i+1)+' · '+title};
+  })};
+ });
+ const selected=entries.find(e=>e.options.some(o=>o.key===point));
+ const nodeId=selected?.options.find(o=>o.key===point)?.nodeId;
+ const start=selected&&nodeId?{diagramId:selected.item.id,nodeId}:undefined;
  const [answers,respond]=useState<string[]>([]);
  const [hours,setHours]=useState(true);
  const [outcome,setOutcome]=useState<'ok'|'error'|'timeout'|'unknown'>('ok');
@@ -21,7 +37,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
  const [remote,setRemote]=useState<{key:string;value:GroupResult|null}>();
  const [attempt,retry]=useState(0);
  const path='/v1/automations/'+branches[0]!.item.id+'/grouped-preview';
- const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome});
+ const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome,start});
  const key=attempt+'-'+body;
  useEffect(()=>{
   if(!client)return;
@@ -32,7 +48,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
   return ()=>controller.abort();
  },[client,path,body,key]);
  const result=client?(remote?.key===key?remote.value:undefined):
-  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome});
+  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome,...(selected&&nodeId?{start:[entryId(selected.item)??'',nodeId] as [string,string]}:{})});
  if(!result)return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
   <h3>Simular conversa</h3>
@@ -48,6 +64,15 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
   <h3>Simular conversa</h3>
   <p>{client?'Servidor JRC · HTTP simulado':'Ensaio local'} · sem envios. Use dados fictícios.</p>
+  <label className="trial-entry">Começar por
+   <select aria-label="Começar por" value={point} onChange={e=>{choose(e.target.value);reset()}}>
+    <option value="">Início da conversa</option>
+    {entries.map(({item,options})=><optgroup key={item.id} label={item.name}>
+     {options.map(o=><option key={o.key} value={o.key}>{o.title}</option>)}
+    </optgroup>)}
+   </select>
+  </label>
+  {start&&<small>Trecho isolado · começa sem variáveis anteriores. Para testar uma API, escolha a opção marcada com API A ou B.</small>}
   <div className="trial-settings">
    <select aria-label="Horário" value={hours?'on':'off'} onChange={e=>{setHours(e.target.value==='on');reset()}}>
     <option value="on">Em horário</option><option value="off">Fora do horário</option>

@@ -32,3 +32,10 @@ Para cada opção foi observado o destino destacado ao focar o campo da alternat
 A adaptação privada exercitou 65 execuções de script no motor nativo, 24 casos de POST em transporte controlado e 16 jornadas no servidor. O relatório privado lista todas as ligações e os IDs de posição. Os dados da empresa ficam no ambiente autorizado, separados do produto. O servidor compartilha o interpretador de rascunhos com o componente de teste. O serviço de prévia é independente da publicação de versões e da execução de conversas persistentes.
 
 Ainda há dois grupos de reserva sem ligações na captura, divergências entre títulos e valores, mídia omitida, formulário simplificado e horários selecionados manualmente. A simulação de e-mail, mídia e repasse não constitui envio, recebimento ou confirmação de atendimento. Completar estes caminhos e a homologação de WhatsApp separadamente. Sytel e URA permanecem por último. Não foram feitas alterações no schema de banco.
+
+
+## Como ensaiar uma entrada alternativa
+
+Em **Simular → Começar por**, o início da conversa é o padrão. Para testar um trecho separado escolha o diagrama e o bloco numerado. Uma indicação de API A ou B na lista marca o início de uma sequência de destino, montagem do contexto e POST. A execução de um trecho começa com variáveis vazias e sem respostas anteriores. Começar diretamente no POST sem contexto bloqueia o avanço. Voltar ao início da conversa restaura o roteiro normal.
+
+O parâmetro opcional `start` contém `diagramId` e `nodeId`. A resolução ocorre após conferir empresa, revisões e vínculos. A simulação não altera ligações ou pontos de entrada salvos. Três POSTs foram observados na jornada principal em horário. Os seis foram testados a partir dos respectivos trechos em quatro cenários cada. O teste isolado não demonstra alcance pelo início da conversa nem confirma entrega externa.

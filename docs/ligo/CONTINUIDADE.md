@@ -346,3 +346,8 @@ A candidata local codex/broker-p0-r05-20261215 reúne a API 7181bd0 e o Flow aa8
 ## 16/12 · [Prévia no servidor e motor nativo](EXECUCAO-GRUPOS.md)
 
 TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta as três regras de script e o worker HTTP v2 valida o perfil de encaminhamento. Conferidas as 176 saídas. Pendem ligações ausentes na origem e homologação do atendimento externo.
+
+
+### 16/12/2026 · Testar trechos da Construtora
+
+O seletor **Começar por** permite exercitar cada uma das seis sequências de API sem criar conexões ausentes na origem. Os 24 cenários de trechos passaram no servidor local com transporte sintético e os 34 testes focados passaram. Os roteiros desde o início alcançaram três integrações. Confirmar os demais pontos de entrada com a operação antes de qualquer ativação. Ver [execução dos grupos](EXECUCAO-GRUPOS.md).

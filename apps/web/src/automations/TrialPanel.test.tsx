@@ -32,3 +32,19 @@ it('uses saved revisions for the server and refuses to substitute a local result
  expect(request.mock.calls[0]?.[0]).toBe('/v1/automations/bot/grouped-preview');
  expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({diagrams:[{id:'bot',revision:3}],answers:[],hours:true,outcome:'ok'});
 });
+
+it('tests a detached branch from a selected block and returns to the normal start',()=>{
+ const graph={nodes:[
+  {id:'a',type:'start',label:'Início',data:{trial:{op:'end'}}},
+  {id:'b',type:'unsupported',label:'Fila alternativa',data:{trial:{op:'handoff'}}}
+ ],edges:[]};
+ const branches=[{item:{id:'bot',name:'Teste',draft:{graph}},depth:0}] as unknown as Branch[];
+ const view=render(<TrialPanel branches={branches} close={vi.fn()}/>);
+ const picker=view.getByRole('combobox',{name:'Começar por'});
+ const choice=view.getByRole('option',{name:/Fila alternativa/}) as HTMLOptionElement;
+ fireEvent.change(picker,{target:{value:choice.value}});
+ expect(view.getByText('Transferência simulada')).toBeVisible();
+ expect(view.getByText(/Trecho isolado/)).toBeVisible();
+ fireEvent.change(picker,{target:{value:''}});
+ expect(view.getByText('Conversa concluída')).toBeVisible();
+});

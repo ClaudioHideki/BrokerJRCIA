@@ -63,3 +63,18 @@ it('requires the outgoing connection to use the success port on a native POST',a
  api.data.bodyJson='{}';
  expect((await previewGroupedDraft('tenant',id,GroupedInputSchema.parse(input),[changed])).status).toBe('blocked');
 });
+
+it('permits an explicit start only in the verified saved family, without wiring a disconnected segment',async()=>{
+ const separate=structuredClone(row);
+ separate.draftGraph.edges.shift();
+ const base=GroupedInputSchema.parse(input);
+ expect((await previewGroupedDraft('tenant',id,base,[separate])).status).toBe('blocked');
+ const args=GroupedInputSchema.parse({...input,start:{diagramId:id,nodeId:'n1'}});
+ const result=await previewGroupedDraft('tenant',id,args,[separate]);
+ expect(result.trace.map(t=>t.id)).toEqual(['n1','n2','n3','n4']);
+ expect(result.status).toBe('handoff');
+ for(const start of [{diagramId:id,nodeId:'absent'},{diagramId:'9fc1e95e-8dea-4a0c-8549-4739364f76d5',nodeId:'n1'}]){
+  await expect(previewGroupedDraft('tenant',id,GroupedInputSchema.parse({...input,start}),[separate])).rejects.toThrow();
+ }
+ expect(separate.draftGraph.edges).toHaveLength(3);
+});

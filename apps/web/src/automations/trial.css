@@ -14,3 +14,7 @@
 .jrc-studio .ligo-palette ul {max-height:38vh;overflow-y:auto;overscroll-behavior:contain}
 .jrc-studio .ligo-palette select {width:100%}
 @media(max-width:400px){.jrc-studio .jrc-switch button{font-size:10px;padding:3px}}
+
+.jrc-trial .trial-entry {display:grid;gap:4px;font-weight:600}
+.jrc-trial .trial-entry select {width:100%;min-width:0;text-overflow:ellipsis}
+.jrc-trial .trial-entry+small {display:block;margin:6px 0;color:#775213}
