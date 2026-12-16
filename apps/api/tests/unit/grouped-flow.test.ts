@@ -78,3 +78,27 @@ it('permits an explicit start only in the verified saved family, without wiring 
  }
  expect(separate.draftGraph.edges).toHaveLength(3);
 });
+
+it('handles saved shortcuts before a menu, weekly windows and idle boundaries on the server',async()=>{
+ const copy=structuredClone(row);
+ const source=copy.draftGraph.nodes[0]!;
+ source.data={trial:{op:'menu'},options:[{label:'Continue'}],behaviorV1:{
+  triggers:[{words:['Go'],to:['n0','n1']},{words:['Help'],message:'How can we help?'}],
+  expire:12,idle:[{minute:4,message:'Hello?'}],week:[{day:2,open:540,close:600}]
+ }};
+ copy.draftGraph.edges[0]!.port='option-1';
+ const run=(args:object)=>previewGroupedDraft('tenant',id,GroupedInputSchema.parse({...input,...args}),[copy]);
+ const reply=await run({answers:['mistake','Help','Go']});
+ expect(reply.status).toBe('handoff');
+ expect(reply.requests).toHaveLength(1);
+ expect(reply.trace.some(t=>t.text==='How can we help?')).toBe(true);
+ expect((await run({idleMinutes:3})).trace).toHaveLength(1);
+ expect((await run({idleMinutes:4})).trace.at(-1)?.text).toBe('Hello?');
+ expect((await run({idleMinutes:12})).status).toBe('expired');
+ expect((await run({idleMinutes:12,answers:['1']})).status).toBe('handoff');
+ source.data.trial={op:'condition',field:'hours',cases:[['true','option-1']],fallback:['n0','n4']};
+ for(const [day,minute,count] of [[2,539,0],[2,540,1],[2,599,1],[2,600,0],[6,560,0]]){
+  expect((await run({localTime:{day,minute}})).requests).toHaveLength(count!);
+ }
+ expect(GroupedInputSchema.safeParse({...input,localTime:{day:1,minute:1440}}).success).toBe(false);
+});

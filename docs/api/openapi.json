@@ -5816,6 +5816,31 @@
                   "hours": {
                     "type": "boolean"
                   },
+                  "idleMinutes": {
+                    "maximum": 1440,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "localTime": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "day": {
+                        "maximum": 7,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "minute": {
+                        "maximum": 1439,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "day",
+                      "minute"
+                    ],
+                    "type": "object"
+                  },
                   "outcome": {
                     "enum": [
                       "ok",

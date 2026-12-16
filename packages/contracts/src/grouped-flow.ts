@@ -48,19 +48,60 @@ export interface Sheet {
  nodes:{id:string;label:string;data:Record<string,unknown>}[];
  edges:{source:string;target:string;port:string}[];
 }
-type Options={start?:[string,string];hours?:boolean;outcome?:'ok'|'error'|'timeout'|'unknown'};
+const words=z.array(z.string().trim().min(1).max(100)).min(1).max(30);
+const message=z.string().min(1).max(1000);
+export const FlowBehaviorSchema=z.strictObject({
+ triggers:z.array(z.union([z.strictObject({words,to:address}),z.strictObject({words,message})])).max(64),
+ expire:z.int().min(1).max(1440),
+ idle:z.array(z.strictObject({minute:z.int().min(1).max(1439),message})).max(24),
+ week:z.array(z.strictObject({day:z.int().min(1).max(7),open:z.int().min(0).max(1439),close:z.int().min(1).max(1440)})).max(70)
+}).refine(b=>{
+ const keys=b.triggers.flatMap(t=>t.words);
+ return new Set(keys).size===keys.length&&b.week.every(w=>w.open<w.close)
+  &&b.idle.every((v,i)=>v.minute<b.expire&&v.minute>(b.idle[i-1]?.minute??0));
+});
+export const PreviewTimeSchema=z.strictObject({day:z.int().min(1).max(7),minute:z.int().min(0).max(1439)});
+type Options={localTime?:z.infer<typeof PreviewTimeSchema>|undefined;idleMinutes?:number|undefined;start?:[string,string];hours?:boolean;outcome?:'ok'|'error'|'timeout'|'unknown'};
 const menu=z.array(z.object({label})).min(1).max(50);
-type Status='waiting'|'blocked'|'invalid'|'handoff'|'end'|'limit'|'error'|'timeout'|'unknown';
+type Status='expired'|'waiting'|'blocked'|'invalid'|'handoff'|'end'|'limit'|'error'|'timeout'|'unknown';
 export type GroupResult={status:Status;trace:{root:string;id:string;title:string;text:string;detail:string}[];vars:Record<string,string>;choices:string[];attempts:number;provisional:boolean};
 export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Options={}):Generator<GroupPost,GroupResult,GroupOutcome>{
  const vars:Record<string,string>=Object.create(null);
  const trace:{root:string;id:string;title:string;text:string;detail:string}[]=[];
  let root=options.start?.[0]??sheets[0]?.root??'',id=options.start?.[1]??root;
  let cursor=0,last='',provisional=false;
- const stop=(status:Status,choices:string[]=[],attempts=0)=>({status,trace,vars,choices,attempts,provisional});
+ const config=sheets[0]?.nodes.find(n=>n.id===sheets[0]?.root)?.data.behaviorV1;
+ const behavior=FlowBehaviorSchema.safeParse(config).data;
+ const time=options.localTime;
+ const hours=time&&behavior?behavior.week.some(w=>w.day===time.day&&w.open<=time.minute&&time.minute<w.close):options.hours??true;
+ const stop=(status:Status,choices:string[]=[],attempts=0)=>{
+  if(status==='waiting'&&behavior&&options.idleMinutes){
+   for(const rule of behavior.idle)if(rule.minute<=options.idleMinutes){
+    trace.push({root,id,title:'Inatividade',text:rule.message,detail:rule.minute+' min'});
+   }
+   if(options.idleMinutes>=behavior.expire){status='expired';choices=[];attempts=0}
+  }
+  return {status,trace,vars,choices,attempts,provisional};
+ };
+ if(config!==undefined&&!behavior)return stop('blocked');
+ // A message shortcut keeps the current question open. A jump consumes the answer exactly once.
+ function answer():string|undefined|null{
+  while(cursor<answers.length){
+   const raw=answers[cursor++]!.trim();
+   const hit=behavior?.triggers.find(t=>t.words.includes(raw));
+   if(!hit)return raw;
+   if('to' in hit){
+    last=raw;
+    [root,id]=hit.to;
+    return null;
+   }
+   trace.push({root,id,title:'Rota de fuga',text:hit.message,detail:raw});
+  }
+  return undefined;
+ }
  const index=new Map(sheets.map(s=>[s.root,s]));
  if(index.size!==sheets.length)return stop('blocked');
- for(let step=0;step<240;step++){
+ walk: for(let step=0;step<240;step++){
   const sheet=index.get(root);
   const nodes=sheet?.nodes.filter(n=>n.id===id);
   const n=nodes?.[0];
@@ -77,12 +118,13 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
    case 'jump':[root,id]=r.to;continue;
    case 'condition':{
     if(r.field==='reply'&&!last){
-     const answer=answers[cursor++]?.trim();
-     if(!answer)return stop('waiting',r.cases.map(pair=>pair[0]));
-     last=r.cases[Number(answer)-1]?.[0]??answer;
+     const reply=answer();
+     if(reply===null)continue walk;
+     if(!reply)return stop('waiting',r.cases.map(pair=>pair[0]));
+     last=r.cases[Number(reply)-1]?.[0]??reply;
      event.detail=last;
     }
-    const value=r.field==='hours'?String(options.hours??true):last;
+    const value=r.field==='hours'?String(hours):last;
     const matched=r.cases.find(([v])=>v===value);
     if(matched){port=matched[1];break}
     if(!r.fallback)return stop('blocked');
@@ -95,7 +137,8 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
     provisional ||= !!r.provisional;
     let attempts=0;
     for(;;){
-     const raw=answers[cursor++]?.trim();
+     const raw=answer();
+     if(raw===null)continue walk;
      if(!raw)return stop('waiting',choices,attempts);
      const pos=choices.findIndex((v,i)=>String(i+1)===raw||v===raw);
      if(pos>=0){
@@ -106,7 +149,9 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
     break;
    }
    case 'capture':{
-    const input=answers[cursor++]?.trim().slice(0,100);
+    const raw=answer();
+    if(raw===null)continue walk;
+    const input=raw?.slice(0,100);
     if(!input)return stop('waiting');
     vars[r.variable]=last=input;event.detail=input;break;
    }

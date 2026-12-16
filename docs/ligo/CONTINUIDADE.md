@@ -351,3 +351,8 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 ### 16/12/2026 · Testar trechos da Construtora
 
 O seletor **Começar por** permite exercitar cada uma das seis sequências de API sem criar conexões ausentes na origem. Os 24 cenários de trechos passaram no servidor local com transporte sintético e os 34 testes focados passaram. Os roteiros desde o início alcançaram três integrações. Confirmar os demais pontos de entrada com a operação antes de qualquer ativação. Ver [execução dos grupos](EXECUCAO-GRUPOS.md).
+
+
+### 16/12/2026 · Regras globais da Construtora
+
+Conferidas oito regras de palavras-chave com 13 frases, três avisos de inatividade, duração da sessão e grade semanal. Cinco regras levam a blocos. Três exibem mensagens adaptadas para o LAB. O simulador atende cinco das seis sequências de POST desde a conversa e a sexta a partir do bloco de destino. O comportamento é do rascunho, sem agendamento ou envio. A matriz privada tem 186 ensaios, incluindo 42 verificações da escala semanal. Build e 36 testes focados passaram. Confirmar os resultados na imagem da VM. Ver [regras globais](EXECUCAO-GRUPOS.md).

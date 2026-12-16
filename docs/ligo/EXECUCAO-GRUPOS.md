@@ -39,3 +39,13 @@ Ainda há dois grupos de reserva sem ligações na captura, divergências entre 
 Em **Simular → Começar por**, o início da conversa é o padrão. Para testar um trecho separado escolha o diagrama e o bloco numerado. Uma indicação de API A ou B na lista marca o início de uma sequência de destino, montagem do contexto e POST. A execução de um trecho começa com variáveis vazias e sem respostas anteriores. Começar diretamente no POST sem contexto bloqueia o avanço. Voltar ao início da conversa restaura o roteiro normal.
 
 O parâmetro opcional `start` contém `diagramId` e `nodeId`. A resolução ocorre após conferir empresa, revisões e vínculos. A simulação não altera ligações ou pontos de entrada salvos. Três POSTs foram observados na jornada principal em horário. Os seis foram testados a partir dos respectivos trechos em quatro cenários cada. O teste isolado não demonstra alcance pelo início da conversa nem confirma entrega externa.
+
+
+## Regras globais na prévia
+
+A aba Comportamento da origem mostrou entradas por palavras-chave que não são arestas do diagrama. A configuração opcional `behaviorV1` do início principal armazena as palavras exatas e a ação de cada regra, a grade semanal em hora local, os avisos e o prazo de expiração. Cada salto aponta para grupo e nó na família já validada. Nenhum identificador de cliente é embutido no código.
+
+- Em **Rota de fuga**, escolha um gatilho ou digite a frase como resposta. A mensagem isolada mantém a pergunta atual. O redirecionamento consome a resposta e a disponibiliza para a condição de destino. Verificar precedência e exceções por bloco na homologação.
+- Em **Escala semanal**, selecione dia e hora local. A API recebe `localTime` com dia ISO 1 a 7 e minuto desde meia-noite. A abertura é inclusiva e o fechamento exclusivo. A interface continua aceitando o modo manual. O calendário consultado não listava folgas.
+- **Inatividade** envia `idleMinutes` para observar o último ponto de espera. As mensagens são representativas. A prévia não agenda jobs, não mantém relógio de sessão nem cria histórico.
+- As rotas globais levaram a duas APIs adicionais. Cinco das seis agora são alcançadas em ensaios desde o início com respostas ou gatilhos. O sexto acesso permanece por teste isolado. A origem de entrada desse trecho e o uso real dos serviços seguem pendentes.

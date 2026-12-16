@@ -48,3 +48,18 @@ it('tests a detached branch from a selected block and returns to the normal star
  fireEvent.change(picker,{target:{value:''}});
  expect(view.getByText('Conversa concluída')).toBeVisible();
 });
+
+it('offers only the saved shortcuts and simulates an idle session without a timer',()=>{
+ const start={id:'s',type:'start',label:'Menu',data:{trial:{op:'menu'},options:[{label:'Escolher'}],
+  behaviorV1:{week:[],idle:[{minute:3,message:'Ainda está aí?'}],expire:10,triggers:[{words:['Sair'],to:['s','x']}]}}};
+ const graph={nodes:[start,{id:'x',label:'Fim',data:{trial:{op:'end'}}}],edges:[{source:'s',target:'x',port:'option-1'}]};
+ const branches=[{item:{id:'bot',name:'Teste',draft:{graph}},depth:0}] as unknown as Branch[];
+ const view=render(<TrialPanel branches={branches} close={vi.fn()}/>);
+ fireEvent.change(view.getByLabelText('Inatividade'),{target:{value:'3'}});
+ expect(view.getByText('Ainda está aí?')).toBeVisible();
+ fireEvent.change(view.getByLabelText('Inatividade'),{target:{value:'10'}});
+ expect(view.getByText('Sessão encerrada por inatividade')).toBeVisible();
+ fireEvent.click(view.getByText('Reiniciar'));
+ fireEvent.change(view.getByLabelText('Rota de fuga'),{target:{value:'Sair'}});
+ expect(view.getByText('Conversa concluída')).toBeVisible();
+});

@@ -1,5 +1,5 @@
 import type {ApiClient} from '../api/client.js';
-import type {GroupResult} from '@jrc/contracts';
+import {FlowBehaviorSchema,type GroupResult} from '@jrc/contracts';
 import {useState,useEffect} from 'react';
 import type {FlowNode} from '@jrc/contracts';
 import {entryId,type Branch} from './diagram-family.js';
@@ -7,7 +7,7 @@ import {readRule,simulate} from './trial.js';
 import './trial.css';
 
 const messages={
- waiting:'Aguardando resposta',end:'Conversa concluída',handoff:'Transferência simulada',
+ expired:'Sessão encerrada por inatividade',waiting:'Aguardando resposta',end:'Conversa concluída',handoff:'Transferência simulada',
  blocked:'Verifique o destino, as saídas e as variáveis deste bloco.',limit:'Limite de passos atingido',
  timeout:'Tempo esgotado. Transferência suspensa.',unknown:'Entrega incerta. Confira antes de repetir.',
  invalid:'Limite de três tentativas atingido.',error:'Falha simulada. Transferência suspensa.'
@@ -30,14 +30,20 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
  const nodeId=selected?.options.find(o=>o.key===point)?.nodeId;
  const start=selected&&nodeId?{diagramId:selected.item.id,nodeId}:undefined;
  const [answers,respond]=useState<string[]>([]);
- const [hours,setHours]=useState(true);
+ const behavior=FlowBehaviorSchema.safeParse(branches[0]?.item.draft.graph.nodes.find(n=>n.type==='start')?.data.behaviorV1).data;
+ const [idleMinutes,idle]=useState<number>();
+ const [mode,setMode]=useState('on');
+ const [day,setDay]=useState(1);
+ const [time,setTime]=useState('09:00');
+ const hours=mode!=='off';
+ const localTime=mode==='week'?{day,minute:Number(time.slice(0,2))*60+Number(time.slice(3))}:undefined;
  const [outcome,setOutcome]=useState<'ok'|'error'|'timeout'|'unknown'>('ok');
  const [input,type]=useState('');
  const [back,scrollBack]=useState(false);
  const [remote,setRemote]=useState<{key:string;value:GroupResult|null}>();
  const [attempt,retry]=useState(0);
  const path='/v1/automations/'+branches[0]!.item.id+'/grouped-preview';
- const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome,start});
+ const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome,start,idleMinutes,localTime});
  const key=attempt+'-'+body;
  useEffect(()=>{
   if(!client)return;
@@ -48,7 +54,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
   return ()=>controller.abort();
  },[client,path,body,key]);
  const result=client?(remote?.key===key?remote.value:undefined):
-  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome,...(selected&&nodeId?{start:[entryId(selected.item)??'',nodeId] as [string,string]}:{})});
+  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome,idleMinutes,localTime,...(selected&&nodeId?{start:[entryId(selected.item)??'',nodeId] as [string,string]}:{})});
  if(!result)return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
   <h3>Simular conversa</h3>
@@ -57,8 +63,8 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
    <button type="button" onClick={reset}>Reiniciar</button></>:<p role="status">Processando no servidor…</p>}
  </aside>;
  const last=result.trace.at(-1);
- function reset(){respond([]);type('');scrollBack(false)}
- function reply(value:string){if(value.trim()){respond([...answers,value.trim()]);type('')}}
+ function reset(){idle(undefined);respond([]);type('');scrollBack(false)}
+ function reply(value:string){if(value.trim()){idle(undefined);respond([...answers,value.trim()]);type('')}}
  const lines=result.trace.filter(e=>e.text||e.detail);
  return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
@@ -74,14 +80,32 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
   </label>
   {start&&<small>Trecho isolado · começa sem variáveis anteriores. Para testar uma API, escolha a opção marcada com API A ou B.</small>}
   <div className="trial-settings">
-   <select aria-label="Horário" value={hours?'on':'off'} onChange={e=>{setHours(e.target.value==='on');reset()}}>
+   <select aria-label="Horário" value={mode} onChange={e=>{setMode(e.target.value);reset()}}>
     <option value="on">Em horário</option><option value="off">Fora do horário</option>
+    {!!behavior?.week.length&&<option value="week">Escala semanal</option>}
    </select>
    <select aria-label="Retorno da API" value={outcome} onChange={e=>{setOutcome(e.target.value as typeof outcome);reset()}}>
     <option value="ok">API · Sucesso</option><option value="error">API · Erro</option>
     <option value="timeout">API · Timeout</option><option value="unknown">API · Incerto</option>
    </select>
   </div>
+  {mode==='week'&&<div className="trial-settings">
+   <select aria-label="Dia da semana" value={day} onChange={e=>{setDay(Number(e.target.value));reset()}}>
+    {['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'].map((d,i)=><option key={d} value={i+1}>{d}</option>)}
+   </select>
+   <input aria-label="Hora local" type="time" value={time} onChange={e=>{if(e.target.value){setTime(e.target.value);reset()}}}/>
+  </div>}
+  {behavior&&result.status==='waiting'&&<div className="trial-settings">
+   <select aria-label="Rota de fuga" value="" onChange={e=>reply(e.target.value)}>
+    <option value="">Rota de fuga</option>
+    {behavior.triggers.flatMap(t=>t.words.map(w=><option key={w} value={w}>{w}</option>))}
+   </select>
+   <select aria-label="Inatividade" value={idleMinutes??0} onChange={e=>idle(Number(e.target.value))}>
+    <option value={0}>Inatividade</option>
+    {behavior.idle.map(i=><option key={i.minute} value={i.minute}>{i.minute} min</option>)}
+    <option value={behavior.expire}>{behavior.expire} min · encerrar</option>
+   </select>
+  </div>}
   {lines.length>2&&<button type="button" onClick={()=>scrollBack(!back)}>{back?'Ver últimas mensagens':'Ver conversa completa'}</button>}
   <div className="trial-chat" aria-live="polite">
    {(back?lines:lines.slice(-2)).map((e,i)=><div key={i}>{e.text&&<p>{e.text}</p>}{e.detail&&<b>{e.detail}</b>}</div>)}
@@ -96,7 +120,7 @@ export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>
    </form>
   </>}
   <div className="trial-settings">
-   <button type="button" disabled={!answers.length} onClick={()=>{respond(answers.slice(0,-1));type('')}}>Voltar</button>
+   <button type="button" disabled={!answers.length} onClick={()=>{idle(undefined);respond(answers.slice(0,-1));type('')}}>Voltar</button>
    <button type="button" onClick={reset}>Reiniciar</button>
   </div>
   <details><summary>Variáveis · {Object.keys(result.vars).length}</summary>

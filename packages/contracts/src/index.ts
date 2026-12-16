@@ -61,5 +61,5 @@ export {appendFlowQuestion} from './flow-question.js';
 export * from './whatsapp-flow.js';
 
 export * from './api-assistant-draft.js';
-export {readRule as readGroupedRule,walkGroupedDraft,FlowScriptSchema,runFlowScript,
+export {readRule as readGroupedRule,walkGroupedDraft,FlowBehaviorSchema,PreviewTimeSchema,FlowScriptSchema,runFlowScript,
  type Sheet as GroupedSheet,type GroupPost,type GroupOutcome,type GroupResult} from './grouped-flow.js';
