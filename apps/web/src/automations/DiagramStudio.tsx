@@ -9,7 +9,7 @@ import {TrialPanel} from './TrialPanel.js';
 import {readRule} from './trial.js';
 
 export interface Studio {
- item:Bot;branches:Branch[];dirty:boolean;suffix:string;close:()=>void;busy?:boolean;save?:()=>void;test?:()=>void;
+ client?:ApiClient;item:Bot;branches:Branch[];dirty:boolean;suffix:string;close:()=>void;busy?:boolean;save?:()=>void;test?:()=>void;
 }
 export function useDiagramTree(client:ApiClient,item:Bot|null,organizationId?:string){
  const [index,setIndex]=useState<{scope:string;items:Bot[]}|null>(null);
@@ -28,7 +28,7 @@ export function useDiagramTree(client:ApiClient,item:Bot|null,organizationId?:st
  const branches=item&&index?.scope===scope?diagramFamily(index.items,item):item?[{item,depth:0}]:[];
  return {imported,branches,failed:!!scope&&error===scope,retry:()=>setRetry(x=>x+1)};
 }
-export const humanType=(n:FlowNode)=>n.type==='unsupported'?blockNames[String(n.data.sourceType)]??'Revisar':n.type==='start'?'Início':n.type==='menu'?'Menu':'';
+export const humanType=(n:FlowNode)=>n.data.forwardService?'API v2':n.data.scriptV1?'Script':n.type==='unsupported'?blockNames[String(n.data.sourceType)]??'Revisar':n.type==='start'?'Início':n.type==='menu'?'Menu':'';
 export const childOf=(s:Studio,n:FlowNode)=>n.type==='unsupported'&&n.data.sourceType==='Group'?
  s.branches.find(b=>b.depth>0&&entryId(b.item)===n.id)?.item:undefined;
 export const pathTo=(s:Studio,b:Bot)=>'/automations/'+b.id+'/edit'+s.suffix;
@@ -108,7 +108,7 @@ export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:
    <button type="button" aria-expanded={panel==='details'} onClick={()=>toggle('details')}>Detalhes</button>
    {root.draft.graph.nodes.some(n=>n.type==='start'&&readRule(n.data))&&<button type="button" disabled={s.dirty} aria-expanded={panel==='trial'} onClick={()=>toggle('trial')}>Simular</button>}
   </nav>
-  {panel==='trial'&&<TrialPanel key={root.id} branches={s.branches} close={()=>open('')}/>}
+  {panel==='trial'&&<TrialPanel client={s.client} key={root.id} branches={s.branches} close={()=>open('')}/>}
   <div className="jrc-quick">
    <button type="button" onClick={()=>toggle('find')}>Procurar…</button>
    {personal}{actions}

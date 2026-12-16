@@ -63,6 +63,7 @@ const readSubflowCursor=(value:string)=>{
   catch{throw new AutomationError('AUTOMATION_SUBFLOW_CURSOR_INVALID',400);}
 };
 
+import {previewGroupedDraft,type GroupedInput} from './grouped-flow.js';
 export function createAutomationService(options:AutomationServiceOptions){
   const repository=options.repository??createPostgresAutomationRepository(),messaging=options.messaging??createPostgresMessagingRepository(),enabled=options.enabled??true;
   const boxRouting=options.boxRouting?createBoxRoutingService({...options.boxRouting._options,transact:options.transact}):undefined;
@@ -220,6 +221,15 @@ export function createAutomationService(options:AutomationServiceOptions){
       const graph=AutomationGraphV1Schema.parse(input.graph);await checkOfficialConnections(tx,org,graph);
       const updated=await repository.updateDefinition(tx,{org,id,description:descriptionSchema.parse(input.description),name:input.name.trim(),graph,revision:input.revision});if(!updated)throw new AutomationError('AUTOMATION_CHANGED',409);return definition(updated);});},
     validate:(org:string,id:string)=>options.transact(org,async tx=>{const row=await getDefinition(tx,org,id);const diagnostics=validateAutomationGraph(row.draftGraph);if(!diagnostics.length)await validateDependencies(tx,org,id,row.draftGraph);return {valid:diagnostics.length===0,diagnostics,errors:nodeDiagnosticsToStrings(diagnostics)};}),
+    previewGrouped:async(org:string,id:string,input:GroupedInput)=>{
+      const rows=await options.transact(org,async tx=>{
+        await requireAutomationDraftAccess(tx,org);
+        const result=[];
+        for(const diagram of input.diagrams)result.push(await getDefinition(tx,org,diagram.id));
+        return result;
+      });
+      return previewGroupedDraft(org,id,input,rows);
+    },
     simulate:(org:string,id:string,input:SimulationInput)=>options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id);const errors=validateAutomationGraph(row.draftGraph).filter(issue=>!(issue.code==='RUNTIME_UNAVAILABLE'&&row.draftGraph.nodes.some(n=>n.id===issue.nodeId&&n.type==='whatsapp-flow')));
       if(errors.length)throw new AutomationError('AUTOMATION_INVALID',422,errors);
       await checkOfficialConnections(tx,org,row.draftGraph);

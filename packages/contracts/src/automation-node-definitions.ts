@@ -1,3 +1,4 @@
+import {FlowScriptSchema} from './grouped-flow.js';
 import {WhatsAppFlowConfig} from './whatsapp-flow.js';
 import { z } from 'zod';
 import { CompatibleAutomationHandoffConfigSchema } from './automation-handoff-v1.js';
@@ -58,7 +59,7 @@ export const AUTOMATION_NODE_DEFINITIONS: readonly AutomationNodeDefinition[] = 
   }, 'Configure de 2 a 10 opções numeradas e únicas.') })), menuAttemptPorts),
   define('condition', 'Condição', 'LOGIC', config({ field: safeKey, operator: z.enum(['equals', 'not_equals', 'contains', 'starts_with', 'present']) }), () => ['yes', 'no']),
   define('switch','Decidir por vários valores','LOGIC',SwitchNodeConfigSchema,node=>switchNodePorts(node.data)),
-  define('variable', 'Definir variável', 'DATA', config({ variable: safeKey })),
+  define('variable', 'Definir variável', 'DATA', config({ variable: safeKey,scriptV1:FlowScriptSchema.optional() }).refine(data=>data.scriptV1===undefined||FlowScriptSchema.safeParse(data.scriptV1).data?.variable===data.variable)),
   ...DATA_NODE_TYPES.map(type =>
     define(type, ({ 'data-set': 'Definir dado', 'data-rename': 'Renomear dado', 'data-pick': 'Selecionar campos', 'data-merge': 'Mesclar objetos', 'data-map': 'Mapear lista', 'data-filter': 'Filtrar lista', 'json-parse': 'Ler JSON', 'json-stringify': 'Gerar JSON', expression: 'Expressão segura' } as Record<string, string>)[type]!, 'DATA',
       compatibleDataNodeSchema(type,config({ target: z.string(), ...(type === 'expression' ? { expression: z.string() } : {}) })), node=>dataNodePorts(node.data), null)),

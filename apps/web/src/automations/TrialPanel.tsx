@@ -1,4 +1,6 @@
-import {useState} from 'react';
+import type {ApiClient} from '../api/client.js';
+import type {GroupResult} from '@jrc/contracts';
+import {useState,useEffect} from 'react';
 import type {FlowNode} from '@jrc/contracts';
 import {entryId,type Branch} from './diagram-family.js';
 import {readRule,simulate} from './trial.js';
@@ -10,13 +12,34 @@ const messages={
  timeout:'Tempo esgotado. Transferência suspensa.',unknown:'Entrega incerta. Confira antes de repetir.',
  invalid:'Limite de três tentativas atingido.',error:'Falha simulada. Transferência suspensa.'
 };
-export function TrialPanel({branches,close}:{branches:Branch[];close:()=>void}){
+export function TrialPanel({branches,close,client}:{branches:Branch[];close:()=>void;client?:ApiClient|undefined}){
  const [answers,respond]=useState<string[]>([]);
  const [hours,setHours]=useState(true);
  const [outcome,setOutcome]=useState<'ok'|'error'|'timeout'|'unknown'>('ok');
  const [input,type]=useState('');
  const [back,scrollBack]=useState(false);
- const result=simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome});
+ const [remote,setRemote]=useState<{key:string;value:GroupResult|null}>();
+ const [attempt,retry]=useState(0);
+ const path='/v1/automations/'+branches[0]!.item.id+'/grouped-preview';
+ const body=JSON.stringify({diagrams:branches.map(({item})=>({id:item.id,revision:item.draft.revision})),answers,hours,outcome});
+ const key=attempt+'-'+body;
+ useEffect(()=>{
+  if(!client)return;
+  const controller=new AbortController();
+  void client.request<GroupResult>(path,{method:'POST',body,signal:controller.signal}).then(value=>{
+   if(!controller.signal.aborted)setRemote({key,value});
+  }).catch(()=>{if(!controller.signal.aborted)setRemote({key,value:null})});
+  return ()=>controller.abort();
+ },[client,path,body,key]);
+ const result=client?(remote?.key===key?remote.value:undefined):
+  simulate(branches.map(({item})=>({root:entryId(item)??'',...item.draft.graph})),answers,{hours,outcome});
+ if(!result)return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
+  <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
+  <h3>Simular conversa</h3>
+  {result===null?<><p role="alert">Não foi possível testar esta revisão no servidor. Se o mapa mudou, reabra o editor.</p>
+   <button type="button" onClick={()=>retry(attempt+1)}>Tentar novamente</button>
+   <button type="button" onClick={reset}>Reiniciar</button></>:<p role="status">Processando no servidor…</p>}
+ </aside>;
  const last=result.trace.at(-1);
  function reset(){respond([]);type('');scrollBack(false)}
  function reply(value:string){if(value.trim()){respond([...answers,value.trim()]);type('')}}
@@ -24,7 +47,7 @@ export function TrialPanel({branches,close}:{branches:Branch[];close:()=>void}){
  return <aside className="jrc-list jrc-trial" aria-label="Simular conversa">
   <button type="button" className="jrc-x" aria-label="Fechar simulação" onClick={close}>×</button>
   <h3>Simular conversa</h3>
-  <p>Desde o início · sem envios. Use dados fictícios. Fechar descarta as respostas.</p>
+  <p>{client?'Servidor JRC · HTTP simulado':'Ensaio local'} · sem envios. Use dados fictícios.</p>
   <div className="trial-settings">
    <select aria-label="Horário" value={hours?'on':'off'} onChange={e=>{setHours(e.target.value==='on');reset()}}>
     <option value="on">Em horário</option><option value="off">Fora do horário</option>
@@ -67,17 +90,36 @@ function ValueField({label,value,commit,variable=false}:{label:string;value:stri
 }
 export function TrialFields({node,change}:{node:FlowNode;change:(data:FlowNode['data'])=>void}){
  const r=readRule(node.data);
- if(!r)return null;
- const set=(patch:object)=>change({...node.data,trial:{...r,...patch}});
- return <div className="trial-fields">
+ const native=node.type==='variable';
+ const configure=(op:string)=>{
+  if(op==='simple'){const {scriptV1:_,...rest}=node.data;change(rest);return}
+  const variable=String(node.data.variable||'resultado');
+  const scriptV1=op==='translate'?{op,variable,values:['Sim','Não']}:op==='context'?{op,variable}:{op,variable,value:'Valor'};
+  change({...node.data,variable,scriptV1});
+ };
+ const mode=native&&<label>Regra da variável<select value={node.data.scriptV1?r?.op:'simple'} onChange={e=>configure(e.target.value)}>
+  <option value="simple">Valor ou expressão</option><option value="set">Script · valor fixo</option>
+  <option value="translate">Script · traduzir resposta</option><option value="context">Script · montar contexto</option>
+ </select></label>;
+ if(!r)return mode||null;
+ const set=(patch:object)=>{
+  const script={...r,...patch};
+  change(native&&'variable' in script?{...node.data,variable:script.variable,scriptV1:script}:{...node.data,trial:script});
+ };
+ return <div className="trial-fields">{mode}
+  {native&&r.op==='context'&&<ValueField variable label="Variável de saída" value={r.variable} commit={variable=>set({variable})}/>}
   {r.op==='post'?<p>POST · Serviço {r.service} · corpo em {r.variable}. Resposta simulada.</p>
-   :r.op==='context'?<p>Gerar {r.variable} com destino e contato fictício.</p>
+   :r.op==='context'?<p>Gerar {r.variable} com as variáveis destino e contact. No ensaio, o contato é fictício.</p>
    :r.op==='set'||r.op==='translate'||r.op==='capture'?<>
-    <strong>{r.op==='capture'?'Guardar resposta':r.op==='translate'?'Traduzir opção':'Atribuir valor'} · simulação</strong>
+    <strong>{r.op==='capture'?'Guardar resposta':r.op==='translate'?'Traduzir opção':'Atribuir valor'}{native?' · motor JRC':' · simulação'}</strong>
     <ValueField variable label="Variável de saída" value={r.variable} commit={variable=>set({variable})}/>
     {r.op==='set'&&<ValueField label="Valor do script" value={r.value} commit={value=>set({value})}/>}
     {r.op==='translate'&&r.values.map((v,i)=><ValueField key={i} label={'Resposta '+(i+1)} value={v}
      commit={replacement=>set({values:r.values.map((value,j)=>i===j?replacement:value)})}/>)}
+    {r.op==='translate'&&<>
+     <button type="button" disabled={r.values.length>=50} onClick={()=>set({values:[...r.values,'Nova opção']})}>Adicionar resposta</button>
+     <button type="button" disabled={r.values.length<=1} onClick={()=>set({values:r.values.slice(0,-1)})}>Remover última resposta</button>
+    </>}
    </>:r.op==='menu'&&r.provisional?<p>Confirme a ordem das saídas deste menu antes de usá-lo.</p>:null}
  </div>;
 }

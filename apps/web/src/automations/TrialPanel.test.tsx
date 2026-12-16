@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import {it,expect,vi} from 'vitest';
-import {render,fireEvent} from '@testing-library/react';
+import {render,fireEvent,waitFor} from '@testing-library/react';
 import {TrialPanel} from './TrialPanel.js';
+import type {ApiClient} from '../api/client.js';
 import type {Branch} from './diagram-family.js';
 
 it('runs the draft locally with undo, variables and reset',()=>{
@@ -20,4 +21,14 @@ it('runs the draft locally with undo, variables and reset',()=>{
  expect(page.queryByText('destino')).toBeNull();
  fireEvent.click(page.getByText('Reiniciar'));
  expect(page.getByText('Aguardando resposta')).toBeVisible();
+});
+
+it('uses saved revisions for the server and refuses to substitute a local result on failure',async()=>{
+ const branches=[{item:{id:'bot',draft:{revision:3,graph:{nodes:[{type:'start',id:'a',label:'start',data:{trial:{op:'end'}}}],edges:[]}}},depth:0}] as unknown as Branch[];
+ const request=vi.fn().mockRejectedValueOnce(Error('stale'));
+ const view=render(<TrialPanel branches={branches} close={vi.fn()} client={{request} as unknown as ApiClient}/>);
+ await waitFor(()=>expect(view.getByText(/Não foi possível testar/)).toBeVisible());
+ expect(view.queryByText('Conversa concluída')).toBeNull();
+ expect(request.mock.calls[0]?.[0]).toBe('/v1/automations/bot/grouped-preview');
+ expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({diagrams:[{id:'bot',revision:3}],answers:[],hours:true,outcome:'ok'});
 });

@@ -1,0 +1,34 @@
+# Execução dos diagramas no servidor · 16/12/2026
+
+## Escopo da evolução
+
+A tela da automação usa **Simular** para solicitar ao Broker a execução dos diagramas salvos. O servidor lê os rascunhos da organização autenticada. O navegador envia identificadores, revisões, horário, respostas fictícias e resultado de teste. Não envia o grafo, endereços externos, cabeçalhos ou segredos. O teste isolado do componente sem conexão pode usar a mesma lógica localmente. Quando há um cliente de API, uma falha do servidor aparece na interface, sem substituir o resultado por cálculo local.
+
+A referência [REA](https://github.com/weltonJRC/reverse-engenharia-/blob/HEAD/README_pt-BR.md) orientou a separação entre hipótese, evidência observada, comportamento implementado e teste repetível. Não houve execução de REA ou de código da plataforma. O material fornecido e o editor autorizado foram as fontes da tradução funcional.
+
+## Rotas confirmadas
+
+Para cada opção foi observado o destino destacado ao focar o campo da alternativa, sem alterar texto ou publicar. Foi conferido um único traço ativo por campo e comparado o conjunto completo de destinos com as ligações capturadas. A conferência cobriu 17 saídas no principal, duas na pesquisa, três no grupo de cobertura e 16 no grupo de lançamento. As 38 associações coincidiram com a hipótese anterior. A confirmação vale para a versão conferida e não valida o atendimento externo.
+
+| Conjunto | Total | Verificação |
+| --- | ---: | --- |
+| Saídas únicas | 99 | Ligação de origem e destino |
+| Condições | 9 | Comparações ou saída padrão local |
+| Opções convergentes | 30 | Todas as opções têm o mesmo destino |
+| Opções com destinos diferentes | 38 | Foco individual na Ligo, destino e número da opção |
+| Inícios ligados | 9 | Contados à parte |
+| Total de ligações | 185 | Exercício individual com dados sintéticos |
+
+## Contratos
+
+- O POST em `/v1/automations/{id}/grouped-preview` é somente de leitura e usa autenticação, associação atual e escopo de empresa. A raiz deve vir primeiro. A lista contém de 1 a 32 diagramas sem repetição. Há até 80 respostas de 100 caracteres e 240 passos. Os limites incluem 12 requisições internas e 256 KiB de resposta.
+- A prévia reprocessa as respostas em memória sem persistir uma conversa, emitir mensagens ou chamar endereços externos. Um conflito de revisão bloqueia a prévia. Cada grupo é qualificado pela raiz para não confundir o nó de entrada com o grupo pai. Diagramas ausentes ou sem relação não são aceitos.
+- O nó nativo de variável aceita `scriptV1` com atribuição literal, tradução ordinal com retorno da própria resposta no caso padrão e montagem JSON a partir de destino e contact. Os valores são dados e não programas. A operação de contexto exige as duas variáveis. A regra anterior sem script continua disponível.
+- O perfil HTTP v2 `FORWARD_CONTACT` usa POST com JSON, revisão da credencial, origem autorizada e zero repetições automáticas. A prévia usa o dispatcher do Broker com transporte em memória e credencial sintética. Apenas sucesso leva à próxima etapa. Falha, timeout anterior ao despacho e resultado incerto são distinguidos. Na execução normal o worker mantém as políticas existentes.
+- Não há credenciais ou URLs de clientes na imagem. Os seis nós nativos ficam sem destino e credencial no LAB. A validação de publicação permanece ativa. As demais saídas de erro para uso real, origem confiável do contato e mapeamento de respostas externas devem ser homologados antes de ativar o fluxo.
+
+## Evidência e continuidade
+
+A adaptação privada exercitou 65 execuções de script no motor nativo, 24 casos de POST em transporte controlado e 16 jornadas no servidor. O relatório privado lista todas as ligações e os IDs de posição. Os dados da empresa ficam no ambiente autorizado, separados do produto. O servidor compartilha o interpretador de rascunhos com o componente de teste. O serviço de prévia é independente da publicação de versões e da execução de conversas persistentes.
+
+Ainda há dois grupos de reserva sem ligações na captura, divergências entre títulos e valores, mídia omitida, formulário simplificado e horários selecionados manualmente. A simulação de e-mail, mídia e repasse não constitui envio, recebimento ou confirmação de atendimento. Completar estes caminhos e a homologação de WhatsApp separadamente. Sytel e URA permanecem por último. Não foram feitas alterações no schema de banco.

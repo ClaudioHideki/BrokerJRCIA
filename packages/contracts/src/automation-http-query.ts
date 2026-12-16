@@ -33,7 +33,8 @@ function validJsonBody(value:string){
  }catch{return false;}
 }
 const writeQuery=getQuery.extend({
- requestProfile:z.enum(['RECENT','OPEN','BY_ORDER','DOCUMENT']).optional(),
+ forwardService:z.enum(['A','B']).optional(),contextVariable:DataVariableKeySchema.optional(),
+ requestProfile:z.enum(['RECENT','OPEN','BY_ORDER','DOCUMENT','FORWARD_CONTACT']).optional(),
  httpConfigVersion:z.literal(2),method:z.enum(['POST','PUT','PATCH']),
  retryAttempts:z.literal(0),
  headers:z.strictObject({
@@ -41,7 +42,9 @@ const writeQuery=getQuery.extend({
   'x-request-id':z.string().max(128).regex(/^[a-zA-Z0-9_.:{}-]+$/).optional(),
  }),
  bodyJson:z.string().max(32768).refine(validJsonBody,'Informe um objeto JSON de até 32 KiB, sem credenciais ou chaves dinâmicas.'),
-}).refine(v=>!v.requestProfile||v.method==='POST',{path:['method'],message:'O perfil de consulta exige POST.'});
+}).refine(v=>v.requestProfile==='FORWARD_CONTACT'?!!v.forwardService===!!v.contextVariable:
+ v.forwardService===undefined&&v.contextVariable===undefined,{path:['bodyJson'],message:'Verifique o modelo de encaminhamento.'})
+ .refine(v=>!v.requestProfile||v.method==='POST',{path:['method'],message:'O perfil de consulta exige POST.'});
 export const HttpQueryNodeConfigSchema=z.discriminatedUnion('httpConfigVersion',[getQuery,writeQuery]);
 export type HttpQueryNodeConfig=z.infer<typeof HttpQueryNodeConfigSchema>;
 export function compatibleHttpQuerySchema(legacy:z.ZodType):z.ZodType{

@@ -211,7 +211,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
     {node.type==='unsupported'&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
     <Neighbours graph={graph} node={node} go={jump}/>
    </>}{node?<fieldset disabled={!editable}>
-   {studio&&<TrialFields key={node.id} node={node} change={data=>patch({data})}/>}
+   {(studio||node.type==='variable')&&<TrialFields key={node.id} node={node} change={data=>patch({data})}/>}
    <label>Nome do bloco<input value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
    {node.type==='start'&&catalog.some(item=>item.type==='start'&&item.version===1)&&<EntryEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>}
@@ -223,7 +223,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
    }}/>}
    {node.type==='handoff'&&node.data.handoffVersion===3&&<label>Departamento deste encaminhamento<select value={String(node.data.routeKey??'')} onChange={e=>patch({data:{handoffVersion:3,routeKey:e.target.value}})}><option value="">Selecione o departamento</option>{boxRoutes.map(r=><option key={r.routeKey} value={r.routeKey}>{r.labels.pt} / {r.labels.en}</option>)}</select></label>}
    {['message','menu'].includes(node.type)&&<label>{node.type==='message'?'Mensagem':'Mensagem do menu'}<textarea rows={5} maxLength={4096} value={String(node.data.text??'')} onChange={e=>data('text',e.target.value)}/></label>}
-   {['variable','menu'].includes(node.type)&&!(node.type==='menu'&&node.data.menuConfigVersion===2&&node.data.choiceStorage==='NONE')&&<label>Variável<input value={String(node.data.variable??'')} maxLength={100} onChange={e=>data('variable',e.target.value)}/></label>}
+   {!node.data.scriptV1&&['variable','menu'].includes(node.type)&&!(node.type==='menu'&&node.data.menuConfigVersion===2&&node.data.choiceStorage==='NONE')&&<label>Variável<input value={String(node.data.variable??'')} maxLength={100} onChange={e=>data('variable',e.target.value)}/></label>}
    {node.type==='input'&&<InputEditor node={node} editable={editable} allowTypedCapture={catalog.some(item=>item.type==='input'&&item.version===1)} onChange={next=>patch({data:next})}/>}
    {node.type==='input'&&catalog.some(item=>item.type==='input'&&item.version===1)&&<div>
     <button type="button" disabled={!editable||graph.nodes.length>=150||graph.edges.length>=300} onClick={()=>{
@@ -239,7 +239,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
    {['tag','attribute','note','resolve','media','domain'].includes(node.type)&&(actionContext?<ConversationActionEditor key={node.id} node={node} editable={editable} transport={actionContext.transport} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para escolher a caixa e seus recursos pelo nome.</p>)}
    {node.type==='menu'&&<MenuEditor node={node} edges={graph.edges} editable={editable} allowAttemptLimit={catalog.some(item=>item.type==='menu'&&item.version===1)} onChange={(nextData,edges)=>emitGraph({...graph,nodes:graph.nodes.map(current=>current.id===node.id?{...current,data:nextData}:current),edges})}/>}
    {node.type==='condition'&&<><DataReferencePicker key={node.id} nodes={graph.nodes} value={String(node.data.field??'message')} editable={editable} onChange={value=>data('field',value)}/><label>Comparação<select value={String(node.data.operator??'equals')} onChange={e=>data('operator',e.target.value)}><option value="equals">Igual a</option><option value="not_equals">Diferente de</option><option value="contains">Contém</option><option value="starts_with">Começa com</option><option value="present">Está preenchido</option></select></label></>}
-   {(node.type==='variable'||node.type==='condition'&&node.data.operator!=='present')&&<label>Valor<input value={String(node.data.value??'')} maxLength={4096} onChange={e=>data('value',e.target.value)}/></label>}
+   {!node.data.scriptV1&&(node.type==='variable'||node.type==='condition'&&node.data.operator!=='present')&&<label>Valor<input value={String(node.data.value??'')} maxLength={4096} onChange={e=>data('value',e.target.value)}/></label>}
    {node.type==='delay'&&<label>Segundos<input type="number" min="1" max="604800" value={String(node.data.seconds??60)} onChange={e=>data('seconds',e.target.value)}/></label>}
    {node.type==='schedule'&&<ScheduleEditor data={node.data} editable={editable} onChange={next=>patch({data:next})}/>}
    {node.type==='subflow'&&(subflowContext?<SubflowEditor node={node} nodes={graph.nodes} editable={editable} {...subflowContext} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para selecionar uma versão publicada com o acesso desta empresa.</p>)}

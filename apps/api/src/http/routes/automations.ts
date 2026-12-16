@@ -6,6 +6,7 @@ import { LigoOriginSchema, AutomationExecutionQuerySchema,AUTOMATION_NODE_CATALO
 import { MediaError, SUPPORTED_UPLOAD_MIME_TYPES } from '@jrc/providers';
 import {tenantOperationalProblem} from '../../modules/tenancy/operational-limits.js';
 import { z } from 'zod';
+import {GroupedInputSchema} from '../../modules/automations/grouped-flow.js';
 import { SimulationInputSchema } from '../../modules/automations/simulation.js';
 import type { Role } from '../plugins/authorization.js';
 import { authenticateRequest, type AuthenticationOptions } from '../plugins/authentication.js';
@@ -84,6 +85,7 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   }));
   api.put('/v1/automations/:id',{preHandler:write,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},request=>options.service.save(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/validate',{preHandler:read,schema:{params,querystring:empty,body:empty}},request=>options.service.validate(org(request),request.params.id));
+  api.post('/v1/automations/:id/grouped-preview',{preHandler:read,bodyLimit:65536,schema:{params,querystring:empty,body:GroupedInputSchema}},request=>options.service.previewGrouped(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/simulate',{preHandler:write,schema:{params,querystring:empty,body:SimulationInputSchema}},request=>options.service.simulate(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/publish',{preHandler:write,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>options.service.publish(org(request),request.params.id,request.body.revision));
   api.post('/v1/automations/:id/archive',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({archived:z.boolean()})}},request=>options.service.setArchived(org(request),request.params.id,request.body.archived,request.authentication!.actorId!));

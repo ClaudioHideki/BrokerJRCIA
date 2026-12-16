@@ -39,14 +39,18 @@ export function HttpQueryEditor({node,editable,client,organizationId,rootAutomat
     const method=e.target.value;
     if(method==='GET'){
      if(writing&&!window.confirm('Voltar a GET remove o corpo JSON e os cabeçalhos adicionais. Continuar?'))return;
-     const next={...node.data};delete next.bodyJson;delete next.headers;delete next.requestProfile;onChange({...next,httpConfigVersion:1,method});
+     const next={...node.data};delete next.bodyJson;delete next.headers;delete next.requestProfile;delete next.forwardService;delete next.contextVariable;onChange({...next,httpConfigVersion:1,method});
     }else patch({httpConfigVersion:2,method,headers,bodyJson:node.data.bodyJson??'{}',retryAttempts:0});
   }}>{['GET','POST','PUT','PATCH'].map(method=><option key={method}>{method}</option>)}</select></label>
   {writing&&<fieldset disabled={!editable}><legend>Requisição JSON</legend>
+  {node.data.method==='POST'&&<button type="button" onClick={()=>{
+   if(node.data.bodyJson&&node.data.bodyJson!=='{}'&&!window.confirm('Substituir o corpo pelo modelo de encaminhamento?'))return;
+   patch({requestProfile:'FORWARD_CONTACT',bodyJson:JSON.stringify({destination:'{{destino}}',contact:'{{contact}}'}),retryAttempts:0});
+  }}>Usar destino e contato</button>}
   <p>Content-Type e Accept usam application/json. Use variáveis nos valores, como {"{{message}}"}. Não inclua senhas ou tokens.</p>
   <label>Accept-Language<input maxLength={35} value={headers['accept-language']??''} onChange={e=>header('accept-language',e.target.value)} placeholder="pt-BR"/></label>
   <label>X-Request-ID<input maxLength={128} value={headers['x-request-id']??''} onChange={e=>header('x-request-id',e.target.value)}/></label>
-  {node.data.requestProfile!=null&&<p>Perfil de consulta via POST · {String(node.data.requestProfile)}. {node.data.requestProfile==='DOCUMENT'?'Revise CPF e defina usuario e TenantId por empresa antes de usar. Não informe segredos no corpo.':'O código do cliente deve ser numérico. Informe o telefone nacional como texto e a OS somente na consulta por ordem.'}</p>}
+  {node.data.requestProfile!=null&&<p>Perfil de consulta via POST · {String(node.data.requestProfile)}. {node.data.requestProfile==='FORWARD_CONTACT'?'Informe o destino e o contato. Em caso de entrega incerta, confira o recibo antes de repetir.':node.data.requestProfile==='DOCUMENT'?'Revise CPF e defina usuario e TenantId por empresa antes de usar. Não informe segredos no corpo.':'O código do cliente deve ser numérico. Informe o telefone nacional como texto e a OS somente na consulta por ordem.'}</p>}
   <label>Corpo JSON<textarea rows={7} maxLength={32768} spellCheck={false} value={String(node.data.bodyJson??'')} onChange={e=>patch({bodyJson:e.target.value})}/></label>
   <p>Sem repetição automática. Se o retorno for incerto, confira a execução antes de tentar de novo.</p></fieldset>}
   <label>Credencial da consulta<select disabled={!editable||loading||!rows.length} value={String(node.data.credentialId??'')} onChange={event=>{const row=rows.find(value=>value.id===event.target.value);if(row)patch({credentialId:row.id,credentialRevision:row.revision});else{const next:Record<string,unknown>={...node.data,credentialId:''};delete next.credentialRevision;onChange(next);}}}><option value="">Selecione pelo nome</option>{rows.map(row=><option key={row.id} value={row.id}>{row.name} · {row.type}</option>)}</select></label>

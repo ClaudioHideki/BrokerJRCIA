@@ -340,4 +340,9 @@ A candidata local codex/broker-p0-r05-20261215 reúne a API 7181bd0 e o Flow aa8
 ## 16/12 · [Ensaio do Flow](ENSAIO-FLOW-1612.md)
 
 - [x] Testar no simulador 35 regras de script, 6 contratos POST e 176 saídas da captura.
-- [ ] Comprovar a associação das 38 opções provisórias e completar os grupos sem ligações antes de habilitar execução externa.
+- [x] Conferir as 38 opções de menus individuais na interface de origem.
+- [ ] Completar os grupos sem ligações antes de habilitar execução externa.
+
+## 16/12 · [Prévia no servidor e motor nativo](EXECUCAO-GRUPOS.md)
+
+TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta as três regras de script e o worker HTTP v2 valida o perfil de encaminhamento. Conferidas as 176 saídas. Pendem ligações ausentes na origem e homologação do atendimento externo.

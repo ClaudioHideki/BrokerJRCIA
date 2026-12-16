@@ -1,4 +1,4 @@
-import {WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
+import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
 import { FlowGraphSchema, AutomationHandoffConfigSchema, hasNativeHandoffConfig, automationNodePorts, menuOptions,InputCaptureConfigSchema,parseInputCapture,parseMediaInputCapture,
   ConversationEffectConfigSchema, MediaEffectConfigSchema, ConversationEffectWaitSchema,MenuAttemptConfigSchema,IntakeHandoffCaptureSchema,
@@ -413,7 +413,16 @@ export async function executeAutomation(
       const payload={...node.data,nodeType:node.type,runtimeStateVersion:stateVersion,variables};record.output={queued:true,kind};effects.push({nodeId:node.id,ordinal:effects.length,kind,payload});
       state.nodeId=node.id;state.waiting={kind:'IO',nodeId:node.id};return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:node.id}});
     }
-    if(node.type==='variable'){const key=string(node.data.variable);if(safeKey(key))variables[key]=stateVersion===2?renderRuntimeValue(node.data.value,variables):renderFlowText(node.data.value,variables);}
+    if(node.type==='variable'){
+      const key=string(node.data.variable);
+      if(node.data.scriptV1!==undefined){
+        const script=FlowScriptSchema.parse(node.data.scriptV1);
+        if(script.variable!==key||!safeKey(key))throw Error('AUTOMATION_SCRIPT_TARGET_INVALID');
+        const value=runFlowScript(script,runtimeText(variables.message),runtimeText(variables.destino),runtimeText(variables.contact));
+        if(value===undefined)throw Error('AUTOMATION_SCRIPT_INPUT_REQUIRED');
+        variables[key]=value;
+      }else if(safeKey(key))variables[key]=stateVersion===2?renderRuntimeValue(node.data.value,variables):renderFlowText(node.data.value,variables);
+    }
     let port='next';
     if(node.type==='switch'){
       port=selectSwitchPort(SwitchNodeConfigSchema.parse(node.data),variables);

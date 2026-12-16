@@ -1,0 +1,65 @@
+import {it,expect} from 'vitest';
+import {executeAutomation} from '../../src/modules/automations/engine.js';
+import {forwardContactConfig,previewGroupedDraft,GroupedInputSchema} from '../../src/modules/automations/grouped-flow.js';
+import type {DefinitionRow} from '../../src/modules/automations/repository.js';
+import type {PublishedAutomation} from '../../src/modules/automations/types.js';
+
+const id='0c478e25-02f5-4230-97ae-996525abbe74';
+const nodes=[
+ ['start',{op:'next'}],['Script',{op:'set',variable:'destino',value:'sales'}],
+ ['Script',{op:'context',variable:'packet'}],['APIV2',{op:'post',service:'A',variable:'packet'}],
+ ['Human',{op:'handoff'}]
+] as const;
+const row={id,organizationId:'tenant',draftRevision:2,lifecycleStatus:'DRAFT',draftGraph:{
+ nodes:nodes.map(([type,trial],i)=>({id:'n'+i,type:i?'unsupported':'start',label:type,position:{x:0,y:i},
+ data:{trial,sourceType:type}})),
+ edges:nodes.slice(1).map((_,i)=>({id:'e'+i,source:'n'+i,target:'n'+(i+1),port:'next'}))
+}} as unknown as DefinitionRow;
+const input={diagrams:[{id,revision:2}],answers:[],hours:true,outcome:'ok'} as const;
+it('executes typed translations and constants in the regular runtime without reinterpreting values',async()=>{
+ const graph={nodes:[{id:'s',type:'start',data:{}},{id:'v',type:'variable',data:{variable:'rating',scriptV1:{op:'translate',values:['Good','Bad'],variable:'rating'}}},
+ {id:'t',type:'variable',data:{variable:'destino',scriptV1:{op:'set',variable:'destino',value:'sales'}}},
+ {id:'j',type:'variable',data:{variable:'packet',scriptV1:{op:'context',variable:'packet'}}},{id:'end',type:'end',data:{}}],
+ edges:['s','v','t','j'].map((source,i)=>({source,target:['v','t','j','end'][i],port:'next'}))};
+ const flow={automationId:id,version:1,runtimeStateVersion:2,graph} as unknown as PublishedAutomation;
+ const result=await executeAutomation(flow,{eventType:'MESSAGE',text:'2',now:new Date()},async()=>flow,
+ {automationId:id,version:1,runtimeStateVersion:2,variables:{contact:'fixture'},stack:[],nodeId:'s',steps:0});
+ expect(result.state.variables).toMatchObject({rating:'Bad',destino:'sales',packet:JSON.stringify({destination:'sales',contact:'fixture'})});
+});
+it('dispatches one scoped HTTP v2 effect to the in-memory receiver and stops on uncertainty',async()=>{
+ for(const outcome of ['ok','error','timeout','unknown'] as const){
+  const result=await previewGroupedDraft('tenant',id,GroupedInputSchema.parse({...input,outcome}),[row]);
+  expect(result.status).toBe(outcome==='ok'?'handoff':outcome);
+  expect(result.requests).toEqual([{nodeId:'n3',service:'A',outcome}]);
+  expect(result.trace.length).toBe(outcome==='ok'?5:4);
+ }
+});
+it('rejects client destinations, additional groups, stale drafts and wrong tenants',async()=>{
+ expect(GroupedInputSchema.safeParse({...input,url:'https://example.invalid'}).success).toBe(false);
+ const args=GroupedInputSchema.parse(input);
+ for(const invalid of [{...row,organizationId:'other'},{...row,draftRevision:3},{...row,lifecycleStatus:'ARCHIVED' as const}])
+  await expect(previewGroupedDraft('tenant',id,args,[invalid])).rejects.toThrow();
+ await expect(previewGroupedDraft('tenant',id,args,[row,row])).rejects.toThrow();
+});
+
+it('generates a native POST for the worker with revision pinning and no retry',async()=>{
+ const config=forwardContactConfig({url:'https://partner.example.test/forward',credentialId:id,credentialRevision:4});
+ const graph={nodes:[{id:'s',type:'start',data:{}},{id:'api',type:'http',data:config}],
+  edges:[{source:'s',target:'api',port:'next'}]};
+ const flow={automationId:id,version:1,runtimeStateVersion:2,graph} as unknown as PublishedAutomation;
+ const r=await executeAutomation(flow,{eventType:'MESSAGE',text:'test',now:new Date()},async()=>flow);
+ expect(r.status).toBe('WAITING');
+ expect(r.effects).toMatchObject([{kind:'IO_HTTP',payload:{method:'POST',requestProfile:'FORWARD_CONTACT',credentialRevision:4,retryAttempts:0}}]);
+});
+it('requires the outgoing connection to use the success port on a native POST',async()=>{
+ const changed=structuredClone(row);
+ const api=changed.draftGraph.nodes[3]!;
+ api.type='http';
+ api.data={...forwardContactConfig({url:'https://partner.example.test/forward',credentialId:id,credentialRevision:4}),forwardService:'B',contextVariable:'packet'};
+ changed.draftGraph.edges[3]!.port='success';
+ const result=await previewGroupedDraft('tenant',id,GroupedInputSchema.parse(input),[changed]);
+ expect(result.requests).toMatchObject([{service:'B',outcome:'ok'}]);
+ expect(result.status).toBe('handoff');
+ api.data.bodyJson='{}';
+ expect((await previewGroupedDraft('tenant',id,GroupedInputSchema.parse(input),[changed])).status).toBe('blocked');
+});

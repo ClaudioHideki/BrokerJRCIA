@@ -355,6 +355,7 @@ const ROUTE_POLICIES = Object.freeze({
   'GET /v1/integrations/chatwoot/connections/{id}/attendance-catalog': policy('apps/api/src/http/routes/integrations.ts','JWT_CURRENT_MEMBERSHIP','OWNER_ADMIN',true,'READ_ONLY','NO_STORE_METADATA_ONLY','RLS_CURRENT_CHANNEL_ACCOUNT_INBOX_APPROVED_DESTINATION_CREDENTIAL_REVISION_RECHECK'),
   ...Object.fromEntries([
     'GET /v1/automations/status', 'GET /v1/automations', 'GET /v1/automations/{id}',
+    'POST /v1/automations/{id}/grouped-preview',
     'GET /v1/automations/migrations/legacy',
     'GET /v1/automations/{id}/versions', 'GET /v1/automations/{id}/bindings',
     'GET /v1/executions', 'GET /v1/executions/{id}',

@@ -17,6 +17,10 @@ const base = z.strictObject({
   telefone: z.string().regex(/^\d{10,11}$/),
 });
 const profiles = {
+  FORWARD_CONTACT: z.strictObject({
+    destination:z.string().trim().min(1).max(250).regex(/^[^{}\x00-\x1f]+$/),
+    contact:z.string().trim().min(1).max(100).regex(/^[^{}\x00-\x1f]+$/),
+  }),
   DOCUMENT: document,
   RECENT: base.extend({ opcaoConsulta: z.literal(1) }),
   OPEN: base.extend({ opcaoConsulta: z.literal(2) }),
