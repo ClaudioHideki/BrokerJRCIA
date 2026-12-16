@@ -3,14 +3,30 @@ import {z} from 'zod';
 const name=z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/).refine(v=>!['constructor','prototype'].includes(v));
 const label=z.string().min(1).max(250);
 const address=z.tuple([label,label]);
+const template=z.string().min(1).max(1000).refine(value=>{
+ const slots=value.match(/\{\{([a-zA-Z][a-zA-Z0-9_]{0,63})\}\}|[{}]/g)??[];
+ return !!value.trim()&&slots.length<=32&&slots.every(slot=>slot.length>4&&name.safeParse(slot.slice(2,-2)).success);
+});
 const scripts=[
+ z.strictObject({op:z.literal('template'),variable:name,template,transform:z.enum(['none','upper','lower','trim'])}),
  z.strictObject({op:z.literal('set'),variable:name,value:label}),
  z.strictObject({op:z.literal('translate'),variable:name,values:z.array(label).min(1).max(50)}),
  z.strictObject({op:z.literal('context'),variable:name}),
 ] as const;
 export const FlowScriptSchema=z.discriminatedUnion('op',scripts);
-export function runFlowScript(script:z.infer<typeof FlowScriptSchema>,last:string,destination:string,contact:string){
+export function runFlowScript(script:z.infer<typeof FlowScriptSchema>,last:string,destination:string,contact:string,lookup?:(key:string)=>string|undefined){
  switch(script.op){
+  case 'template':{
+   let failed=false;
+   const rendered=script.template.replace(/\{\{(\w+)\}\}/g,(_,key:string)=>{
+    const v=key==='message'?last:lookup?.(key);
+    if(v===undefined||v.length>4096){failed=true;return ''}
+    return v;
+   });
+   if(failed||rendered.length>4096)return undefined;
+   const result=script.transform==='upper'?rendered.toUpperCase():script.transform==='lower'?rendered.toLowerCase():script.transform==='trim'?rendered.trim():rendered;
+   return result.length<=4096?result:undefined;
+  }
   case 'set':return script.value;
   case 'translate':
    if(!last)return undefined;
@@ -191,8 +207,8 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
     }
     break;
    }
-   case 'set':case 'translate':case 'context':{
-    const value=runFlowScript(r,last,vars.destino??'','LAB');
+   case 'template':case 'set':case 'translate':case 'context':{
+    const value=runFlowScript(r,last,vars.destino??'','LAB',key=>vars[key]);
     if(value===undefined)return stop('blocked');
     vars[r.variable]=value;break;
    }

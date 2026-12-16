@@ -32,7 +32,7 @@ export const humanType=(n:FlowNode)=>n.data.forwardService?'API v2':n.data.scrip
 export const childOf=(s:Studio,n:FlowNode)=>n.type==='unsupported'&&n.data.sourceType==='Group'?
  s.branches.find(b=>b.depth>0&&entryId(b.item)===n.id)?.item:undefined;
 export const pathTo=(s:Studio,b:Bot)=>'/automations/'+b.id+'/edit'+s.suffix;
-export type Drawer='library'|'details'|'tree'|'find'|'variable'|'tag'|'style'|'more'|'trial'|'';
+export type Drawer='library'|'details'|'tree'|'find'|'script'|'variable'|'tag'|'style'|'more'|'trial'|'';
 const styles={normal:'Padrão',compact:'Compacto',contrast:'Alto contraste'};
 export type CardStyle=keyof typeof styles;
 const preferenceKey='jrc:flow:card-style';
@@ -52,6 +52,7 @@ function DraftResources({nodes,kind,jump,create,close}:{
  const matches=nodes.flatMap(n=>{
   if(n.type==='unsupported'){
    const rule=readRule(n.data);
+   if(variable&&rule?.op==='form')return rule.fields.map(f=>({name:f.variable,id:n.id,label:n.label}));
    return variable&&rule&&'variable' in rule&&rule.op!=='post'?[{name:rule.variable,id:n.id,label:n.label}]:[];
   }
   if(!variable)return n.type==='tag'?[{name:n.label,id:n.id,label:'Tag'}]:[];
@@ -74,6 +75,7 @@ export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:
  const [query,setQuery]=useState('');
  const shortcuts=<>
   <button type="button" aria-expanded={panel==='variable'} onClick={()=>toggle('variable')}>Variáveis</button>
+  <button type="button" aria-expanded={panel==='script'} onClick={()=>toggle('script')}>Scripts</button>
   <button type="button" aria-expanded={panel==='tag'} onClick={()=>toggle('tag')}>Tags</button>
   <Link to={'/automations/'+encodeURIComponent(s.item.id)+'/versions'+s.suffix}>Versões anteriores</Link>
  </>;
@@ -88,7 +90,9 @@ export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:
  const normalize=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  const nodes=s.item.draft.graph.nodes.filter(n=>normalize(n.label+' '+humanType(n)+' '+n.id).includes(normalize(query.trim())));
  function toggle(v:Drawer){open(panel===v?'':v)}
- const jump=(id:string)=>{open('');focus(id)};
+ const jump=(id:string)=>{open('details');focus(id)};
+ const scripts=s.item.draft.graph.nodes.filter(n=>n.data.scriptV1);
+ const [scriptFilter,setScriptFilter]=useState('');
  return <>
   <header className="jrc-top">
    <Link aria-label="Voltar aos bots" to={'/automations'+s.suffix} className="jrc-back">‹ <b>JRC</b></Link>
@@ -122,6 +126,15 @@ export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:
    <h3>Personalizar editor</h3><p>Estilo dos cartões neste navegador</p>
    {(Object.keys(styles) as CardStyle[]).map(mode=><button type="button" key={mode} aria-pressed={style===mode}
     onClick={()=>{apply(mode);try{localStorage.setItem(preferenceKey,mode)}catch{/* Session only */}}}>{styles[mode]}</button>)}
+  </aside>}
+  {panel==='script'&&<aside className="jrc-list" aria-label="Scripts">
+   <button type="button" className="jrc-x" aria-label="Fechar scripts" onClick={()=>open('')}>×</button>
+   <h3>Scripts · {scripts.length}</h3>
+   <p>{editable?'Selecione um bloco para editar ou crie uma regra e conecte sua saída.':'Leitura · selecione um script para experimentar com dados fictícios.'}</p>
+   <input type="search" placeholder="Procurar bloco ou variável" aria-label="Buscar scripts" value={scriptFilter} onChange={e=>setScriptFilter(e.target.value)}/>
+   {editable&&!s.busy&&allowed('variable')&&<button type="button" onClick={()=>add('script')}>Criar script</button>}
+   {scripts.filter(n=>normalize(n.label+' '+String(n.data.variable)).includes(normalize(scriptFilter.trim()))).map(n=><button type="button" key={n.id} onClick={()=>jump(n.id)}>{n.label}<small>→ {String(n.data.variable)}</small></button>)}
+   {!scripts.length&&<p>Nenhum script neste diagrama.</p>}
   </aside>}
   {(panel==='tag'||panel==='variable')&&<DraftResources key={panel} nodes={s.item.draft.graph.nodes}
    kind={panel} close={()=>open('')} jump={jump} create={editable&&!s.busy&&allowed(panel)?()=>add(panel):undefined}/>}

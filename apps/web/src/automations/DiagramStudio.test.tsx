@@ -67,3 +67,12 @@ it('uses native draft nodes for writable shortcuts and keeps editor style separa
  fireEvent.click(button('Adicionar tag'));
  expect(onChange.mock.calls[1]![0].nodes.at(-1).type).toBe('tag');
 });
+
+it('starts a native text script from the scripts drawer and opens its inspector',()=>{
+ const {onChange,container}=studio(true);
+ fireEvent.click(button('Scripts'));
+ fireEvent.click(button('Criar script'));
+ const draft=onChange.mock.calls[0]![0];
+ expect(draft.nodes.at(-1).data.scriptV1).toMatchObject({op:'template',variable:'resultado'});
+ expect(container.querySelector('.jrc-studio')?.getAttribute('data-drawer')).toBe('details');
+});

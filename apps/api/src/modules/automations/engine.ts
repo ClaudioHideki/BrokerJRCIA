@@ -418,7 +418,8 @@ export async function executeAutomation(
       if(node.data.scriptV1!==undefined){
         const script=FlowScriptSchema.parse(node.data.scriptV1);
         if(script.variable!==key||!safeKey(key))throw Error('AUTOMATION_SCRIPT_TARGET_INVALID');
-        const value=runFlowScript(script,runtimeText(variables.message),runtimeText(variables.destino),runtimeText(variables.contact));
+        const value=runFlowScript(script,runtimeText(variables.message),runtimeText(variables.destino),runtimeText(variables.contact),
+          field=>Object.hasOwn(variables,field)?runtimeText(variables[field]):undefined);
         if(value===undefined)throw Error('AUTOMATION_SCRIPT_INPUT_REQUIRED');
         variables[key]=value;
       }else if(safeKey(key))variables[key]=stateVersion===2?renderRuntimeValue(node.data.value,variables):renderFlowText(node.data.value,variables);

@@ -156,3 +156,24 @@ it('validates an isolated contact field before applying the next rule',async()=>
  expect((await run(['bad','bad','bad'])).status).toBe('invalid');
  expect((await run(['bad','lab@example.test'])).status).toBe('handoff');
 });
+
+it('renders typed templates once in the runtime and grouped preview and fails closed on missing input',async()=>{
+ const {FlowScriptSchema,runFlowScript}=await import('@jrc/contracts');
+ const rule={op:'template',variable:'greeting',template:'Olá {{nome}} · {{message}}',transform:'upper'} as const;
+ expect(FlowScriptSchema.safeParse(rule).success).toBe(true);
+ for(const template of ['{{constructor}}','{{a.b}}','{{fn()}}','{{a}', '{{__proto__}}','{{ x }}','{{a}}'.repeat(33)]){
+  expect(FlowScriptSchema.safeParse({...rule,template}).success).toBe(false);
+ }
+ expect(runFlowScript(rule,'ok','','',()=>undefined)).toBeUndefined();
+ expect(runFlowScript(rule,'ok','','',()=> 'x'.repeat(4100))).toBeUndefined();
+ const graph={nodes:[{id:'s',type:'start',label:'Start',data:{trial:{op:'next'}}},
+ {id:'a',type:'variable',label:'A',data:{variable:'nome',scriptV1:{op:'set',variable:'nome',value:'{{outra}}'}}},
+ {id:'b',type:'variable',label:'B',data:{variable:'greeting',scriptV1:rule}},{id:'end',type:'end',label:'Fim',data:{trial:{op:'end'}}}],
+ edges:['s','a','b'].map((source,i)=>({source,target:['a','b','end'][i],port:'next'}))};
+ const flow={automationId:id,version:1,runtimeStateVersion:2,graph} as unknown as PublishedAutomation;
+ const result=await executeAutomation(flow,{eventType:'MESSAGE',text:'oi',now:new Date()},async()=>flow);
+ expect(result.state.variables.greeting).toBe('OLÁ {{OUTRA}} · OI');
+ graph.nodes[0]!.data={trial:{op:'capture',variable:'resposta'}} as never;
+ const preview=await previewGroupedDraft('tenant',id,GroupedInputSchema.parse({...input,answers:['oi']}),[{...row,draftGraph:graph} as unknown as DefinitionRow]);
+ expect(preview.vars.greeting).toBe('OLÁ {{OUTRA}} · OI');
+});

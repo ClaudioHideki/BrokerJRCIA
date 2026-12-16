@@ -283,3 +283,8 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 | Grupos de reserva | Dois inícios sem continuação confirmados. O editor alerta e o servidor não avança |
 
 Não somar estas verificações a uma contagem de tipos inteiramente implementados. [Detalhes](EXECUCAO-GRUPOS.md).
+
+
+## 16/12 · Painel do bot e scripts
+
+[Mapa das nove abas, editor, contrato, evidência REA e pendências](PAINEL-SCRIPTS.md). Paridade parcial. O sexto POST depende da condição de horário após captura e a entrada de #78 permanece sem vínculo comprovado. Testes em BotConsole, ScriptDesk, DiagramStudio e grouped-flow.

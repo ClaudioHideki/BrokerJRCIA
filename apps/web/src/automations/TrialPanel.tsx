@@ -168,7 +168,7 @@ export function TrialFields({node,change}:{node:FlowNode;change:(data:FlowNode['
   change({...node.data,variable,scriptV1});
  };
  const mode=native&&<label>Regra da variável<select value={node.data.scriptV1?r?.op:'simple'} onChange={e=>configure(e.target.value)}>
-  <option value="simple">Valor ou expressão</option><option value="set">Script · valor fixo</option>
+  {r?.op==='template'&&<option value="template">Script · compor texto</option>}<option value="simple">Valor ou expressão</option><option value="set">Script · valor fixo</option>
   <option value="translate">Script · traduzir resposta</option><option value="context">Script · montar contexto</option>
  </select></label>;
  if(!r)return mode||null;
@@ -193,6 +193,7 @@ export function TrialFields({node,change}:{node:FlowNode;change:(data:FlowNode['
    </details>)}
   </>}
   {r.op==='capture'&&r.format&&<p>Validação · {r.format==='text'?'Qualquer texto':r.format==='email'?'E-mail':'Telefone'} · 3 tentativas</p>}
+  {r.op==='template'&&<p>Salvar em <b>{r.variable}</b> · modelo de texto</p>}
   {native&&r.op==='context'&&<ValueField variable label="Variável de saída" value={r.variable} commit={variable=>set({variable})}/>}
   {r.op==='post'?<p>POST · Serviço {r.service} · corpo em {r.variable}. Resposta simulada.</p>
    :r.op==='context'?<p>Gerar {r.variable} com as variáveis destino e contact. No ensaio, o contato é fictício.</p>

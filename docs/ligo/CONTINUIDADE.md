@@ -367,3 +367,8 @@ Conferidas oito regras de palavras-chave com 13 frases, três avisos de inativid
 - [ ] Obter as regras faltantes de reserva antes de ligar os grupos. Nenhum encaminhamento externo foi habilitado.
 
 Ver [evidências, testes e limites](EXECUCAO-GRUPOS.md). Foram 40 testes focados e 202 casos privados locais, com os 35 scripts, seis contratos, 185 ligações e duas verificações adicionais de grupos incompletos.
+
+
+## 16/12 · Painel do bot e scripts
+
+[Mapa das nove abas, editor, contrato, evidência REA e pendências](PAINEL-SCRIPTS.md). Paridade parcial. O sexto POST depende da condição de horário após captura e a entrada de #78 permanece sem vínculo comprovado. Testes em BotConsole, ScriptDesk, DiagramStudio e grouped-flow.

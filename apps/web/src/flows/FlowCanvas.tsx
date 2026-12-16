@@ -2,6 +2,7 @@ import {Link} from 'react-router';
 import {childOf, humanType, initialCardStyle, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
 import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
 import {RouteReview} from '../automations/RouteReview.js';
+import {ScriptDesk,outputNames} from '../automations/ScriptDesk.js';
 import {TrialFields} from '../automations/TrialPanel.js';
 import {LigoPalette,normalizeBlockSearch} from '../automations/LigoPalette';
 import { apiDraft,makeSurvey,mapMenuEdge } from '../automations/ligo.js';
@@ -93,7 +94,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
  }
  function toolbarZoom(factor:number){const viewport=scrollRef.current;zoomAt(view.current.zoom*factor,(viewport?.clientWidth||800)/2,(viewport?.clientHeight||600)/2);}
  function focusNode(id:string){const current=graph.nodes.find(n=>n.id===id);if(!current)return;autoFrame.current=null;setSelected(id);const viewport=scrollRef.current;updateView(1,{x:(viewport?.clientWidth||800)/2-(current.position.x+offset.x+110),y:(viewport?.clientHeight||600)/2-(current.position.y+offset.y+70)});}
- useLayoutEffect(()=>{if(focusRequest)focusNode(focusRequest.nodeId);},[focusRequest]);
+ useLayoutEffect(()=>{if(focusRequest){focusNode(focusRequest.nodeId);if(studio&&graph.nodes.some(n=>n.id===focusRequest.nodeId))setPanel('details')}},[focusRequest]);
  function removeNode(id:string){const target=graph.nodes.find(entry=>entry.id===id);if(!editable||!target||target.type==='start')return;const connected=graph.edges.filter(edge=>edge.source===id||edge.target===id).length;if(connected&&!window.confirm('Remover “'+target.label+'” e suas '+connected+' conexões? Você poderá desfazer esta alteração.'))return;emitGraph({...graph,nodes:graph.nodes.filter(entry=>entry.id!==id),edges:graph.edges.filter(edge=>edge.source!==id&&edge.target!==id)});setSelected(graph.nodes.find(entry=>entry.type==='start')?.id??'');setConnecting(null);}
  function centerSelection(){focusNode(graph.nodes.find(n=>n.id===selected)?.id??graph.nodes[0]?.id??'');}
  function duplicate(){if(!editable||!node||node.type==='start'||graph.nodes.length>=150)return;const id=crypto.randomUUID();emitGraph({...graph,nodes:[...graph.nodes,{...node,id,label:`${node.label} (cópia)`,position:{x:node.position.x+40,y:node.position.y+40},data:{...node.data}}]});setSelected(id);}
@@ -136,11 +137,12 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   if(['tag','attribute','note','resolve'].includes(type))Object.assign(defaults,{conversationEffectVersion:2,operation:type,channelId:'',target:'action.result',timeoutMs:15000,...(type==='note'?{text:''}:type==='resolve'?{status:'RESOLVED'}:{resourceId:'',resourceRevision:'',...(type==='attribute'?{valueSource:{kind:'LITERAL',value:''}}:{})})});
   return defaults;
  };
- const add=(type:string,position?:{x:number;y:number})=>{
+ const add=(type:string,position?:{x:number;y:number},script=false)=>{
+  if(!editable||graph.nodes.length>=150)return;
   const definition=catalog.find(n=>n.type===type)!;
   const id=crypto.randomUUID();
-  const defaults=initialData(type);
-  emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:definition.label,position:position??{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:defaults}]});
+  const defaults=script?{variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}}:initialData(type);
+  emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:script?'Novo script':definition.label,position:position??{x:80+(graph.nodes.length%4)*270,y:80+Math.floor(graph.nodes.length/4)*190},data:defaults}]});
   setSelected(id);if(studio)setPanel('details');
  };
  function addWhatsAppDraft(){
@@ -156,9 +158,9 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
  const child=studio&&node?childOf(studio,node):undefined;
  return <div className={'flows-builder'+(studio?' jrc-studio':'')} data-drawer={panel} data-style={studio?style:undefined} onKeyDown={e=>{if(studio&&e.key==='Escape')setPanel('')}}>
   {studio&&<StudioBar s={studio} panel={panel} open={setPanel} focus={focusNode} editable={editable}
-   style={style} apply={setStyle} add={add} allowed={type=>graph.nodes.length<150&&catalog.some(entry=>entry.type===type)}/>}
+   style={style} apply={setStyle} add={type=>type==='script'?add('variable',undefined,true):add(type)} allowed={type=>graph.nodes.length<150&&catalog.some(entry=>entry.type===type)}/>}
   <aside className="flows-palette">{studio&&<button className="jrc-x" type="button" aria-label="Fechar biblioteca" onClick={()=>setPanel('')}>×</button>}
-   {catalog.some(item=>item.version===1)&&<LigoPalette expanded={!!studio} catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={add} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
+   {catalog.some(item=>item.version===1)&&<LigoPalette expanded={!!studio} catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={type=>add(type,undefined,type==='variable')} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
    {catalog.some(item=>item.version===1)&&<RouteReview graph={graph} focus={focusNode}/>}
    <div className="bot-locate"><label>Localizar bloco<input type="search" placeholder="Nome ou ID no fluxo" value={locate} maxLength={160} onChange={e=>setLocate(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setLocate('');if(e.key==='Enter'&&matches[0]){e.preventDefault();focusNode(matches[0].id)}}}/></label>
    {term&&<div aria-live="polite">{!matches.length?'Nenhum bloco encontrado':matches.map(n=><button type="button" key={n.id} title={n.id} onClick={()=>focusNode(n.id)}>Ir para {n.label}</button>)}</div>}</div>
@@ -210,7 +212,8 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
     {child&&<Link className="jrc-group" to={pathTo(studio,child)}>Entrar em {child.name} →</Link>}
     {node.type==='unsupported'&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
     <Neighbours graph={graph} node={node} go={jump}/>
-   </>}{node?<fieldset disabled={!editable}>
+   </>}{node?.type==='variable'&&<ScriptDesk key={node.id} node={node} names={outputNames(studio?studio.branches.filter(b=>b.item.organizationId===studio.item.organizationId).flatMap(b=>b.item.id===studio.item.id?graph.nodes:b.item.draft.graph.nodes):graph.nodes)} apply={editable?data=>patch({data}):undefined}/>}
+   {node?<fieldset disabled={!editable}>
    {(studio||node.type==='variable')&&<TrialFields key={node.id} node={node} change={data=>patch({data})}/>}
    <label>Nome do bloco<input value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}

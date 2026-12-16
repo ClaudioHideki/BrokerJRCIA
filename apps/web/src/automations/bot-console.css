@@ -1,0 +1,17 @@
+.bot-console{margin:18px 0;background:white;border:1px solid #dbe5ed;border-radius:16px;overflow:hidden;color:#103352}
+.bot-console header,.bot-console nav,.bot-console .bot-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bot-console header{padding:18px 22px;background:#f0f8f9}
+.bot-console header div{margin-right:auto;min-width:0;overflow-wrap:anywhere}
+.bot-console h2,.bot-console h3{margin:4px 0 10px}
+.bot-console nav{border-bottom:1px solid #dce7ef;padding:10px 16px;gap:4px}
+.bot-console button,.bot-console header a{font:600 14px system-ui;background:white;color:#12445e;border-radius:8px;border:1px solid #d3e0e9;cursor:pointer;padding:9px 12px;text-decoration:none}
+.bot-console nav button{border-color:transparent}
+.bot-console button:hover,.bot-console .bot-row:hover{background:#eff8f8}
+.bot-console nav button[aria-pressed=true],.bot-console header a{background:#006f69;color:white}
+.bot-console-body{padding:20px;overflow-wrap:anywhere}
+.bot-console-body input{width:min(100%,400px);border:1px solid #b7cbd8;padding:12px;border-radius:8px;margin-bottom:14px}
+.bot-console .bot-row{justify-content:space-between;color:#006761;text-decoration:none;border-top:1px solid #e0e9ef;padding:13px 6px;font-weight:600}
+.bot-console small{color:#496378;font-weight:500}
+.bot-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px}
+.bot-kpis button{text-align:left}
+.bot-kpis b{display:block;font-size:26px;color:#006f69}

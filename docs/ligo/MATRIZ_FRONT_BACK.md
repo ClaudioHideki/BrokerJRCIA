@@ -273,3 +273,8 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 |---|---|---|---|---|
 | Humano e formulário | TrialPanel e TrialFields | POST grouped-preview, previewGroupedDraft e walkGroupedDraft | Regras no rascunho da empresa. Sem tarefa externa | grouped-flow.test.ts e TrialPanel.test.tsx. Simulado |
 | Diagrama sem saída | DiagramStudio e TrialPanel | Diagnósticos empty e detached no mesmo interpretador | Leitura do grafo salvo. Sem avanço automático | Dois grupos verificados, jornada de negócio pendente |
+
+
+## 16/12 · Painel do bot e scripts
+
+[Mapa das nove abas, editor, contrato, evidência REA e pendências](PAINEL-SCRIPTS.md). Paridade parcial. O sexto POST depende da condição de horário após captura e a entrada de #78 permanece sem vínculo comprovado. Testes em BotConsole, ScriptDesk, DiagramStudio e grouped-flow.
