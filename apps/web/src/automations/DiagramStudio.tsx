@@ -5,6 +5,8 @@ import type {ApiClient} from '../api/client.js';
 import {listAutomations} from './api.js';
 import {blockNames,diagramFamily,entryId,type Branch} from './diagram-family.js';
 import './diagram-studio.css';
+import {TrialPanel} from './TrialPanel.js';
+import {readRule} from './trial.js';
 
 export interface Studio {
  item:Bot;branches:Branch[];dirty:boolean;suffix:string;close:()=>void;busy?:boolean;save?:()=>void;test?:()=>void;
@@ -30,7 +32,7 @@ export const humanType=(n:FlowNode)=>n.type==='unsupported'?blockNames[String(n.
 export const childOf=(s:Studio,n:FlowNode)=>n.type==='unsupported'&&n.data.sourceType==='Group'?
  s.branches.find(b=>b.depth>0&&entryId(b.item)===n.id)?.item:undefined;
 export const pathTo=(s:Studio,b:Bot)=>'/automations/'+b.id+'/edit'+s.suffix;
-export type Drawer='library'|'details'|'tree'|'find'|'variable'|'tag'|'style'|'more'|'';
+export type Drawer='library'|'details'|'tree'|'find'|'variable'|'tag'|'style'|'more'|'trial'|'';
 const styles={normal:'Padrão',compact:'Compacto',contrast:'Alto contraste'};
 export type CardStyle=keyof typeof styles;
 const preferenceKey='jrc:flow:card-style';
@@ -48,7 +50,10 @@ function DraftResources({nodes,kind,jump,create,close}:{
  const variable=kind==='variable';
  const label=variable?'Variáveis':'Tags';
  const matches=nodes.flatMap(n=>{
-  if(n.type==='unsupported')return [];
+  if(n.type==='unsupported'){
+   const rule=readRule(n.data);
+   return variable&&rule&&'variable' in rule&&rule.op!=='post'?[{name:rule.variable,id:n.id,label:n.label}]:[];
+  }
   if(!variable)return n.type==='tag'?[{name:n.label,id:n.id,label:'Tag'}]:[];
   // Only names of output fields. Never render stored values, credentials or resource IDs.
   const names=[n.data.variable,n.data.target,n.data.errorVariable].filter((v):v is string=>
@@ -101,7 +106,9 @@ export function StudioBar({s,panel,open,focus,editable,add,allowed,style,apply}:
    <button type="button" aria-expanded={panel==='library'} onClick={()=>toggle('library')}>Blocos</button>
    <button type="button" aria-expanded={panel==='find'} onClick={()=>toggle('find')}>Buscar</button>
    <button type="button" aria-expanded={panel==='details'} onClick={()=>toggle('details')}>Detalhes</button>
+   {root.draft.graph.nodes.some(n=>n.type==='start'&&readRule(n.data))&&<button type="button" disabled={s.dirty} aria-expanded={panel==='trial'} onClick={()=>toggle('trial')}>Simular</button>}
   </nav>
+  {panel==='trial'&&<TrialPanel key={root.id} branches={s.branches} close={()=>open('')}/>}
   <div className="jrc-quick">
    <button type="button" onClick={()=>toggle('find')}>Procurar…</button>
    {personal}{actions}
@@ -152,7 +159,8 @@ export function Neighbours({graph,node,go}:{graph:FlowGraph;node:FlowNode;go:(id
  {graph.edges.filter(e=>e.source===node.id||e.target===node.id).map(e=>{
   const out=e.source===node.id;
   const other=graph.nodes.find(n=>n.id===(out?e.target:e.source));
-  return other&&<button type="button" key={e.id} onClick={()=>go(other.id)}>{out?'Ir para ':'Voltar para '}{other.label}{e.port.startsWith('review-')?' · conferir saída':''}</button>
+  const option=out&&e.port.startsWith('option-')&&Array.isArray(node.data.options)?node.data.options[Number(e.port.slice(7))-1]?.label:undefined;
+  return other&&<button type="button" key={e.id} onClick={()=>go(other.id)}>{option?String(option)+' → ':out?'Ir para ':'Voltar para '}{other.label}{e.port.startsWith('review-')?' · conferir saída':''}</button>
  })}
  {!graph.edges.some(e=>e.source===node.id||e.target===node.id)&&<p>Sem conexões locais no mapa.</p>}
  </div>;

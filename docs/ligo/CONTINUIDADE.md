@@ -336,3 +336,8 @@ A candidata local codex/broker-p0-r05-20261215 reúne a API 7181bd0 e o Flow aa8
 - JRC-254. Nove ensaios R05 em três rascunhos sintéticos, com reabertura, proteção contra revisão obsoleta e isolamento de uma empresa de controle.
 - JRC-255. A regressão de cardinalidade dos menus da Construtora cobre 68 opções em 22 menus. Os destinos comerciais continuam em revisão. Ver [jornadas](07-JORNADAS.md).
 - A matriz passou de 252 para 255 cenários e de 65 para 68 cenários testados em recortes específicos. Catálogo de blocos inalterado. Não houve nova inspeção autenticada da Ligo. Permanecem 65 painéis de chatbot e 60 de voz para inspeção. Os cenários novos não contam como painéis inspecionados.
+
+## 16/12 · [Ensaio do Flow](ENSAIO-FLOW-1612.md)
+
+- [x] Testar no simulador 35 regras de script, 6 contratos POST e 176 saídas da captura.
+- [ ] Comprovar a associação das 38 opções provisórias e completar os grupos sem ligações antes de habilitar execução externa.

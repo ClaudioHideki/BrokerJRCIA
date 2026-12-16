@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate } from 'react-router';
+import { Link, Navigate, useLocation } from 'react-router';
 
 import { useSession } from '../auth/SessionProvider.js';
 
 export function LoginPage() {
   const { status, notice, login } = useSession();
+  const location = useLocation();
+  const [landing, setLanding] = useState(/^\/automations(?:\/|$)/.test(location.state?.from ?? '') ? '/automations' : '/channels');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  if (status === 'authenticated') return <Navigate replace to="/channels" />;
-  if (status === 'selecting') return <Navigate replace to="/selecionar-organizacao" />;
+  if (status === 'authenticated') return <Navigate replace to={landing} />;
+  if (status === 'selecting') return <Navigate replace to="/selecionar-organizacao" state={{ landing }} />;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -30,7 +32,7 @@ export function LoginPage() {
         <div>
           <p className="eyebrow">JRC WhatsApp Broker</p>
           <h1 id="login-title">Acesse sua console</h1>
-          <p>Gerencie conexões e credenciais da sua organização.</p>
+          <p>Acesse os canais, bots e fluxos de atendimento da sua organização.</p>
         </div>
         {notice ? (
           <div className="notice notice--error" role="alert">
@@ -39,6 +41,11 @@ export function LoginPage() {
           </div>
         ) : null}
         <form onSubmit={(event) => void submit(event)}>
+          <label htmlFor="landing">Abrir após entrar</label>
+          <select id="landing" value={landing} onChange={event => setLanding(event.target.value)}>
+            <option value="/channels">Caixas de entrada</option>
+            <option value="/automations">Flow · Bots e automações</option>
+          </select>
           <label htmlFor="email">E-mail</label>
           <input
             id="email"

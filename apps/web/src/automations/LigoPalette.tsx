@@ -23,6 +23,7 @@ const native: Readonly<Record<string, string>> = {
   "JRC-027": "http",
   "JRC-021": "handoff",
   "JRC-028": "http",
+  "JRC-029": "variable",
   "JRC-033": "subflow",
   "JRC-034": "condition",
 };
@@ -31,7 +32,9 @@ export function LigoPalette({
   editable,
   onAdd,
   onPreview,
+  expanded = false,
 }: {
+  expanded?: boolean;
   catalog: readonly {
     type: string;
     label: string;
@@ -42,13 +45,14 @@ export function LigoPalette({
   onAdd: (type: string) => void;
   onPreview?: (() => void) | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(expanded);
+  const [group, setGroup] = useState("");
   const [origin, setOrigin] = useState("Chatbot");
   const [query, setQuery] = useState("");
   const term = normalizeBlockSearch(query);
   const rows = references.filter(
     ([id, module, category, name]) =>
-      module === origin &&
+      module === origin && (!group || category === group) &&
       normalizeBlockSearch([id, category, name].join(" ")).includes(term),
   );
   return (
@@ -69,9 +73,16 @@ export function LigoPalette({
         <>
           <label>
             Biblioteca de origem
-            <select value={origin} onChange={(e) => setOrigin(e.target.value)}>
+            <select value={origin} onChange={(e) => { setGroup(""); setOrigin(e.target.value); }}>
               <option>Chatbot</option>
               <option>URA</option>
+            </select>
+          </label>
+          <label>
+            Categoria de bloco
+            <select value={group} onChange={e=>setGroup(e.target.value)}>
+              <option value="">Todas as categorias</option>
+              {Array.from(new Set(references.filter(r=>r[1]===origin).map(r=>r[2]))).map(c=><option key={c}>{c}</option>)}
             </select>
           </label>
           <label>
@@ -116,6 +127,7 @@ export function LigoPalette({
                     {category} · {id}
                   </small>
                   <strong>{name}</strong>
+                  {id==="JRC-029"&&<small>Atribuir variável sem executar JavaScript</small>}
                   {id === "JRC-024" && onPreview ? (
                     <button
                       type="button"

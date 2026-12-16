@@ -25,6 +25,7 @@ it("checks each of 142 rows and the complete allowlist of native shortcuts", () 
     [21, "handoff"],
     [27, "http"],
     [28, "http"],
+    [29, "variable"],
     [33, "subflow"],
     [34, "condition"],
   ]);
@@ -49,5 +50,5 @@ it("checks each of 142 rows and the complete allowlist of native shortcuts", () 
         expect(add).toHaveBeenLastCalledWith(type);
       });
   }
-  expect(add).toHaveBeenCalledTimes(15);
+  expect(add).toHaveBeenCalledTimes(16);
 });

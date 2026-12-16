@@ -1,0 +1,16 @@
+.jrc-studio .jrc-trial {overflow-wrap:anywhere;font-size:13px;color:#153758}
+.jrc-trial .trial-settings,.jrc-trial form {display:flex;gap:6px;margin:10px 0}
+.jrc-trial .trial-settings>* {width:calc(50% - 3px);min-width:0}
+.jrc-trial :is(select,form button,.trial-settings button) {padding:8px 4px;border:1px solid #b3cbda;background:white;border-radius:8px;color:#074076;font:inherit}
+.jrc-trial form input {min-width:0;margin-bottom:0!important}
+.jrc-trial form button:enabled {color:white;background:#006b61}
+.jrc-trial button:disabled {opacity:.6}
+.jrc-studio .trial-chat p,.trial-chat b {display:block;margin:6px 0;background:#eff5fa;padding:10px;border-radius:3px 12px 12px;white-space:pre-line;line-height:1.5;color:#173553}
+.trial-chat b {margin-left:15%;background:#d6f6ee;color:#065e55;border-radius:12px 3px 12px 12px}
+.trial-chat small {display:block;color:#80500d}
+.trial-chat strong,.jrc-trial summary {display:block;padding:10px 0}
+.jrc-trial summary {cursor:pointer;font-weight:600;border-top:1px solid #dde7ee}
+.jrc-studio .ligo-palette {grid-column:1/-1}
+.jrc-studio .ligo-palette ul {max-height:38vh;overflow-y:auto;overscroll-behavior:contain}
+.jrc-studio .ligo-palette select {width:100%}
+@media(max-width:400px){.jrc-studio .jrc-switch button{font-size:10px;padding:3px}}

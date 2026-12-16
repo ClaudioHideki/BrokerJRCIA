@@ -261,3 +261,8 @@ Cada linha mede um cenário. A presença de um candidato não confirma equivalê
 | JRC-253 | Importação | Jornadas R05 | Saídas de menu antes de salvar | LigoReview | TESTADO | Escolher destinos em ordem inversa, impedir porta duplicada, desfazer e reabrir o rascunho. |
 | JRC-254 | Bots | Jornadas R05 | Rascunhos R05 por empresa | Playground | TESTADO | Salvar revisão 2, rejeitar gravação obsoleta, reabrir três rascunhos e simular nove caminhos sem cruzar empresas. |
 | JRC-255 | Importação | Jornadas R05 | Menus da Construtora | prepareMenuRoute | TESTADO | Exercitar 68 escolhas, 22 limites de tentativas e 22 expirações com rótulos sintéticos. |
+
+## 16/12 · [Ensaio do Flow](ENSAIO-FLOW-1612.md)
+
+- [x] Testar no simulador 35 regras de script, 6 contratos POST e 176 saídas da captura.
+- [ ] Comprovar a associação das 38 opções provisórias e completar os grupos sem ligações antes de habilitar execução externa.

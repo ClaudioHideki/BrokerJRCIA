@@ -2,6 +2,7 @@ import {Link} from 'react-router';
 import {childOf, humanType, initialCardStyle, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
 import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
 import {RouteReview} from '../automations/RouteReview.js';
+import {TrialFields} from '../automations/TrialPanel.js';
 import {LigoPalette,normalizeBlockSearch} from '../automations/LigoPalette';
 import { apiDraft,makeSurvey,mapMenuEdge } from '../automations/ligo.js';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -157,7 +158,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   {studio&&<StudioBar s={studio} panel={panel} open={setPanel} focus={focusNode} editable={editable}
    style={style} apply={setStyle} add={add} allowed={type=>graph.nodes.length<150&&catalog.some(entry=>entry.type===type)}/>}
   <aside className="flows-palette">{studio&&<button className="jrc-x" type="button" aria-label="Fechar biblioteca" onClick={()=>setPanel('')}>×</button>}
-   {catalog.some(item=>item.version===1)&&<LigoPalette catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={add} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
+   {catalog.some(item=>item.version===1)&&<LigoPalette expanded={!!studio} catalog={catalog} editable={editable&&graph.nodes.length<150} onAdd={add} onPreview={handoffContext?addWhatsAppDraft:undefined}/>}
    {catalog.some(item=>item.version===1)&&<RouteReview graph={graph} focus={focusNode}/>}
    <div className="bot-locate"><label>Localizar bloco<input type="search" placeholder="Nome ou ID no fluxo" value={locate} maxLength={160} onChange={e=>setLocate(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setLocate('');if(e.key==='Enter'&&matches[0]){e.preventDefault();focusNode(matches[0].id)}}}/></label>
    {term&&<div aria-live="polite">{!matches.length?'Nenhum bloco encontrado':matches.map(n=><button type="button" key={n.id} title={n.id} onClick={()=>focusNode(n.id)}>Ir para {n.label}</button>)}</div>}</div>
@@ -210,6 +211,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
     {node.type==='unsupported'&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
     <Neighbours graph={graph} node={node} go={jump}/>
    </>}{node?<fieldset disabled={!editable}>
+   {studio&&<TrialFields key={node.id} node={node} change={data=>patch({data})}/>}
    <label>Nome do bloco<input value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
    {node.type==='start'&&catalog.some(item=>item.type==='start'&&item.version===1)&&<EntryEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>}

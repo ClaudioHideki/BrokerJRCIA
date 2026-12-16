@@ -199,3 +199,8 @@ Uma tarefa deve registrar problema, escopo, critério de aceite, evidência/arqu
 - [x] Reabrir e verificar os três rascunhos R05 e ensaiar a cardinalidade de 22 menus da Construtora.
 - [ ] Reproduzir p95 e p99 de admissão com concorrência, mídia e diferentes empresas. Medir a fila sob carga mista e demonstrar entrega física incluindo o agente.
 - [ ] Confirmar destinos da Construtora e homologar a revisão da candidata em laboratório antes de avaliar qualquer promoção. [Evidências](docs/testing/RESULTADOS.md).
+
+## 16/12 · [Ensaio do Flow](docs/ligo/ENSAIO-FLOW-1612.md)
+
+- [x] Testar no simulador 35 regras de script, 6 contratos POST e 176 saídas da captura.
+- [ ] Comprovar a associação das 38 opções provisórias e completar os grupos sem ligações antes de habilitar execução externa.
