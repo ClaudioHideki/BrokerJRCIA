@@ -89,6 +89,7 @@ export function ChannelsPage() {
       {visibleItems.map(item => <article className="panel" key={item.id}>
         <div className="page-heading"><div><p className="eyebrow">{labels[item.provider]}</p><h2>{item.identity.displayName ?? 'Canal sem nome'}</h2></div>
           <Link className="button button--secondary" to={`/channels/${item.id}`}>{item.transportStatus==='CONNECTED'?'Gerenciar caixa':'Conectar e gerenciar'}</Link></div>
+        {canDelete&&!item.archivedAt&&item.provider!=='CENTRAL'&&<Link className="button button--secondary" to={'/channels/'+item.id+'?area=flow'}>{item.automationName?'Gerenciar bot':'Vincular bot'}</Link>}
         {item.archivedAt&&<p className="notice">Arquivada</p>}<p>Número: {item.identity.maskedAddress??'Ainda não identificado'}</p>
         <div className="metric-grid" aria-label="Estados da caixa de entrada">
           <div className="metric"><small>WhatsApp</small><strong>{statusLabel[item.transportStatus]}</strong></div>

@@ -129,10 +129,14 @@ describe('canonical connection workspace areas', () => {
     expect(screen.getByLabelText('Automação publicada')).toHaveValue(automationId);
     fireEvent.click(screen.getByRole('button', { name: 'Vincular automação' }));
     expect(await screen.findByText('Automação vinculada. Novas mensagens usarão esta versão.')).toBeVisible();
-    expect(request).toHaveBeenCalledWith(`/v1/channels/${id}/automation`, expect.objectContaining({ method: 'PUT', body: JSON.stringify({ automationId, expectedOwnerRevision: 7 }) }));
+    expect(request).toHaveBeenCalledWith(`/v1/channels/${id}/automation`, expect.objectContaining({ method: 'PUT', body: JSON.stringify({ automationId, version: 1, expectedOwnerRevision: 7 }) }));
   });
 });
 
+it('abre o atendimento pelo link de correção dos destinos',async()=>{
+  setup('META','OWNER','?area=attendance');
+  await waitFor(()=>expect(screen.getByRole('tab',{name:'Atendimento'})).toHaveAttribute('aria-selected','true'),{timeout:2100});
+});
 describe('canonical pairing status recovery', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
   function lifecycle(initial: ChannelV1['transportStatus'], status: () => Promise<unknown>, pairStatus: ChannelV1['transportStatus'] = 'PAIRING') {

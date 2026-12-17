@@ -1,0 +1,46 @@
+.jrc-assign{width:min(620px,95vw);max-height:90dvh;overflow:auto;overscroll-behavior:contain;margin:auto;border:1px solid #d7e5ec;border-radius:18px;background:white;color:#153047;box-shadow:0 20px 80px #0b294042;padding:0 22px;line-height:1.45;text-align:left}
+.assign-summary{margin:16px 0 22px;min-width:0}
+.assign-summary .assign-summary-head,.assign-summary-head>div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.assign-summary .assign-summary-head{justify-content:space-between;margin-bottom:12px}
+.assign-summary .assign-summary-head h2{font-size:1.16rem;margin:0}
+.assign-summary-link{display:grid;grid-template-columns:1.25fr .85fr 1fr 1fr auto;align-items:center;gap:12px;padding:13px 4px;border-top:1px solid #d8e4ed;color:#153047;text-decoration:none;overflow-wrap:anywhere}
+.assign-summary-link:hover{background:#eef7fb}
+.assign-summary-link small{display:block;color:#496278}
+.assign-summary-link>strong{color:#006882}
+.assign-summary-link:last-of-type{margin-bottom:10px}
+@media(max-width:890px){.assign-summary-link{grid-template-columns:1fr 1fr}.assign-summary-link>strong{grid-column:1/-1}}
+.assign-example{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;margin:0 0 14px}
+.assign-example>p{margin:0;flex:1 1 250px}
+.assign-reserved{border:1px solid #d8e4ed;background:#f6f9fc;border-radius:12px;padding:14px 16px;margin:12px 0;overflow-wrap:anywhere}
+.assign-reserved ul,.assign-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;list-style:none;margin:9px 0;padding:0}
+.assign-reserved li{border:1px solid #c9dee8;background:white;border-radius:9px;padding:6px 10px;font-weight:500;color:#153047}
+.assign-reserved p{margin:0;color:#496278}
+.jrc-assign::backdrop{background:#09253f80}
+.jrc-assign[open]{display:block}
+.jrc-assign .assign-top,.jrc-assign .assign-actions{display:flex;align-items:center;gap:10px;position:sticky;background:white;padding:15px 0;z-index:1;flex-wrap:wrap}
+.jrc-assign .assign-top{top:0;justify-content:space-between}
+.jrc-assign .assign-top h2{font-size:1.32rem;margin:0}
+.jrc-assign .assign-top button{font:inherit;font-size:24px;padding:0;width:40px;height:40px;border:0;border-radius:9px;color:#153047;background:#edf5fa;cursor:pointer}
+.jrc-assign .assign-actions{bottom:0;justify-content:flex-end;margin-top:14px;border-top:1px solid #d5e1ed}
+.jrc-assign .assign-actions span{margin-right:auto;color:#496278;font-size:.9rem}
+.jrc-assign p{margin:8px 0;color:inherit;font-size:.95rem}
+.jrc-assign .assign-field{display:grid;gap:6px;font-weight:600}
+.jrc-assign :is(input[type=search],select){width:100%;min-width:0;box-sizing:border-box;font:inherit;color:inherit;padding:10px 12px;border:1px solid #a6becf;border-radius:8px;background:white}
+.jrc-assign .assign-choice,.jrc-assign .assign-row{display:grid;gap:5px 12px;align-items:center;margin:10px 0;padding:13px;border:1px solid #ccdae4;border-radius:12px;overflow-wrap:anywhere}
+.jrc-assign .assign-choice{grid-template-columns:20px 1fr auto;cursor:pointer}
+.jrc-assign .assign-choice:has(:checked){background:#edfafa;border-color:#007386}
+.jrc-assign .assign-choice:has(:disabled){background:#f5f7f9;cursor:default}
+.jrc-assign input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;vertical-align:middle;accent-color:#007386}
+.jrc-assign small{display:block;color:#496278;font-weight:400;font-size:.87rem}
+.jrc-assign .assign-banner,.jrc-assign .assign-warning{padding:12px 15px;border-radius:9px;background:#edf5fa;margin:7px 0;overflow-wrap:anywhere}
+.jrc-assign .assign-banner p{margin:3px 0}
+.jrc-assign .assign-warning{background:#fff1d5;color:#723e06}
+.jrc-assign .assign-tag{color:#12576b;font-size:.82rem;border-radius:20px;background:#e1eff5;padding:4px 9px;font-weight:600}
+.jrc-assign .assign-success{color:#066449}
+.jrc-assign :focus-visible{outline:3px solid #138eb1;outline-offset:2px}
+.assign-start{border-radius:12px;background:#eaf5fa;border:1px solid #d4e8f2;padding:18px;display:grid;gap:10px}
+.assign-start h2,.assign-start p{margin:0}
+.assign-start .button-row{display:flex;gap:10px;flex-wrap:wrap}
+.bot-home .automation-cards .flows-actions button.assign-open,.assign-open{font:inherit;font-weight:600;color:white;background:#007386;border:1px solid #007386;border-radius:8px;padding:9px 12px;cursor:pointer}
+.bot-home .automation-cards .flows-actions button.assign-open:hover,.assign-open:hover{background:#005669;color:white}
+@media(max-width:560px){.jrc-assign{padding:0 14px}.jrc-assign .assign-choice{grid-template-columns:20px 1fr}.jrc-assign .assign-tag{grid-column:2;justify-self:start}.jrc-assign .assign-actions .button{flex:1 1 auto}.jrc-assign .assign-actions span{width:100%}.jrc-assign .assign-actions,.jrc-assign .assign-top{padding:10px 0}}

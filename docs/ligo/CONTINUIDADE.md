@@ -1,5 +1,34 @@
 # Ligo no Broker JRC · 14/12/2026
 
+## Vínculo do bot às caixas por duas entradas · 17/12/2026
+
+A base desta entrega é `codex/broker-flow-rc-20261217` em `b27e6b6`. O administrador cria, testa e publica o bot uma vez. Cada caixa conserva a sua versão e tem um único responsável pelas novas entradas. Publicar uma versão não altera as demais caixas.
+
+- **Painel da empresa** → **Qual bot atende cada número?** → **Vincular pelo bot**. O painel resume o estado da conexão, o bot, o atendimento humano e as reservas de número oficial. Uma reserva não é um canal.
+- **Flows e automações** → cartão publicado → **Vincular caixas**, ou **Opções** → **Canais**. O editor permite abrir o mesmo seletor com a versão publicada e o rascunho salvo.
+- **Conexões e caixas** → **Vincular bot** ou **Gerenciar bot** → **Flow** → **Usar bot existente**. A caixa já vem marcada. **Criar novo bot** conserva a caixa de origem no editor.
+- Marque caixas de QR Code e Meta oficial da empresa, revise e confirme. O fluxo informa se vai trocar o bot ou a versão. As caixas omitidas continuam como estavam. O número pendente não pode ser selecionado.
+- Sem números, **Experimentar com exemplos** permite ao leitor ou administrador simular a escolha, trocar de versão e fechar o exemplo. Os dados fictícios ficam no componente e nunca vão à API. O exemplo não habilita publicação ou ativação.
+
+### Comportamento e limites
+
+A seleção usa o grafo publicado, lista paginada de canais e o responsável por caixa. O Broker já possui o contrato de vínculo. Para cada caixa comum, a web chama `PUT /v1/channels/:id/automation` com o bot, a versão e a revisão esperada do responsável. A primeira associação QR pode criar o canal de mensagens. A tela relê o estado para conferir o resultado.
+
+Para departamentos, usa o canal de mensagens da própria caixa, confere o destino, o perfil salvo, equipes, agentes, saudação, atribuição automática e conflito de AgentBot. A ativação usa `POST /v1/automations/:id/bindings` com chave de idempotência e revisões do perfil e do responsável. Cada caixa depende dos próprios destinos no JRC Conversas. Transferências fixas incompatíveis continuam sujeitas à recusa do backend.
+
+A operação é independente por caixa. O sistema preserva uma ativação bem-sucedida se outra falhar. Uma resposta incerta exige releitura. **Revisar pendentes** só inclui caixas sem confirmação. A troca de organização cancela novas tentativas. Não houve alteração de tabelas, credenciais, filas ou regras de transporte.
+
+### Evidências
+
+- Testes do seletor e da navegação em `FlowInboxAssignment.test.tsx`, `inbox-assignment.test.ts`, `ChannelDetail.test.tsx` e `BotSetupJourney.test.tsx`.
+- A integração `channel-facade-isolation.test.ts` usa PostgreSQL local e destino de saída sintético. Cobre o mesmo bot no QR e na Meta, deduplicação, pausa, nova publicação, troca de versão, concorrência e isolamento de empresas.
+- No navegador local, a versão 2 de um bot de teste foi confirmada em duas caixas simuladas. O painel reabriu o QR com a versão 2 e a caixa preservada. Conferida a janela em 390 × 844.
+- LAB da VM, porta local 18426. Somente a web recebeu imagem local por sobreposição de Compose. A configuração original do Dokploy continua intacta. Uma reaplicação apenas da base substitui a web pela imagem anterior.
+- Não houve pareamento, autorização de número, envio externo ou publicação dos rascunhos. A homologação em aparelhos continua pendente. O LAB estava com 15 definições sem versão ativa, três reservas Meta e nenhum canal de mensagens.
+- O navegador do Codex abriu **Grupo JRC LAB → Experimentar com exemplos** com o papel Leitor, simulou duas caixas, conferiu o bloqueio da terceira e verificou a limpeza ao fechar. A conferência em leitura depois do ensaio manteve zero vínculos e os quatro workers ativos.
+- Compilação TypeScript e Vite concluídas. A etapa focada passou em 152 testes em dez arquivos e a integração em 25. O teste antigo da tela por número esperava um corpo sem versão e agora exige a revisão e a versão escolhida. A rodada geral sem o teste de backup teve 5.008 aprovações, quatro falhas e três casos sem execução. Houve uma expectativa antiga de versão, dois tempos limite do Compose, um teste de HTTP da Evolution sem chegada da requisição antes do prazo e um tempo limite na geração de artefatos de auditoria. A rodada sequencial final com os dez arquivos do Flow e todos os arquivos afetados passou em 176 de 176 testes, preservando os prazos e o código da Evolution. A suíte geral não foi executada integralmente de novo.
+- Web local do LAB `jrc-lab/flow-web:vinculos-12300974334b` em `sha256:3304c90051a2cf4b9b66d6d0574f07760c6c04ccf1fbb450ac786d424c37fd46`. Cinco rotas com o HTML do build, JS idêntico pelo túnel e quatro APIs recusando anônimos. Um erro na referência do digest acionou a reversão inicial. Após a correção, a comparação do digest e os nove serviços foram verificados. Sem push, CI remota ou imagem oficial desse incremento.
+
 ## Uso desta entrega
 
 Na console web, com permissão para criar automações, abra /automations/new e escolha **Revisar mapa da Ligo (R2)**. Selecione o mapa.json de um único bot da captura R2, escolha o diagrama e revise a prévia local. A seleção de textos é opcional. Verifique cada texto antes de confirmar. O filtro de padrões é limitado e não garante anonimização. O arquivo original permanece no navegador. Apenas o grafo escolhido e o nome seguem pelo fluxo normal de criação de rascunho. Cada diagrama é independente.

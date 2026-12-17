@@ -30,8 +30,8 @@ function matches(section:Section,node:FlowNode) {
   }
 }
 
-export function BotConsole({initialSection="Resumo",bot,family,company,suffix,admin,identity,close,boxes}:{
-  initialSection?:Section|undefined;bot:Bot;family:Bot[];company:string;suffix:string;admin:boolean;identity?:(()=>void)|undefined;close:()=>void;boxes:()=>void;
+export function BotConsole({initialSection="Resumo",bot,family,company,suffix,admin,identity,close,boxes,assign}:{
+  initialSection?:Section|undefined;bot:Bot;family:Bot[];company:string;suffix:string;admin:boolean;identity?:(()=>void)|undefined;close:()=>void;boxes:()=>void;assign?:(()=>void)|undefined;
 }) {
   const [section,setSection]=useState<Section>(initialSection);
   const [term,setTerm]=useState("");
@@ -66,7 +66,7 @@ export function BotConsole({initialSection="Resumo",bot,family,company,suffix,ad
         <h3>Versões do fluxo</h3><p>O histórico permite comparar revisões. A criação de forks independentes ainda não está disponível.</p>
         <Link to={home+"/versions"+suffix}>Versões anteriores</Link>
       </>:<>
-        {section==="Canais"&&<p><button type="button" onClick={boxes}>Caixas vinculadas e operação</button> {admin&&<Link to="/channels/meta/connect">Números da Meta</Link>}</p>}
+        {section==="Canais"&&<p>{assign&&<button type="button" className="assign-open" onClick={assign}>Vincular caixas</button>} <button type="button" onClick={boxes}>Caixas vinculadas e operação</button> {admin&&<Link to="/channels/meta/connect">Números da Meta</Link>}</p>}
         {section==="Integrações"&&<p>Confira o método e o domínio. Abra o bloco para revisar o endereço completo, a credencial e a resposta. A prévia usa dados simulados.</p>}
         {section==="Fraseologia"&&<p>Mensagens nos blocos do mapa. A biblioteca de frases compartilhadas ainda não está disponível.</p>}
         {section==="Scripts e variáveis"&&<p>Selecione o bloco para {identity?"editar a regra e salvar o mapa":"consultar a regra ou experimentar um script em modo de leitura"}.</p>}

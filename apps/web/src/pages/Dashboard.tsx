@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CompanyInboxes } from "../automations/CompanyInboxes.js";
 import { Link } from "react-router";
 import { useOverview } from "../broker/use-overview.js";
 import {
@@ -48,6 +49,7 @@ export function DashboardPage() {
           <Icon name="arrow" size={18} />
         </Link>
       </nav>
+      <CompanyInboxes />
       <DataState loading={loading} error={error} refresh={refresh} />
       {data ? (
         <>

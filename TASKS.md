@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Flow por caixa · 17/12/2026
+
+- [x] [Usar um bot em uma ou mais caixas QR e Meta da empresa](docs/ligo/CONTINUIDADE.md), partindo do bot ou do número. Conferir versão, troca, falha parcial, reservas e permissões.
+- [x] Ensaiar a execução com PostgreSQL isolado e verificar o painel no LAB sem substituir a API ou os workers.
+- [ ] Homologar com números autorizados de teste. Confirmar recebimento, resposta no mesmo canal, independência entre caixas e transferência humana. Conferir a volta do bot por conversa.
+
 ## Admissão QR · P0 e R05 · 15/12/2026
 
 - [x] Medir a concorrência no mesmo canal, isolar a reserva e verificar recibos e visibilidade por empresa. [Resultados e limites](docs/testing/RESULTADOS.md).

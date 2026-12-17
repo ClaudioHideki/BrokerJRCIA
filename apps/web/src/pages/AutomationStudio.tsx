@@ -1,3 +1,4 @@
+import {InboxAssignment} from '../automations/InboxAssignment.js';
 import {BotConsole,type BotSection} from '../automations/BotConsole.js';
 import {useDiagramTree} from '../automations/DiagramStudio.js';
 import {diagramFamily,entryId} from '../automations/diagram-family.js';
@@ -46,11 +47,15 @@ const defaultGraph=()=>welcomeFlow() as AutomationGraphV1;
 
 export function AutomationsPage(){
  const {session}=useSession();
- return <BotWorkspace key={session?.activeOrganization.id}/>;
+ const {search}=useLocation();
+ return <BotWorkspace key={session?.activeOrganization.id+':'+search}/>;
 }
 import {FlowOverview} from '../automations/FlowOverview.js';
 function BotWorkspace(){
- const setup=channelSetupNavigation(useLocation().search);
+ const location=useLocation();
+ const setup=channelSetupNavigation(location.search);
+ const [assign,setAssign]=useState<AutomationDefinitionV1|null>(null);
+ const [preferred,setPreferred]=useState<string|undefined>(new URLSearchParams(location.search).get('bot')??undefined);
  const initialChannel=setup.suffix?new URLSearchParams(setup.suffix).get('channel')??undefined:undefined;
  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState('');
  const [overview,setOverview]=useState<{org:string;id:string;section:BotSection}|null>(null);
@@ -88,6 +93,7 @@ function BotWorkspace(){
  const listed=items.filter(item=>item.organizationId===organizationId).filter(item=>filterStatus?item.lifecycleStatus===filterStatus:showArchived||item.lifecycleStatus!=='ARCHIVED');
  const trees=new Map(listed.filter(b=>/^[a-f0-9]{24}$/.test(entryId(b)??'')).map(b=>[b.id,diagramFamily(listed,b)]));
  const visible=listed.filter(b=>b.organizationId===organizationId&&(!trees.has(b.id)||trees.get(b.id)?.[0]?.item.id===b.id));
+ const allowAssignment=(b:AutomationDefinitionV1)=>editable&&!switchPending&&Boolean(availability?.canPublish??availability?.enabled)&&!!b.activeVersion&&b.lifecycleStatus!=='ARCHIVED'&&b.organizationId===organizationId;
  const selectedBot=overview?.org===organizationId&&overview?visible.find(b=>b.id===overview.id):undefined;
  const openPanel=(item:AutomationDefinitionV1,section:BotSection='Resumo')=>setOverview({org:item.organizationId,id:item.id,section});
  return <section className="automation-page bot-home"><header className="automation-page-header"><div><h1>{initialChannel?'Automações':'Bots'}</h1><p>Crie chatbots para fazer atendimentos</p></div>{editable&&(availability?.canEdit??availability?.enabled)&&<Link className="flows-primary automation-link-button" to={`/automations/new${setup.suffix}`} title="Nova automação">{initialChannel?'Nova automação':'Criar bot'}</Link>}</header>
@@ -99,7 +105,8 @@ function BotWorkspace(){
  {session&&!initialChannel&&<label>Empresa<select aria-label="Empresa dos bots" disabled={busy||switchPending||session.organizations.length<2} value={organizationId} onChange={e=>{const id=e.target.value;if(id!==organizationId&&session.organizations.some(o=>o.id===id))void switchOrganization(id)}}>
  {session.organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
  <nav aria-label="Áreas do Flow"><button type="button" aria-pressed={!showBoxes} onClick={()=>setShowBoxes(false)}>Bots</button><button type="button" aria-pressed={showBoxes} onClick={()=>setShowBoxes(true)}>Caixas vinculadas e operação</button></nav></div>}
- {showBoxes&&organizationId&&<BoxRoutingPanel key={organizationId} client={client} organizationId={organizationId} items={items} editable={editable&&Boolean(availability?.canPublish??availability?.enabled)} {...(initialChannel?{initialChannel}:{})}/>}
+ {assign&&organizationId&&allowAssignment(assign)&&<InboxAssignment client={client} organizationId={organizationId} bot={assign} initialBox={initialChannel} close={()=>setAssign(null)}/>}
+ {showBoxes&&organizationId&&<BoxRoutingPanel initialBot={preferred} key={organizationId} client={client} organizationId={organizationId} items={items} editable={editable&&Boolean(availability?.canPublish??availability?.enabled)} {...(initialChannel?{initialChannel}:{})}/>}
  {!showBoxes&&!selectedBot&&<details className="bot-refine"><summary>Filtros e indicadores{status||showArchived?" · filtro ativo":""}</summary><div className="bot-filters">
  <select aria-label="Estado do bot" value={status} disabled={busy} onChange={e=>setStatus(e.target.value)}>
  <option value="">Todos os estados</option><option value="DRAFT">Rascunhos</option><option value="PUBLISHED">Publicados</option><option value="ARCHIVED">Arquivados</option></select>
@@ -107,11 +114,11 @@ function BotWorkspace(){
  {(search||status)&&<button type="button" onClick={()=>{setStatus('');setSearch('');setQuery('')}}>Limpar filtros</button>}
  </div>
  {availability&&!searching&&!error&&<FlowOverview items={visible} families={trees} more={Boolean(nextCursor)} admin={editable}/>}</details>}
- {!showBoxes&&selectedBot&&<BotConsole initialSection={overview?.section} key={selectedBot.id} bot={selectedBot} family={trees.get(selectedBot.id)?.map(b=>b.item)??[selectedBot]} company={session?.activeOrganization.name??''} suffix={setup.suffix} admin={editable} close={()=>setOverview(null)} boxes={()=>{setShowBoxes(true);setOverview(null)}} identity={editable&&(availability?.canEdit??availability?.enabled)&&selectedBot.lifecycleStatus!=='ARCHIVED'?()=>setSettings(selectedBot):undefined}/>}
+ {!showBoxes&&selectedBot&&<BotConsole initialSection={overview?.section} key={selectedBot.id} bot={selectedBot} family={trees.get(selectedBot.id)?.map(b=>b.item)??[selectedBot]} company={session?.activeOrganization.name??''} suffix={setup.suffix} admin={editable} close={()=>setOverview(null)} boxes={()=>{setPreferred(selectedBot.id);setShowBoxes(true);setOverview(null)}} assign={allowAssignment(selectedBot)?()=>setAssign(selectedBot):undefined} identity={editable&&(availability?.canEdit??availability?.enabled)&&selectedBot.lifecycleStatus!=='ARCHIVED'?()=>setSettings(selectedBot):undefined}/>}
  {settings&&settings.organizationId===organizationId&&editable&&<BotSettings suffix={setup.suffix} item={settings} client={client} close={()=>setSettings(null)} saved={()=>{setSettings(null);setRefresh(n=>n+1)}}/>}
  {searching?<p role="status">Buscando bots…</p>:availability===null&&!error?<p>Carregando…</p>:selectedBot&&!showBoxes?null:visible.length?<div className="automation-cards">{visible.map(item=><article key={item.id} data-state={item.lifecycleStatus}><div className="bot-meta"><span className="bot-initial" aria-hidden="true">{Array.from(item.name.trim())[0]?.toLocaleUpperCase("pt-BR")}</span><span className="flows-badge">{statusLabel(item.lifecycleStatus)}</span></div><h2 title={item.name}>{showBoxes?item.name:<button type="button" onClick={()=>openPanel(item)}>{item.name}</button>}</h2>
  <p className="bot-summary">{item.description||((trees.get(item.id)?.length??0)>1?trees.get(item.id)!.length+' diagramas · '+trees.get(item.id)!.reduce((sum,b)=>sum+b.item.draft.graph.nodes.length,0)+' blocos':item.draft.graph.nodes.length+' blocos · Revisão '+item.draft.revision)}</p>
- <div className="flows-actions"><Link to={`/automations/${item.id}/edit${setup.suffix}`}>{trees.has(item.id)?'Abrir mapa':item.lifecycleStatus==='ARCHIVED'?'Consultar':'Editar'}</Link><BotOptions>
+ <div className="flows-actions"><Link to={`/automations/${item.id}/edit${setup.suffix}`}>{trees.has(item.id)?'Abrir mapa':item.lifecycleStatus==='ARCHIVED'?'Consultar':'Editar'}</Link>{!showBoxes&&allowAssignment(item)&&<button type="button" className="assign-open" disabled={busy} onClick={()=>setAssign(item)}>Vincular caixas</button>}<BotOptions>
  {!showBoxes&&<>
  <button type="button" onClick={()=>openPanel(item)}>Painel do bot</button>
  <button type="button" onClick={()=>openPanel(item,'Scripts e variáveis')}>Scripts e variáveis</button>
@@ -143,6 +150,7 @@ export function AutomationEditorSurface({client,organizationId,administrator,sco
  const [compact,setCompact]=useState<boolean|undefined>();
  useEffect(()=>{if(initialArea==='teste'&&administrator)setArea('Playground')},[initialArea,administrator,organizationId,id]);
  const workspace=Boolean((compact??(tree.branches.length>1||!administrator))&&area==='Editor');
+ const [assignKey,setAssignKey]=useState('');
  const draftKey=`jrc-automation-draft:${scopeKey??organizationId}:${id}`;
  useEffect(()=>{if(guidedNodeId)setFocusRequest({nodeId:guidedNodeId,sequence:Date.now()});},[guidedNodeId,item?.id]);
  const [loadedDraftKey,setLoadedDraftKey]=useState(''),editorGeneration=useRef(0),editorScopeRef=useRef(draftKey);editorScopeRef.current=draftKey;
@@ -164,7 +172,11 @@ export function AutomationEditorSurface({client,organizationId,administrator,sco
  function changeGraph(graph:AutomationGraphV1){if(!item||!editable)return;setItem({...item,draft:{...item.draft,graph}});setValidation(null);resetSimulation();}
  if(!item||loadedDraftKey!==draftKey)return <section className="automation-page"><h1>Editor de automações</h1><p>{error||'Carregando editor…'}</p></section>;
  return <section className="automation-page automation-editor flows-page"><h1>Editor de automação</h1>
-  {!workspace&&<button type="button" className="jrc-map-button" onClick={()=>{setArea('Editor');setCompact(true)}}>Abrir mapa em tela cheia</button>}{guidedReturnPath&&<p><Link to={guidedReturnPath}>Voltar à configuração guiada</Link> · Salve as alterações antes de voltar.</p>}<header className="automation-editor-header"><Link to={`/automations${setup.suffix}`}>← Voltar</Link><label>Nome<input aria-label="Nome da automação" disabled={!editable} value={item.name} onChange={event=>setItem({...item,name:event.target.value})}/></label><span className="flows-badge">{statusLabel(item.lifecycleStatus)} · {item.activeVersion?`v${item.activeVersion}`:'sem versão'}</span><div className="flows-actions"><button disabled={busy} onClick={exportJson}>Exportar JSON</button><button disabled={busy||!dirty} onClick={cancelChanges}>Cancelar alterações</button><button disabled={!editable||busy||!dirty} onClick={()=>void save()}>Salvar</button><button disabled={!canValidate||busy||dirty} onClick={()=>void validate()}>Validar</button><button disabled={!editable||busy||dirty} onClick={()=>void simulate()}>Testar</button><button className="flows-primary" disabled={!editable||!canPublish||!(availability?.canPublish??availability?.enabled)||busy||dirty} onClick={()=>void publish()}>Publicar</button><Link to={`/automations/${id}/versions${setup.suffix}`}>Histórico</Link>{setup.channelPath?<Link to={setup.channelPath}>Voltar à caixa para vincular e testar</Link>:<Link to={bindingPath??"/channels"}>Vincular a uma caixa</Link>}</div></header>
+  {assignKey===draftKey&&organizationId&&administrator&&canPublish&&!scopeKey&&!bindingPath&&item.organizationId===organizationId&&
+    <InboxAssignment client={client} organizationId={organizationId} bot={item} initialBox={setup.suffix?new URLSearchParams(setup.suffix).get('channel')??undefined:undefined} close={()=>setAssignKey('')}/>}
+
+  {!workspace&&<button type="button" className="jrc-map-button" onClick={()=>{setArea('Editor');setCompact(true)}}>Abrir mapa em tela cheia</button>}{guidedReturnPath&&<p><Link to={guidedReturnPath}>Voltar à configuração guiada</Link> · Salve as alterações antes de voltar.</p>}<header className="automation-editor-header"><Link to={`/automations${setup.suffix}`}>← Voltar</Link><label>Nome<input aria-label="Nome da automação" disabled={!editable} value={item.name} onChange={event=>setItem({...item,name:event.target.value})}/></label><span className="flows-badge">{statusLabel(item.lifecycleStatus)} · {item.activeVersion?`v${item.activeVersion}`:'sem versão'}</span><div className="flows-actions"><button disabled={busy} onClick={exportJson}>Exportar JSON</button><button disabled={busy||!dirty} onClick={cancelChanges}>Cancelar alterações</button><button disabled={!editable||busy||!dirty} onClick={()=>void save()}>Salvar</button><button disabled={!canValidate||busy||dirty} onClick={()=>void validate()}>Validar</button><button disabled={!editable||busy||dirty} onClick={()=>void simulate()}>Testar</button><button className="flows-primary" disabled={!editable||!canPublish||!(availability?.canPublish??availability?.enabled)||busy||dirty} onClick={()=>void publish()}>Publicar</button><Link to={`/automations/${id}/versions${setup.suffix}`}>Histórico</Link>{!scopeKey&&!bindingPath&&editable&&organizationId&&item.activeVersion&&canPublish&&(availability?.canPublish??availability?.enabled)?<button type="button" className="assign-open" disabled={busy||dirty} onClick={()=>setAssignKey(draftKey)}>Vincular caixas</button>:null}
+  {setup.channelPath?<Link to={setup.channelPath}>Voltar à caixa para vincular e testar</Link>:<Link to={bindingPath??"/channels"}>Vincular a uma caixa</Link>}</div></header>
   <AutomationAvailabilityNotice status={availability}/><div className="automation-change-summary" aria-live="polite">{summary}{dirty?' · alterações locais preservadas neste navegador':' · rascunho salvo'}</div>{error&&<p role="alert" className="flows-alert flows-alert--error">{error}</p>}{notice&&<p className="flows-alert">{notice}</p>}{(location.state as {importReport?:ImportReport}|null)?.importReport&&<ImportReview report={(location.state as {importReport:ImportReport}).importReport}/>}
   <div className="automation-area-tabs" role="tablist" aria-label="Áreas do Flow">{areas.map((label,index)=><button key={label} type="button" role="tab" id={'flow-area-tab-'+index} aria-controls={'flow-area-panel-'+index} aria-selected={area===label} tabIndex={area===label?0:-1} ref={element=>{tabs.current[index]=element;}} disabled={label==='Execuções'&&!executionPanel} onClick={()=>setArea(label)} onKeyDown={event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const available=areas.map((_,position)=>position).filter(position=>position!==3||Boolean(executionPanel));const current=available.indexOf(index),next=event.key==='Home'?available[0]:event.key==='End'?available.at(-1):available[(current+(event.key==='ArrowRight'?1:available.length-1))%available.length];if(next!==undefined){setArea(areas[next]!);tabs.current[next]?.focus();}}}>{label}</button>)}</div>
   {!executionPanel&&<p className="flows-help">O histórico de execuções ainda não está disponível nesta sessão delegada. Consulte-o no painel do Broker com acesso à empresa.</p>}
