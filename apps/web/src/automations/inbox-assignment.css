@@ -4,9 +4,9 @@
 .assign-summary .assign-summary-head{justify-content:space-between;margin-bottom:12px}
 .assign-summary .assign-summary-head h2{font-size:1.16rem;margin:0}
 .assign-summary-link{display:grid;grid-template-columns:1.25fr .85fr 1fr 1fr auto;align-items:center;gap:12px;padding:13px 4px;border-top:1px solid #d8e4ed;color:#153047;text-decoration:none;overflow-wrap:anywhere}
-.assign-summary-link:hover{background:#eef7fb}
+.assign-summary-link:hover{background:#edf5ff}
 .assign-summary-link small{display:block;color:#496278}
-.assign-summary-link>strong{color:#006882}
+.assign-summary-link>strong{color:var(--jrc-primary,#115fb9)}
 .assign-summary-link:last-of-type{margin-bottom:10px}
 @media(max-width:890px){.assign-summary-link{grid-template-columns:1fr 1fr}.assign-summary-link>strong{grid-column:1/-1}}
 .assign-example{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;margin:0 0 14px}
@@ -20,7 +20,7 @@
 .jrc-assign .assign-top,.jrc-assign .assign-actions{display:flex;align-items:center;gap:10px;position:sticky;background:white;padding:15px 0;z-index:1;flex-wrap:wrap}
 .jrc-assign .assign-top{top:0;justify-content:space-between}
 .jrc-assign .assign-top h2{font-size:1.32rem;margin:0}
-.jrc-assign .assign-top button{font:inherit;font-size:24px;padding:0;width:40px;height:40px;border:0;border-radius:9px;color:#153047;background:#edf5fa;cursor:pointer}
+.jrc-assign .assign-top button{font:inherit;font-size:24px;padding:0;width:40px;height:40px;border:0;border-radius:9px;color:#153047;background:#edf5ff;cursor:pointer}
 .jrc-assign .assign-actions{bottom:0;justify-content:flex-end;margin-top:14px;border-top:1px solid #d5e1ed}
 .jrc-assign .assign-actions span{margin-right:auto;color:#496278;font-size:.9rem}
 .jrc-assign p{margin:8px 0;color:inherit;font-size:.95rem}
@@ -28,19 +28,23 @@
 .jrc-assign :is(input[type=search],select){width:100%;min-width:0;box-sizing:border-box;font:inherit;color:inherit;padding:10px 12px;border:1px solid #a6becf;border-radius:8px;background:white}
 .jrc-assign .assign-choice,.jrc-assign .assign-row{display:grid;gap:5px 12px;align-items:center;margin:10px 0;padding:13px;border:1px solid #ccdae4;border-radius:12px;overflow-wrap:anywhere}
 .jrc-assign .assign-choice{grid-template-columns:20px 1fr auto;cursor:pointer}
-.jrc-assign .assign-choice:has(:checked){background:#edfafa;border-color:#007386}
+.jrc-assign .assign-choice:has(:checked){background:#edf5ff;border-color:var(--jrc-primary,#115fb9)}
 .jrc-assign .assign-choice:has(:disabled){background:#f5f7f9;cursor:default}
-.jrc-assign input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;vertical-align:middle;accent-color:#007386}
+.jrc-assign input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;vertical-align:middle;accent-color:var(--jrc-primary,#115fb9)}
 .jrc-assign small{display:block;color:#496278;font-weight:400;font-size:.87rem}
-.jrc-assign .assign-banner,.jrc-assign .assign-warning{padding:12px 15px;border-radius:9px;background:#edf5fa;margin:7px 0;overflow-wrap:anywhere}
+.jrc-assign .assign-banner,.jrc-assign .assign-warning{padding:12px 15px;border-radius:9px;background:#edf5ff;margin:7px 0;overflow-wrap:anywhere}
 .jrc-assign .assign-banner p{margin:3px 0}
 .jrc-assign .assign-warning{background:#fff1d5;color:#723e06}
-.jrc-assign .assign-tag{color:#12576b;font-size:.82rem;border-radius:20px;background:#e1eff5;padding:4px 9px;font-weight:600}
+.jrc-assign .assign-tag{color:#10467f;font-size:.82rem;border-radius:20px;background:#e1edff;padding:4px 9px;font-weight:600}
 .jrc-assign .assign-success{color:#066449}
-.jrc-assign :focus-visible{outline:3px solid #138eb1;outline-offset:2px}
-.assign-start{border-radius:12px;background:#eaf5fa;border:1px solid #d4e8f2;padding:18px;display:grid;gap:10px}
+.jrc-assign :focus-visible{outline:3px solid var(--jrc-primary,#115fb9);outline-offset:2px}
+.assign-start{border-radius:12px;background:#edf5ff;border:1px solid #d4e8f2;padding:18px;display:grid;gap:10px}
 .assign-start h2,.assign-start p{margin:0}
 .assign-start .button-row{display:flex;gap:10px;flex-wrap:wrap}
-.bot-home .automation-cards .flows-actions button.assign-open,.assign-open{font:inherit;font-weight:600;color:white;background:#007386;border:1px solid #007386;border-radius:8px;padding:9px 12px;cursor:pointer}
-.bot-home .automation-cards .flows-actions button.assign-open:hover,.assign-open:hover{background:#005669;color:white}
+.bot-home .automation-cards .flows-actions button.assign-open,.assign-open{font:inherit;font-weight:600;color:white;background:var(--jrc-primary,#115fb9);border:1px solid var(--jrc-primary,#115fb9);border-radius:8px;padding:9px 12px;cursor:pointer}
+.bot-home .automation-cards .flows-actions button.assign-open:hover,.assign-open:hover{background:var(--jrc-primary-hover,#0c478a);color:white}
 @media(max-width:560px){.jrc-assign{padding:0 14px}.jrc-assign .assign-choice{grid-template-columns:20px 1fr}.jrc-assign .assign-tag{grid-column:2;justify-self:start}.jrc-assign .assign-actions .button{flex:1 1 auto}.jrc-assign .assign-actions span{width:100%}.jrc-assign .assign-actions,.jrc-assign .assign-top{padding:10px 0}}
+.jrc-assign .assign-draft{font-weight:650;overflow-wrap:anywhere;color:#0c478a}
+.jrc-assign .assign-actions a{text-decoration:none}
+.jrc-assign .assign-choice:not(:has(:disabled)){cursor:pointer}
+.jrc-assign .assign-choice:focus-within{border-color:#115fb9}

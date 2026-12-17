@@ -1,7 +1,27 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Construção pelo manual · 17/12/2026
+
+- [x] Conferir 12 categorias, 82 nomes e os links localizados, separar 60 blocos de voz em 10 categorias de consulta e documentar os [limites por bloco](docs/ligo/MANUAL-CONSTRUTOR.md).
+- [x] Ampliar Texto, Menu, Formulário, Temporizador e Condicional. Implementar Direcionador e Anotação no editor e nos contratos. Corrigir o enquadramento de Pesquisa e Execução de IA.
+- [x] Exercitar revisão, conflito, isolamento entre empresas, erro de validação, espera, ociosidade e escape com Fastify e PostgreSQL descartável. 613 testes locais em 78 arquivos. Conferir imagens e saúde no [checkpoint do LAB](docs/ligo/CONTINUIDADE.md).
+- [ ] Concluir pesquisa, intenções, interações específicas por canal e conectores autorizados. Validar as jornadas QR e Meta em canais de ensaio sem reutilizar dados de produção.
+- [ ] Abrir os painéis restantes permitidos e verificar suas opções em uso. A lista de voz continua em consulta até a etapa da telefonia. Sytel por último.
+
+## Biblioteca de chatbot e JSON · 17/12/2026
+
+- [x] Separar os blocos genéricos dos modelos de cliente e abrir o bot vazio com a biblioteca. Comparar a ordem dos 82 nomes e 12 categorias com o LAB.
+- [x] Criar, nomear e ligar instâncias independentes. Validar importação e simulação local dos exemplos de Script e Clube de leitura. Ver [blocos, contratos e pendências](docs/ligo/BIBLIOTECA-BLOCOS.md).
+- [x] Atualizar somente a web do LAB e verificar os dois mapas com perfil Leitor. Evidências no [checkpoint](docs/ligo/CONTINUIDADE.md).
+- [ ] Repetir a criação, a prévia de JSON, a gravação e a reabertura pelo navegador com permissão de edição no LAB. Verificar restrições entre empresas e executar a suíte de ponta a ponta.
+- [ ] Validar as propriedades dos 18 atalhos e as lacunas das 63 referências. Priorizar os recursos de chatbot como Menu IA, Card, Carrossel e Anotação. Manter conectores de terceiros adiados, GLPI exclusivo da Branef e voz e Sytel por último.
+
 ## Flow por caixa · 17/12/2026
+
+- [x] Criar e reabrir pela API o bot Multicaixa do Grupo JRC LAB. Verificar a definição original e quatro caminhos de teste antes e depois da atualização web.
+- [x] Aplicar identidade JRC, oferecer simulação contextual e corrigir atalhos para números pendentes.
+- [ ] [Reconciliar versões e inventariar empresas](docs/ligo/PRONTIDAO-CANAIS.md) com perfil administrativo. Confirmar históricos de banco e roteamento por caixa antes de promover código.
 
 - [x] [Usar um bot em uma ou mais caixas QR e Meta da empresa](docs/ligo/CONTINUIDADE.md), partindo do bot ou do número. Conferir versão, troca, falha parcial, reservas e permissões.
 - [x] Ensaiar a execução com PostgreSQL isolado e verificar o painel no LAB sem substituir a API ou os workers.

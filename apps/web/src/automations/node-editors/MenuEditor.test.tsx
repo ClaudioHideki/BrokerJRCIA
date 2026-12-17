@@ -94,16 +94,24 @@ describe('visual menu configuration', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Texto da opção 1' }), { target: { value: 'Vendas' } });
     expect(changed.mock.lastCall![0].options[0]).toEqual({ value: '1', label: 'Vendas', custom: 'preserve' });
   });
-  it('adds an unused number and stops at the supported ten choices', () => {
+  it('adds an unused number and stops at the supported thirty choices', () => {
     const initial = { ...node, data: { ...node.data, options: [
       { value: '9', label: 'Especial' }, { value: '1', label: 'Comercial' },
     ] } };
     const changed = setup(initial);
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar opção' }));
     expect(changed.mock.lastCall![0].options[2]).toEqual({ value: '2', label: 'Nova opção' });
-    for (let i = 3; i < 10; i++) fireEvent.click(screen.getByRole('button', { name: 'Adicionar opção' }));
-    expect(screen.getAllByRole('group', { name: /^Opção / })).toHaveLength(10);
+    const add=screen.getByRole('button',{name:'Adicionar opção'});
+    for (let i=3;i<30;i++) fireEvent.click(add);
+    expect(screen.getAllByRole('group',{name:/^Opção /})).toHaveLength(30);
     expect(screen.getByRole('button', { name: 'Adicionar opção' })).toBeDisabled();
+  });
+  it('inserts below an existing row and preserves the links and nonsequential choice numbers',()=>{
+    const changed=setup();
+    fireEvent.click(screen.getByRole('button',{name:'Inserir abaixo da opção 1'}));
+    const [data,after]=changed.mock.lastCall!;
+    expect(data.options.map((o:{value:string})=>o.value)).toEqual(['1','4','2','3']);
+    expect(after).toEqual(edges);
   });
   it('keeps keyboard focus on the renamed choice number', () => {
     setup();

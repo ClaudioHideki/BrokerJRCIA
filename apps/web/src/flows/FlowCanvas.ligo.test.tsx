@@ -83,7 +83,7 @@ it("searches native blocks and the 142 references without adding unavailable typ
   fireEvent.change(screen.getByLabelText("Buscar bloco"), {
     target: { value: "condicao" },
   });
-  expect(screen.getByRole("button", { name: /Condição/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Condicional" })).toBeVisible();
   fireEvent.click(screen.getByText("Referência Ligo · 142 blocos"));
   const input = screen.getByLabelText("Pesquisar referência");
   fireEvent.change(input, { target: { value: "formulario" } });

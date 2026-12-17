@@ -2,6 +2,10 @@
 
 [Galeria local do Broker](galeria.html) · [Componentes](COMPONENTES.md) · [Navegação](FLUXOS_NAVEGACAO.md) · [Matriz](../MATRIZ_FRONT_BACK.md)
 
+## Criação e biblioteca de blocos · 17/12/2026
+
+Em uma consulta de leitura ao construtor da Ligo, conferimos 82 nomes de chatbot e as 12 categorias em ordem, com as buscas `sc`, `api` e `formulario`. O [quadro completo do Broker](../BIBLIOTECA-BLOCOS.md) indica a adaptação, os itens só para consulta e as dependências. A conferência da lista não implica abertura de todos os formulários.
+
 ## Atualização autenticada
 
 Consultar [inventário autenticado](LIGO_AUTENTICADA.md) para o estado atual. Ele substitui as limitações da coleta inicial nos controles efetivamente inspecionados. Cadastro e Configurações agora incluem descrição e contador de 150 caracteres.

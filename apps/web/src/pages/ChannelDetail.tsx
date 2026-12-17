@@ -1,3 +1,4 @@
+import {connectionReady, unavailable} from '../automations/inbox-assignment.js';
 import {InboxAssignment} from '../automations/InboxAssignment.js';
 import {HistoryImportPanel} from '../channels/HistoryImportPanel.js';
 import {HistorySyncPanel} from '../channels/HistorySyncPanel.js';
@@ -106,7 +107,7 @@ function ChannelDetail(){
  async function disconnect(){if(!window.confirm('Desconectar este WhatsApp? Será necessário parear novamente. O histórico será preservado.'))return;await run(async()=>{const result=await disconnectChannel(client,id,crypto.randomUUID());setChannel(await getChannel(client,id));setAction(null);setNotice(result.pending?'Desconexão em processamento. Atualize o status.':'WhatsApp desconectado.');});}
  async function rename(event:FormEvent){event.preventDefault();await run(async()=>{setChannel(await patchChannel(client,id,{displayName:displayName.trim()}));},'Nome atualizado.');}
  async function bind(event:FormEvent){event.preventDefault();await run(async()=>{setChannel(await bindChannelDestination(client,id,{name:destination.trim(),replaceExistingWebhook:false}));},'Caixa vinculada. Confira a entrega no sistema de atendimento.');}
- async function bindAutomation(event:FormEvent){event.preventDefault();if(!bindingLoaded||catalogState!=='LOADED'||!automations.some(item=>item.id===automationId))return;const version=automations.find(bot=>bot.id===automationId)?.activeVersion;if(!version)return;
+ async function bindAutomation(event:FormEvent){event.preventDefault();if(!channel||unavailable(channel)||!bindingLoaded||catalogState!=='LOADED'||!automations.some(item=>item.id===automationId))return;const version=automations.find(bot=>bot.id===automationId)?.activeVersion;if(!version)return;
   if(binding&&channel?.provider!=='CENTRAL'){setAssign(true);return;}
   await run(async()=>{await bindChannelAutomation(client,id,{automationId,version,expectedOwnerRevision:ownerRevision});await load();},'Automação vinculada. Novas mensagens usarão esta versão.');}
  async function refreshSetup(){await run(async()=>{
@@ -213,11 +214,12 @@ function ChannelDetail(){
        <h2>Bot desta caixa</h2>
        <p>{channel.identity.displayName} · {channel.provider==='QR'?'QR Code':'Meta oficial'} · {channel.identity.maskedAddress??'Número não identificado'}</p>
        <p>{bindingLoaded?(binding?(channel.automationName??automations.find(a=>a.id===binding.automationId)?.name??'Bot vinculado')+' · v'+binding.version+' · '+statusLabel[binding.status]:'Sem bot do Flow'):'Conferindo o vínculo…'}</p>
+       {unavailable(channel)&&<p role="status">{connectionReady(channel)?'Confira o estado da automação antes de fazer um vínculo.':'Conclua a conexão antes de vincular um bot. Você já pode criar um rascunho.'}</p>}
        <div className="button-row">
-         <button type="button" className="button button--primary" disabled={busy||!bindingLoaded} onClick={()=>setAssign(true)}>Usar bot existente</button>
+         <button type="button" className="button button--primary" disabled={busy||!bindingLoaded||!!unavailable(channel)} onClick={()=>setAssign(true)}>Usar bot existente</button>
          <Link className="button button--secondary" to={'/automations/new?channel='+id+'&area=flow'}>Criar novo bot</Link>
        </div>
-       {assign&&<InboxAssignment client={client} organizationId={channel.organizationId} initialBox={id} initialBot={automationId} close={changed=>{setAssign(false);if(changed)void refreshSetup();}}/>}
+       {assign&&!unavailable(channel)&&<InboxAssignment client={client} organizationId={channel.organizationId} initialBox={id} initialBot={automationId} close={changed=>{setAssign(false);if(changed)void refreshSetup();}}/>}
      </section>}
      {canManage&&<section className="panel"><h2>Flow por caixa</h2><p>Configure departamentos, times e atendentes na página Flow. Os modelos reutilizáveis usam os membros autorizados desta caixa.</p><Link className="button button--primary" to={'/automations?channel='+id+(openFlow?'&area=flow':'')}>Configurar departamentos e ativar Flow</Link></section>}
      <section className="panel" id="channel-flow"><h2>Criar ou publicar o fluxo</h2>
@@ -236,7 +238,7 @@ function ChannelDetail(){
        <label>Automação publicada<select value={automationId} disabled={busy||catalogState!=='LOADED'} onChange={event=>{selectionEdited.current=true;setAutomationId(event.target.value);}}>
         <option value="">Selecione um fluxo publicado</option>{automations.map(item=><option key={item.id} value={item.id}>{item.name} · v{item.activeVersion}</option>)}
        </select></label>
-       <button className="button button--primary" disabled={busy||!bindingLoaded||catalogState!=='LOADED'||!automations.some(item=>item.id===automationId)}>Vincular automação</button>
+       <button className="button button--primary" disabled={busy||!!unavailable(channel)||!bindingLoaded||catalogState!=='LOADED'||!automations.some(item=>item.id===automationId)}>Vincular automação</button>
       </form>}
       {canManage&&<>
        {!bindingLoaded&&<p>Conferindo o vínculo atual antes de permitir alterações…</p>}

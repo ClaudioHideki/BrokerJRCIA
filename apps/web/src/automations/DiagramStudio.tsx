@@ -9,7 +9,7 @@ import {TrialPanel} from './TrialPanel.js';
 import {readRule} from './trial.js';
 
 export interface Studio {
- client?:ApiClient;item:Bot;branches:Branch[];dirty:boolean;suffix:string;close:()=>void;busy?:boolean;save?:()=>void;test?:()=>void;
+ client?:ApiClient;item:Bot;openLibrary?:boolean;branches:Branch[];dirty:boolean;suffix:string;close:()=>void;busy?:boolean;save?:()=>void;test?:()=>void;
 }
 export function useDiagramTree(client:ApiClient,item:Bot|null,organizationId?:string){
  const [index,setIndex]=useState<{scope:string;items:Bot[]}|null>(null);

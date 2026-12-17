@@ -38,9 +38,12 @@ function mount(options:{channel?:number;reservations?:boolean;dashboard?:boolean
   if(options.replace)put(boxes[0]!,id(89),1);
   let failed=false;
   const request=vi.fn(async(path:string,opts?:RequestInit)=>{
-    if(path==='/v1/automations/status')return {enabled:true,canEdit:true,canPublish:!options.disabled};
+    if(path==='/v1/automations/status')return {enabled:true,canEdit:true,canSimulate:true,canPublish:!options.disabled};
     if(path==='/v1/automations')return {data:[published,{...published,id:id(60),name:'Sem publicar',activeVersion:null,lifecycleStatus:'DRAFT'},
       {...published,id:id(61),organizationId:id(99),name:'Bot estrangeiro'}]};
+    if(path==='/v1/automations/migrations/legacy'&&!opts?.method)return {
+      data:[],metrics:{legacyFlows:0,legacyExecutions:0,legacyBindings:0,conversionFailures:0}
+    };
     if(path==='/v1/automations/'+bot)return published;
     if(path==='/v1/automations/'+bot+'/versions')return {data:[{schemaVersion:1,organizationId:org,automationId:bot,
       version:2,graph:welcomeFlow(),checksum:'f'.repeat(64),publishedAt:date}]};
@@ -109,7 +112,10 @@ it('preserva o bot no painel Canais, exclui outras empresas e bloqueia um númer
 it.each([3,4])('parte da caixa %s com criação contextual e escolha de outra caixa opcional',async channel=>{
   const {writes}=mount({channel});
   expect(await screen.findByRole('link',{name:'Criar novo bot'})).toHaveAttribute('href','/automations/new?channel='+id(channel)+'&area=flow');
-  await click('Usar bot existente');
+  const existing=await screen.findByRole('button',{name:'Usar bot existente'});
+  // The box header can render while its current binding is still loading.
+  await waitFor(()=>expect(existing).toBeEnabled());
+  fireEvent.click(existing);
   const modal=within(await screen.findByRole('dialog'));
   const chooser=await modal.findByLabelText('Bot publicado');
   await modal.findByRole('option',{name:'Recepção · v2'});
@@ -151,6 +157,44 @@ it('permite acessar os vínculos do número pelo painel da empresa sem misturar 
   expect(screen.queryByText('Outra empresa')).toBeNull();
   await click('Vincular pelo bot');
   expect(await screen.findByLabelText('Bot publicado')).toBeEnabled();
+});
+it.each([true,false])('simula o rascunho sem publicar, consultar números ou gravar vínculo (publicação permitida=%s)',async canPublish=>{
+  const {request,writes}=mount({disabled:!canPublish});
+  const card=(await screen.findByRole('button',{name:'Sem publicar'})).closest('article')!;
+  // The publisher's legacy panel loads in a separate effect, even when collapsed.
+  const initialReads=['/v1/automations/status','/v1/automations'];
+  if(canPublish)initialReads.push('/v1/automations/migrations/legacy');
+  const history=()=>request.mock.calls.map(([path,opts])=>[opts?.method??'GET',path]);
+  const expected=initialReads.map(path=>['GET',path]);
+  await waitFor(()=>expect(history()).toEqual(expected));
+  fireEvent.click(within(card).getByRole('button',{name:'Opções'}));
+  await click('Simular vínculo com caixas');
+  const dialog=within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('Sem publicar · rascunho 3')).toBeVisible();
+  expect(dialog.queryByText(/Bot estrangeiro/)).toBeNull();
+  expect(dialog.queryByRole('combobox')).toBeNull();
+  await select(/Plantão.*QR Code/);await select(/Comercial.*Meta oficial/);
+  await click('Revisar exemplo');
+  await select(/Revisei/);await click('Simular vínculo');
+  expect(dialog.getByText(/2 caixas na simulação/)).toBeVisible();
+  expect(dialog.getByRole('link',{name:'Testar conversa'})).toHaveAttribute('href','/automations/'+id(60)+'/edit?area=teste');
+  expect(dialog.queryByRole('button',{name:'Ativar nas caixas'})).toBeNull();
+  expect(history()).toEqual(expected);
+  expect(writes).toEqual([]);
+});
+it('mantém a criação de rascunhos e bloqueia a ativação em um link direto da caixa pendente',async()=>{
+  const {writes}=mount({channel:6});
+  expect(await screen.findByRole('button',{name:'Usar bot existente'})).toBeDisabled();
+  expect(screen.getByRole('link',{name:'Criar novo bot'})).toHaveAttribute('href','/automations/new?channel='+id(6)+'&area=flow');
+  expect(screen.getByText(/Conclua a conexão antes de vincular/)).toBeVisible();
+  expect(writes).toEqual([]);
+});
+it('orienta a concluir a conexão pendente antes de oferecer vínculo no painel',async()=>{
+  mount({dashboard:true});
+  const link=await screen.findByRole('link',{name:/Em espera/});
+  expect(link).toHaveAttribute('href','/channels/'+id(6));
+  expect(link).toHaveTextContent('Conferir conexão');
+  expect(link).not.toHaveTextContent('Vincular bot');
 });
 it('mostra reservas oficiais do LAB sem tratá-las como números prontos para ativar',async()=>{
   const {writes}=mount({dashboard:true,reservations:true});

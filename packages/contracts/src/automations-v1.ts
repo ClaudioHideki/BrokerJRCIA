@@ -67,11 +67,19 @@ export function validateAutomationGraph(input: unknown): NodeDiagnostic[] {
     connected.add(key);
     const source = graph.nodes.find(node => node.id === edge.source), target = graph.nodes.find(node => node.id === edge.target);
     if (source && !automationNodePorts(source).includes(edge.port)) add(source.id, `edges.${edge.id}.port`, 'INVALID_PORT', 'saída inválida.');
+    if (target?.type === 'annotation') add(edge.source, `edges.${edge.id}.target`, 'ANNOTATION_INBOUND', 'Uma anotação não pode receber o fluxo da conversa.');
     if (target?.type === 'start') add(edge.source, `edges.${edge.id}.target`, 'START_REENTRY', 'Uma conexão não pode retornar ao início.');
   }
   for (const node of graph.nodes) {
     const definition = getNodeDefinition(node.type, 1);
     if (!definition) { add(node.id, 'type', 'UNKNOWN_NODE_TYPE', `tipo ${node.type} ainda não suportado.`); continue; }
+    if(node.type==='input'&&typeof node.data.formGroupV1==='string'&&
+      graph.nodes.filter(n=>n.type==='input'&&n.data.formGroupV1===node.data.formGroupV1).length>15)
+      add(node.id,'data.formGroupV1','FORM_LIMIT','Cada formulário admite até 15 perguntas.');
+    if(node.type==='annotation'&&node.data.linkedNodeId!==undefined&&
+      (node.data.linkedNodeId===node.id||!ids.has(String(node.data.linkedNodeId)))){
+      add(node.id,'data.linkedNodeId','ANNOTATION_LINK','Escolha outro bloco existente como referência visual.');
+    }
     if (!definition.runtimeSupported) add(node.id, 'type', 'RUNTIME_UNAVAILABLE', definition.unavailableReason!);
     if (['tag', 'attribute', 'note', 'resolve', 'media','domain'].includes(node.type)) {
       const marker = node.type === 'media' ? 'mediaEffectVersion' : 'conversationEffectVersion';
@@ -85,7 +93,7 @@ export function validateAutomationGraph(input: unknown): NodeDiagnostic[] {
   const reachable = new Set<string>(), active = new Set<string>(), visited = new Set<string>();
   const walk = (id: string) => { if (reachable.has(id)) return; reachable.add(id); for (const edge of graph.edges.filter(item => item.source === id)) walk(edge.target); };
   const start = graph.nodes.find(node => node.type === 'start'); if (start) walk(start.id);
-  for (const node of graph.nodes) if (!reachable.has(node.id)) add(node.id, 'id', 'UNREACHABLE_NODE', 'Há blocos sem caminho a partir do início.');
+  for (const node of graph.nodes) if (node.type!=='annotation'&&!reachable.has(node.id)) add(node.id, 'id', 'UNREACHABLE_NODE', 'Há blocos sem caminho a partir do início.');
   const cycles = (id: string): boolean => {
     if (active.has(id)) return true; if (visited.has(id)) return false;
     visited.add(id); active.add(id);

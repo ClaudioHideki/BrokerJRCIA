@@ -25,6 +25,8 @@ export function appendFlowQuestion(
     graph.edges.some((e) => e.id === edgeId)
   )
     return null;
+  const group=current.data.formGroupV1;
+  if(typeof group==='string'&&graph.nodes.filter(n=>n.type==='input'&&n.data.formGroupV1===group).length>=15)return null;
   const routes = graph.edges.filter((e) => e.source === source);
   const valid = automationNodePorts(current);
   if (
@@ -65,6 +67,7 @@ export function appendFlowQuestion(
     position: { x, y },
     data: {
       inputConfigVersion: 1,
+      ...(typeof group==='string'?{formGroupV1:group}:{}),
       text: "Qual é sua resposta?",
       variable: "resposta" + number,
     },

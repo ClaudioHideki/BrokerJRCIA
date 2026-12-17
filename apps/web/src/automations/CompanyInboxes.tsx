@@ -6,7 +6,7 @@ import { listChannels } from '../channels/api.js';
 import { AssignmentExample } from './AssignmentExample.js';
 import { ReservedInboxes } from './ReservedInboxes.js';
 import { InboxAssignment } from './InboxAssignment.js';
-import { boxName, providerLabel } from './inbox-assignment.js';
+import { boxName, connectionReady, providerLabel, unavailable } from './inbox-assignment.js';
 
 export function CompanyInboxes(){
   const {session,tenantRevision}=useSession();
@@ -14,6 +14,13 @@ export function CompanyInboxes(){
   if (!org) return null;
   return <Summary key={org.id+':'+tenantRevision} organizationId={org.id}
     manage={org.role==='OWNER'||org.role==='ADMIN'}/>;
+}
+
+function nextAction(c:ChannelV1, manage:boolean){
+  if(!manage || c.provider==='CENTRAL')return 'Ver caixa';
+  if(!connectionReady(c))return 'Conferir conexão';
+  if(unavailable(c))return 'Verificar automação';
+  return c.automationStatus==='UNBOUND'?'Vincular bot':'Gerenciar';
 }
 
 function Summary({organizationId,manage}:{organizationId:string;manage:boolean}){
@@ -39,13 +46,13 @@ function Summary({organizationId,manage}:{organizationId:string;manage:boolean})
       {manage&&<div><Link to="/automations/new">Criar bot</Link>
         <button className="button button--primary" onClick={()=>setAssign(true)}>Vincular pelo bot</button></div>}</div>
     {state==='loading'?<p>Conferindo caixas…</p>:state==='failed'?<p>Caixas indisponíveis. <button className="button button--secondary" onClick={()=>setRefresh(n=>n+1)}>Consultar novamente</button></p>:
-      items.length?items.map(c=><Link key={c.id} className="assign-summary-link" to={'/channels/'+c.id+'?area=flow'}>
+      items.length?items.map(c=><Link key={c.id} className="assign-summary-link" to={'/channels/'+c.id+(manage && !unavailable(c)?'?area=flow':'')}>
         <span><strong>{boxName(c)}</strong><small>{c.provider==='CENTRAL'?'Central':providerLabel(c)} · {c.identity.maskedAddress??('ID da caixa · '+c.id.slice(-8))}</small></span>
-        <span>{c.transportStatus==='CONNECTED'?'Conectado':'Verificar conexão'}</span>
+        <span>{connectionReady(c)?'Conectado':'Conexão pendente'}</span>
         <span><strong>{c.automationName??(c.automationStatus==='UNBOUND'?'Sem bot':'Verificar vínculo')}</strong>
           <small>{c.automationStatus==='ACTIVE'?'Ativo':c.automationStatus==='PAUSED'?'Pausado':c.automationStatus==='UNBOUND'?'Sem automação ativa':'Conferir automação'}</small></span>
         <span>{c.destination?.name??'Sem central vinculada'}</span>
-        <strong>{manage?(c.automationStatus==='UNBOUND'?'Vincular bot':'Gerenciar'):'Ver caixa'} →</strong>
+        <strong>{nextAction(c,manage)} →</strong>
       </Link>):<div className="assign-example">
         <p>{manage?'Você pode criar um bot antes de conectar o primeiro número.':'Nenhum número conectado. Um administrador pode publicar bots e vinculá-los às caixas.'}</p>
         <button type="button" className="button button--secondary" onClick={()=>setExample(true)}>Experimentar com exemplos</button>

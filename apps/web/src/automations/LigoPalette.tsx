@@ -1,33 +1,11 @@
 import { useState } from "react";
 import { references } from "./ligo-palette.js";
 
-export function normalizeBlockSearch(value: string) {
-  return value
-    .trim()
-    .normalize("NFD")
-    .replace(/\p{M}+/gu, "")
-    .toLocaleLowerCase("pt-BR");
-}
-// Only offer empty native blocks. No copying settings or enabling integrations.
-const native: Readonly<Record<string, string>> = {
-  "JRC-001": "message",
-  "JRC-002": "menu",
-  "JRC-004": "input",
-  "JRC-007": "delay",
-  "JRC-011": "media",
-  "JRC-012": "media",
-  "JRC-013": "media",
-  "JRC-014": "media",
-  "JRC-015": "ai-generate",
-  "JRC-016": "ai-generate",
-  "JRC-027": "http",
-  "JRC-021": "handoff",
-  "JRC-028": "http",
-  "JRC-029": "variable",
-  "JRC-033": "subflow",
-  "JRC-034": "condition",
-};
+import {native,normalizeBlockSearch} from './block-library.js';
+export {normalizeBlockSearch} from './block-library.js';
 const guidance: Record<string,string> = {
+  redirect:"Selecione o bloco de destino no painel. A ligação do direcionador não usa conector no mapa.",
+  annotation:"Escolha cor, texto e referência visual. A nota não faz parte da conversa.",
   message:"Escreva a mensagem e confira as variáveis no texto.",
   menu:"Crie as opções e indique um destino para cada resposta.",
   input:"Escreva a pergunta, escolha a variável de resposta e verifique entradas inválidas.",
@@ -48,8 +26,10 @@ export function LigoPalette({
   onPreview,
   onSurvey,
   expanded = false,
+  onOpenChange,
 }: {
   expanded?: boolean;
+  onOpenChange?: (value:boolean)=>void;
   catalog: readonly {
     type: string;
     label: string;
@@ -69,13 +49,12 @@ export function LigoPalette({
   const [mode,setMode]=useState("");
   const rows = references.flatMap(([id,module,category,name])=>{
     if(module!==origin || (group&&category!==group))return [];
-    const survey=id==="JRC-006"&&!!onSurvey;
-    const type=survey?"menu":native[id];
+    const type=native[id];
     const item=module==="Chatbot"&&type?catalog.find(c=>c.version===1&&c.type===type&&(!c.availability||c.availability==="AVAILABLE")):undefined;
     const kind=item?"native":id==="JRC-024"&&onPreview?"preview":"reference";
     const aliases=type==="http"?"webhook https":type==="variable"?"variáveis modelo":"";
     if((mode&&mode!==kind)||!normalizeBlockSearch([id,category,name,aliases,item?.label].join(" ")).includes(term))return [];
-    return [{id,category,name,item,survey}];
+    return [{id,category,name,item}];
   });
   return (
     <details
@@ -87,6 +66,7 @@ export function LigoPalette({
         onClick={(e) => {
           e.preventDefault();
           setOpen(!open);
+          onOpenChange?.(!open);
         }}
       >
         Referência Ligo · {references.length} blocos
@@ -142,7 +122,7 @@ export function LigoPalette({
               : "Os atalhos inserem blocos JRC para configurar. Confira as saídas antes de salvar."}
           </p>
           <ul>
-            {rows.map(({id,category,name,item,survey}) => {
+            {rows.map(({id,category,name,item}) => {
               return (
                 <li key={id}>
                   <small>
@@ -152,7 +132,7 @@ export function LigoPalette({
                   {id==="JRC-029"&&<small>Atribuir variável sem executar JavaScript</small>}
                   {item&&<details>
                     <summary>Como configurar e testar</summary>
-                    <p>{guidance[survey?"survey":item.type]}</p>
+                    <p>{guidance[item.type]}</p>
                     <p>Selecione uma saída e depois o destino, ou use Próximos passos. Salve o rascunho e teste no Playground.</p>
                   </details>}
                   {id === "JRC-024" && onPreview ? (
@@ -169,10 +149,10 @@ export function LigoPalette({
                       disabled={!editable}
                       onClick={() => {
                         if (!editable) return;
-                        if (survey) onSurvey?.(); else onAdd(item.type);
+                        onAdd(item.type);
                       }}
                     >
-                      Adicionar {survey?"pesquisa de 1 a 5":item.label}
+                      Adicionar {item.label}
                     </button>
                   ) : (
                     <small>Somente consulta</small>
@@ -181,6 +161,9 @@ export function LigoPalette({
               );
             })}
           </ul>
+          {origin==='Chatbot'&&onSurvey&&!term&&!mode&&!group&&catalog.some(i=>i.type==='menu'&&i.version===1&&i.availability==='AVAILABLE')&&
+            <div><strong>Mais blocos JRC</strong><p>{guidance.survey}</p>
+              <button type="button" disabled={!editable} onClick={()=>onSurvey()}>Adicionar pesquisa de 1 a 5</button></div>}
         </>
       )}
     </details>

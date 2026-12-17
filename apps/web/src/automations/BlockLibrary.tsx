@@ -1,0 +1,130 @@
+import {useRef, useState} from 'react';
+import {BlockGuide} from './BlockGuide.js';
+import {voiceBlocks,matchesBlock,normalizeBlockSearch,type LibraryBlock} from './block-library.js';
+import './block-library.css';
+
+const paths:Record<string,string>={
+  library:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 17.5h7M17.5 14v7',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  down:'M6 9l6 6 6-6',
+  message:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 3v-3a2 2 0 0 1-2-2V7q0-3 3-3M7 9h10M7 13h6',
+  menu:'M3 5h1M3 12h1M3 19h1M9 5h12M9 12h12M9 19h12',
+  input:'M4 3h16v18H4zM9 9c0-4 7-4 6 0-.5 2-3 2-3 4M12 17h.01',
+  delay:'M20 14a8 8 0 1 1-16 0 8 8 0 0 1 16 0M9 2h6M12 2v4M12 10v4l3 2M18 7l2-2',
+  media:'M3 4h18v16H3zM3 17l6-6 4 4 2-2 6 5M15 8h1',
+  code:'M7 7l-5 5 5 5M17 7l5 5-5 5M14 3l-4 18',
+  http:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
+  ai:'M10 3l2.5 6L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-3zM19 2v5M16.5 4.5h5',
+  handoff:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21c0-9 16-9 16 0',
+  cart:'M2 3h3l3 12h10l3-9H6M10 20h.1M17 20h.1M11 10h5',
+  ticket:'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM14 8v2m0 4v2',
+  switch:'M4 5h5q3 0 3 3v8q0 3 3 3h6M4 19h5q3 0 3-3V8q0-3 3-3h6M18 2l3 3-3 3M18 16l3 3-3 3',
+  end:'M4 4h16v16H4zM9 9h6v6H9z',
+  redirect:'M3 18h3a4 4 0 0 0 4-4V9a3 3 0 0 1 3-3h7M15 2l5 4-5 4',
+  annotation:'M4 3h16v12l-6 6H4zM14 21v-6h6M8 8h8M8 12h4',
+  'JRC-005':'M5 7h14v10H5zM2 9v6M22 9v6',
+  'JRC-006':'M3 17V7h4v10H3M10 17V3h4v14h-4M17 17v-6h4v6h-4M2 21h20',
+  'JRC-008':'M3 5h18v14H3zM3 10h18M7 15h5',
+  'JRC-010':'M12 2v13M7 10l5 5 5-5M3 15v6h18v-6',
+  'JRC-024':'M6 2h12v20H6zM11 18h2',
+};
+function Icon({kind}:{kind:string}) {
+  return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={paths[kind]??paths.library}/></svg>;
+}
+function icon(row:LibraryBlock) {
+  if(Object.hasOwn(paths,row.id))return row.id;
+  if(row.name.includes('IA')||row.category==='INTELIGÊNCIA ARTIFICIAL')return 'ai';
+  if(row.category==='VTEX')return 'cart';
+  if(row.id==='JRC-029')return 'code';
+  if(row.type==='condition'||row.type==='subflow')return 'switch';
+  if(row.type)return row.type;
+  return row.category==='CANAIS'?'message':'ticket';
+}
+const colors:Record<string,string>={'TEXTO E MENU':'green','MÍDIA E ANEXO':'blue','INTELIGÊNCIA ARTIFICIAL':'violet','PROGRAMAÇÃO':'purple','ORGANIZAÇÃO':'orange','CANAIS':'blue','MAIS BLOCOS JRC':'blue'};
+const groupName=(value:string)=>value==='TEXTO E MENU'?'Texto e menu':value;
+export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
+  rows:LibraryBlock[];editable:boolean;hasStart:boolean;atLimit:boolean;
+  insert:(row:LibraryBlock)=>void;close?:(()=>void)|undefined;
+}) {
+  const [guide,setGuide]=useState<LibraryBlock|null>(null);
+  const [voice,showVoice]=useState(false);
+  function selectMode(next:boolean) {
+    showVoice(next);setQuery('');setOnly(false);fold([]);
+    input.current?.closest('aside')?.scrollTo?.(0,0);
+  }
+  const [query,setQuery]=useState(''),[only,setOnly]=useState(false);
+  const [folded,fold]=useState<string[]>([]);
+  const [open,setOpen]=useState(true);
+  const input=useRef<HTMLInputElement>(null);
+  const term=normalizeBlockSearch(query);
+  const enabled=(b:LibraryBlock)=>Boolean(b.type)&&!(b.type==='start'&&hasStart);
+  const source=voice?voiceBlocks:rows;
+  const results=source.filter(row=>(!only||enabled(row))&&matchesBlock(row,term));
+  const original=rows.filter(r=>r.id.startsWith('JRC-')).length;
+  const categories=Array.from(new Set(results.map(row=>row.category)));
+  const collapsed=categories.every(c=>folded.includes(c));
+  const total=voice?'60 · Consulta':only?results.length+' blocos':original+' + '+(rows.length-original)+' JRC';
+  function place(row:LibraryBlock){
+    if(editable&&!atLimit&&enabled(row)){setQuery('');insert(row)}
+  }
+  function pill(row:LibraryBlock){
+    const disabled=!editable||atLimit||!enabled(row);
+    const reason=row.type==='start'&&hasStart?'O bot já tem um início.':row.hint;
+
+    return <div className="jrc-entry" key={row.id}><button type="button" data-tone={colors[row.category]??'rose'} className="jrc-block"
+      data-block-id={row.id} data-node-type={row.type} aria-description={reason} title={reason} disabled={disabled}
+      draggable={!disabled} onDragStart={e=>{
+        if(disabled){e.preventDefault();return}
+        e.dataTransfer.setData('application/x-jrc-block',row.id);
+      }} onClick={()=>place(row)}>
+      <Icon kind={icon(row)}/><span>{row.name}</span>
+      {row.preview?<em aria-hidden="true">Prévia</em>:!row.type?<em aria-hidden="true">Consulta</em>:null}
+    </button>
+      <button type="button" className="jrc-manual" aria-label={'Manual de '+row.name}
+        title={'Manual do Flow JRC · '+row.name} onClick={()=>setGuide(row)}>?</button>
+    </div>;
+  }
+  return <section className="jrc-library" aria-label="Biblioteca de blocos">
+    {guide&&<BlockGuide rows={source} initial={guide} editable={editable} close={()=>setGuide(null)}/>}
+    <div className="jrc-library-head">
+      <button type="button" className="jrc-library-title" aria-label={close?'Fechar biblioteca':'Blocos'} aria-expanded={open}
+        onClick={close??(()=>setOpen(!open))}>
+        <Icon kind="library"/><span><b>Blocos</b>{open&&'Adicione blocos ao fluxo'}</span><Icon kind="down"/>
+      </button>
+      {open&&<>
+        <div className="jrc-kind">
+          <button type="button" aria-pressed={!voice} onClick={()=>selectMode(false)}>Chatbot</button>
+          <button type="button" aria-pressed={voice} onClick={()=>selectMode(true)}>URA</button>
+          {!term&&<button type="button" className="jrc-fold" onClick={()=>{
+            fold(collapsed?[]:categories);const shelf=input.current?.closest('aside');if(shelf)shelf.scrollTop=0;
+          }}>{collapsed?'Abrir categorias':'Recolher categorias'}</button>}
+        </div>
+        <div className="jrc-block-search"><Icon kind="search"/>
+          <input type="search" ref={input} placeholder="Procurar" aria-label="Buscar bloco" value={query} maxLength={120}
+            onChange={e=>{setQuery(e.target.value);const shelf=e.target.closest('aside');if(shelf)shelf.scrollTop=0}}
+            onKeyDown={e=>{
+              if(e.key==='Escape'&&query){e.stopPropagation();e.preventDefault();setQuery('')}
+              if(e.key==='Enter'){e.preventDefault();if(term&&results.length===1)place(results[0]!)}
+            }}/>
+          {query&&<button type="button" aria-label="Limpar busca de blocos" onClick={()=>{setQuery('');input.current?.focus()}}>×</button>}
+        </div>
+        <div className="jrc-library-filter">{voice?<span>Voz · somente consulta</span>:<label><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
+          <span aria-live="polite">{voice&&!term?'60 blocos':!editable?'Leitura':atLimit?'Limite de 150':term?results.length===1?'1 resultado':results.length+' resultados':total}</span>
+        </div>
+      </>}
+    </div>
+    {open&&<div className="jrc-block-list" key={term+'-'+String(only)}>
+      {!results.length&&<span className="jrc-library-empty">Nenhum bloco encontrado</span>}
+      {term?results.map(pill):categories.map(category=>{
+        const closed=folded.includes(category);
+        return <div className="jrc-block-group" key={category}>
+          <button type="button" className="jrc-group-heading" aria-expanded={!closed}
+            onClick={()=>fold(closed?folded.filter(name=>name!==category):[...folded,category])}>
+            {groupName(category)}<Icon kind="down"/>
+          </button>
+          {!closed&&results.filter(row=>row.category===category).map(pill)}
+        </div>
+      })}
+    </div>}
+  </section>;
+}

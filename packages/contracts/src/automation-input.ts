@@ -8,7 +8,7 @@ const InputCaptureV1Schema=z.object({
   text:z.string().max(4096).optional(),
   timeoutSeconds:z.number().int().min(1).max(604800).optional(),
 }).passthrough();
-export const InputCaptureTypeSchema=z.enum(['text','number','cpf','cnpj','email','phone','date']);
+export const InputCaptureTypeSchema=z.enum(['text','number','cpf','cnpj','email','phone','date','date-br','phone-br','url','digits','plate-br']);
 export type InputCaptureType=z.infer<typeof InputCaptureTypeSchema>;
 export const InputCaptureV2Schema=InputCaptureV1Schema.extend({
   inputConfigVersion:z.literal(2),inputType:InputCaptureTypeSchema,
@@ -52,6 +52,32 @@ export function parseInputCapture(type:InputCaptureType,raw:string):{valid:true;
   const value=raw.trim();
   if(raw.length>4096||!value)return {valid:false};
   if(type==='text')return {valid:true,value:raw};
+  // Separate contracts preserve historical decimal, international phone and ISO date inputs.
+  if(type==='digits')return /^\d+$/.test(value)?{valid:true,value}:{valid:false};
+  if(type==='date-br'){
+    const parts=/^(\d{2})([./-])(\d{2})\2(\d{4})$/.exec(value);
+    if(!parts || parts[4]==='0000')return {valid:false};
+    const iso=parts[4]+'-'+parts[3]+'-'+parts[1];
+    return parseInputCapture('date',iso).valid?{valid:true,value:parts[1]+'/'+parts[3]+'/'+parts[4]}:{valid:false};
+  }
+  if(type==='phone-br'){
+    const local=value.replace(/^\+55/,'');
+    const digits=local.replace(/[(). -]/g,'');
+    if(!/^\d{10,11}$/.test(digits))return {valid:false};
+    return {valid:true,value:(value.startsWith('+55')?'55':'')+digits};
+  }
+  if(type==='url'){
+    // Capture a string only. This is never authorization to fetch the submitted address.
+    if(/[\s\\\u0000-\u001f]/.test(value))return {valid:false};
+    const bare=value.replace(/^https?:\/\//i,'');
+    const domain=bare.split(/[/?#]/,1)[0]!;
+    if(domain.length>253||!/^[a-zA-Z0-9.-]+$/.test(domain))return {valid:false};
+    const labels=domain.split('.');
+    if(labels.length<2||!/^[a-z]{2,6}$/i.test(labels.pop()!)||
+      labels.some(part=>!(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part))))return {valid:false};
+    return {valid:true,value};
+  }
+  if(type==='plate-br')return /^[a-z]{3}-?\d[a-z0-9]\d{2}$/i.test(value)?{valid:true,value}:{valid:false};
   if(type==='number'){
     if(!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value))return {valid:false};
     const number=Number(value.replace(',','.'));

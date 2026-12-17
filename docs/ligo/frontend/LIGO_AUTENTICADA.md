@@ -1,5 +1,7 @@
 # Inventário autenticado da Ligo · 14/12/2026
 
+**17/12/2026 · Referências do criador.** Confirmados pelo navegador os campos de Menu e Formulário em mapas existentes, sem editar a origem. O portal de APIs com plural e o manual do criador no singular são distintos. Ver [catálogo com links e limites](../MANUAL-CONSTRUTOR.md). Há artigo específico relacionado a 56 dos 82 itens. Isso não significa que todos os painéis tenham sido abertos ou implementados. Os 60 nomes de voz têm aba própria de consulta.
+
 Acesso pelo navegador do Codex a [Bots](https://bots.digitalcontact.cloud/bots) após mudar o diretório inicial para o projeto local. Leitura das telas e controles, abertura e cancelamento de formulários vazios. Nenhum cadastro, clonagem, exclusão, alteração de bot, integração, restauração, teste de canal ou publicação realizado. Dados dos clientes, ativos gráficos, valores de credenciais e conteúdo de conversas ficam fora do catálogo.
 
 ## Estrutura observada

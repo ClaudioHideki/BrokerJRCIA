@@ -1,0 +1,119 @@
+/* Keep the palette usable inside the three-column editor and the floating map. */
+.flows-builder .flows-palette.jrc-shelf { display:block; padding:0; min-width:0; overscroll-behavior:contain }
+.flows-builder.jrc-studio .flows-palette.jrc-shelf { width:min(336px,calc(100% - 28px)); padding:0; border-radius:12px }
+.flows-builder.jrc-studio:not([data-drawer=library]) .flows-palette.jrc-shelf { display:none }
+.jrc-shelf .jrc-library { --jrc-ink:#193b60; --jrc-brand:#115fb9; width:100%; background:#fff; color:var(--jrc-ink); font-size:14px }
+.jrc-library .jrc-library-head { background:#fff; position:sticky; top:0; z-index:2; padding:0 15px 8px }
+.flows-builder .jrc-library button { display:flex; align-items:center; margin:0; width:100%; min-width:0; text-align:left; border:0; color:inherit; background:transparent; box-shadow:none; font:inherit; line-height:1.25; cursor:pointer; min-height:0 }
+.flows-builder .jrc-library button:focus-visible { outline:3px solid #7baefa; outline-offset:1px }
+.flows-builder .jrc-library .jrc-library-title { gap:13px; margin:0 -15px 14px; width:calc(100% + 30px); padding:15px; border-radius:0; border-bottom:1px solid #d6e0ee }
+.jrc-library button svg { flex:none }
+.jrc-library .jrc-library-title svg:first-child { color:var(--jrc-brand); width:30px; height:30px; stroke-width:2.2 }
+.jrc-library .jrc-library-title span { flex:1; display:grid; gap:3px }
+.jrc-library .jrc-library-title b { font-size:11px; text-transform:uppercase; letter-spacing:1.7px; color:#526c8a }
+.jrc-library button[aria-expanded=true] svg:last-child { transform:rotate(180deg) }
+.jrc-library .jrc-block-search { position:relative; display:flex; align-items:center; color:#425d7a }
+.jrc-library .jrc-block-search svg { position:absolute; left:11px; pointer-events:none }
+.flows-builder .jrc-library .jrc-block-search input { box-sizing:border-box; width:100%; border:1px solid #8199b5; border-radius:6px; background:#fff; color:#153047; font:inherit; margin:0; height:44px; padding:0 32px 0 37px }
+.jrc-block-search input::-webkit-search-cancel-button { -webkit-appearance:none }
+.jrc-block-search input:focus { outline:3px solid #80aeff; outline-offset:0 }
+.flows-builder .jrc-library .jrc-block-search button { position:absolute; right:2px; justify-content:center; width:30px; height:36px; font-size:20px; padding:0 }
+.flows-builder .jrc-library .jrc-library-filter, .flows-builder .jrc-library .jrc-library-filter label { display:flex; align-items:center; gap:6px; margin:0; font-size:12px; font-weight:500; line-height:1.4; color:#45617e; flex-wrap:wrap }
+.flows-builder .jrc-library .jrc-library-filter { justify-content:space-between; margin-top:10px }
+.flows-builder .jrc-library .jrc-library-filter input { width:16px; height:16px; padding:0; accent-color:#115fb9; margin:0 }
+.jrc-library .jrc-block-list { padding:3px 15px 16px; display:grid; gap:8px; grid-template-columns:minmax(0,1fr) }
+.jrc-library .jrc-block-group { display:grid; gap:8px; margin-bottom:5px; grid-template-columns:minmax(0,1fr) }
+.flows-builder .jrc-library .jrc-group-heading { justify-content:space-between; padding:8px 9px; border-radius:5px; text-transform:uppercase; letter-spacing:1.25px; background:#f0f4f9; color:#415c79; font-size:12px; font-weight:700; margin:0 0 6px }
+.flows-builder .jrc-library .jrc-group-heading:hover { background:#e3effe }
+.jrc-library .jrc-block-list:has(.jrc-block-group) { row-gap:5px }
+.jrc-library .jrc-block-group:has(> .jrc-group-heading[aria-expanded=false]) { margin-bottom:0 }
+.flows-builder .jrc-library .jrc-group-heading[aria-expanded=false] { margin-bottom:0 }
+.jrc-block[data-tone=green] { --tone:#098664; --rim:#23b680 }
+.jrc-block[data-tone=blue] { --tone:#115fb9; --rim:#5497e6 }
+.jrc-block[data-tone=violet] { --tone:#6142bd; --rim:#927bde }
+.jrc-block[data-tone=purple] { --tone:#8d29c2; --rim:#bf68eb }
+.jrc-block[data-tone=orange] { --tone:#ad520e; --rim:#e59049 }
+.jrc-block[data-tone=rose] { --tone:#cb2454; --rim:#f1537d }
+.flows-builder .jrc-library .jrc-block { border:1px solid var(--rim); border-radius:24px; min-height:40px; padding:8px 14px; gap:10px; font-size:14px; font-weight:500; cursor:grab; background:#fff }
+.jrc-library .jrc-block svg { color:var(--tone) }
+.jrc-library .jrc-block span { flex:1; overflow-wrap:anywhere }
+.jrc-library .jrc-block em { font-size:10px; color:#465e77; border-radius:6px; padding:3px 5px; font-style:normal; background:#f1f5f9; white-space:nowrap }
+.flows-builder .jrc-library .jrc-block:disabled { opacity:1; color:#526882; cursor:default }
+.flows-builder .jrc-library .jrc-block:enabled:hover { background:#eef6ff; border-color:var(--jrc-brand); box-shadow:0 1px 4px #0d448417 }
+.flows-builder .jrc-library .jrc-block:active:enabled { cursor:grabbing }
+.jrc-library-empty { padding:15px 0; text-align:center; color:#50637b }
+.jrc-shelf .jrc-library-tools { padding:12px; border-top:1px solid #d7e4f1 }
+.jrc-shelf .jrc-library-tools .bot-locate input { width:100%; min-width:0; box-sizing:border-box }
+.bot-create .bot-start-mode { padding:16px 18px; margin:16px 0; border:1px solid #bfd5ef; border-radius:12px; background:#f3f8ff }
+.bot-create .bot-blank-hint { margin:10px 0 0; font-size:14px }
+.bot-create .bot-file-nodes ol { max-height:240px; overflow:auto; line-height:1.7; overflow-wrap:anywhere }
+.bot-create .bot-switch { margin-top:20px }
+@media(min-width:1051px) {
+ .flows-builder:not(.jrc-studio):has(.jrc-shelf) { grid-template-columns:minmax(250px, 24%) minmax(270px,1fr) minmax(252px,26%) }
+}
+@media(min-width:851px) and (max-width:1050px) {
+ .flows-builder:not(.jrc-studio):has(.jrc-shelf) { grid-template-columns:212px minmax(195px,1fr) 216px }
+}
+@media(max-width:1050px) {
+ .flows-builder:not(.jrc-studio) .jrc-block em { display:none }
+ .flows-builder:not(.jrc-studio) .jrc-block:has(em):disabled { border-style:dashed }
+}
+@media(max-width:850px) {
+ .automation-editor .flows-builder:not(.jrc-studio) .flows-palette.jrc-shelf { max-height:min(55vh,460px) }
+ .flows-builder.jrc-studio .flows-palette.jrc-shelf { width:min(336px,calc(100% - 12px)) }
+ .flows-builder .jrc-library .jrc-block { min-height:44px }
+ .flows-builder:not(.jrc-studio) .jrc-library .jrc-block em { display:inline }
+ .jrc-library .jrc-library-head { padding-bottom:6px }
+ .flows-builder .jrc-library .jrc-library-title { padding-block:10px; margin-bottom:9px }
+}
+@media(max-height:580px) {
+ .jrc-library .jrc-library-head { position:static }
+}
+.flows-builder .jrc-library .jrc-library-filter label { flex-direction:row; white-space:nowrap; flex-wrap:nowrap; cursor:pointer }
+.flows-builder .jrc-library .jrc-library-filter label input { flex:none; min-height:0; width:16px; height:16px }
+.jrc-library .jrc-library-filter>span { text-align:right }
+.flows-builder .jrc-library .jrc-block em { font-size:10px; padding:3px 4px }
+.flows-builder .jrc-library .jrc-block { gap:8px; padding-inline:12px; font-size:14px }
+.flows-builder .jrc-library .jrc-block[data-tone=rose] { padding-inline:10px; gap:6px }
+.flows-page .flows-builder.jrc-studio { --sea:#115fb9 }
+.jrc-studio .jrc-top .jrc-actions,.automation-editor .jrc-map-button { background:#115fb9 }
+.jrc-studio .jrc-top .jrc-back { background:#0b4386 }
+.jrc-studio .jrc-switch button[aria-expanded=true],.jrc-studio .jrc-switch button:hover { background:#e6f1ff; color:#104d98 }
+.jrc-studio .flow-node:is([data-kind=start],[data-kind=Group]) { --accent:#115fb9 }
+.jrc-studio .flow-node:is([data-kind=variable],[data-kind=http]) { --accent:#8238b3 }
+.jrc-studio .flow-node[data-kind=message] { --accent:#098664 }
+.jrc-studio .jrc-quick button:enabled:hover { background:#e6f1ff; color:#104d98 }
+.flows-builder.jrc-studio .flows-inspector .jrc-block-name { margin:4px 0 14px }
+.jrc-studio .jrc-library-tools small { display:block; margin:10px 0 0 }
+@media(min-width:1001px) {
+ .flows-builder.jrc-studio .flows-inspector { left:auto; right:16px; width:min(374px,33vw); top:calc(var(--rail) + 14px); max-height:calc(100% - var(--rail) - 96px) }
+}
+@media(max-width:620px) {
+ .flows-builder.jrc-studio .flows-palette.jrc-shelf { left:6px; top:calc(var(--rail) + 48px); max-height:calc(100% - var(--rail) - 56px) }
+ .flows-builder.jrc-studio .flows-inspector { top:calc(var(--rail) + 48px); max-height:calc(100% - var(--rail) - 56px) }
+ .flows-builder .jrc-library .jrc-block { font-size:14px }
+}
+.flows-builder .jrc-library .jrc-entry{display:flex;align-items:center;gap:6px;min-width:0}
+.jrc-library .jrc-entry>.jrc-block{flex:1;min-width:0}
+.jrc-library .jrc-entry>.jrc-manual{display:grid;place-items:center;flex:none;width:25px;height:25px;border:1px solid #cfdeed;border-radius:50%;font:600 13px system-ui;background:#f7fbff;color:#285e98;text-decoration:none}
+.jrc-library .jrc-entry>.jrc-manual:is(:hover,:focus-visible){background:#115fb9;color:#fff}
+.jrc-library .jrc-kind{display:flex;align-items:center;gap:3px;margin:-3px 0 9px}
+.flows-builder .jrc-library .jrc-kind button{font-weight:600;font-size:12px;width:auto;min-height:30px;justify-content:center;padding:4px 10px;border-radius:6px;color:#325777}
+.flows-builder .jrc-library .jrc-kind button[aria-pressed=true]{background:#115fb9;color:white}
+.flows-builder .jrc-library .jrc-kind .jrc-fold{font-size:11px;text-align:right;padding-inline:3px;margin-left:auto;color:#105ba8}
+.flows-builder .jrc-library .jrc-kind button:hover:not([aria-pressed=true]){background:#ecf4ff}
+.flows-builder .flow-node[data-kind=annotation]{border:1px solid #c3aa50;border-radius:10px;box-shadow:0 5px 12px #362d0b13}
+.flows-builder .flow-node[data-kind=annotation] :is(.flow-node-heading,small){background:transparent;color:inherit}
+.flows-builder .flow-node .jrc-note-content{margin:5px 0 0;font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:175px;overflow:auto;color:inherit}
+.flows-builder .flows-wires path.jrc-note-wire{stroke:#987432;stroke-dasharray:5 5;stroke-width:2}
+.flows-builder .flows-inspector .jrc-manual-card{display:grid;gap:9px;margin:12px 0;padding:12px;background:#f4f8ff;border:1px solid #d5e3f2;border-radius:12px;min-width:0;box-sizing:border-box}
+.flows-builder .flows-inspector .jrc-manual-card label{margin:0}
+.flows-builder .flows-inspector .jrc-manual-card :is(input,textarea,select){max-width:100%;box-sizing:border-box}
+.flows-builder .flows-inspector .jrc-manual-card input[type=color]{padding:3px;height:35px}
+.flows-builder .flows-inspector .jrc-manual-card button{color:#0654aa;background:white;border:1px solid #b9cde4;border-radius:8px;padding:8px;cursor:pointer;white-space:normal}
+.flows-builder .flows-inspector .jrc-manual-card button:disabled{cursor:default;opacity:.58}
+.flows-builder .flows-inspector .jrc-manual-card small{color:#405977;font-size:12px}
+.jrc-manual-dialog{width:min(490px,90vw);max-height:80dvh;border:1px solid #c4d7ec;border-radius:15px;padding:22px;box-sizing:border-box}
+.jrc-manual-dialog::backdrop{background:#081b345e}
+.jrc-manual-dialog textarea{display:block;width:100%;min-height:170px;box-sizing:border-box}
+.jrc-manual-dialog button{margin:8px 6px 0 0}

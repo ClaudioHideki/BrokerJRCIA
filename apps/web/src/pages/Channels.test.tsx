@@ -84,6 +84,16 @@ describe('canonical channels UI', () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith('/v1/channels?pageSize=50'));
   });
 
+  it('não oferece ativação quando o provedor ainda não está pronto mesmo com transporte conectado',async()=>{
+    const pending={schemaVersion:1,id,organizationId:org,provider:'QR',identity:{displayName:'Pendente LAB',maskedAddress:null},
+      providerReference:{providerAccountId:account,instanceId:id},transportStatus:'CONNECTED',providerStatus:'PENDING',
+      automationStatus:'UNBOUND',humanStatus:'UNBOUND',revision:1,createdAt:timestamp,updatedAt:timestamp};
+    const request=vi.fn(async (p:string)=>p.startsWith('/v1/channels?')?{data:[pending]}:{}) as ApiClient['request'];
+    render(<App client={client(request)} initialEntries={['/channels']}/>);
+    expect(await screen.findByText('Pendente LAB')).toBeVisible();
+    expect(screen.queryByRole('link',{name:'Vincular bot'})).toBeNull();
+    expect(screen.getByRole('link',{name:'Conectar e gerenciar'})).toHaveAttribute('href','/channels/'+id);
+  });
   it('loads a bounded next page of inboxes on demand', async () => {
     const secondId = 'f1654439-24f2-4cde-927a-e11754028789';
     const base = { schemaVersion: 1, organizationId: org, provider: 'QR',

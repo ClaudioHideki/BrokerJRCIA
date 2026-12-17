@@ -20,7 +20,8 @@ it("checks each of 142 rows and the complete allowlist of native shortcuts", () 
     [12, "media"],
     [13, "media"],
     [14, "media"],
-    [15, "ai-generate"],
+    [31, "redirect"],
+    [35, "annotation"],
     [16, "ai-generate"],
     [21, "handoff"],
     [27, "http"],
@@ -50,7 +51,7 @@ it("checks each of 142 rows and the complete allowlist of native shortcuts", () 
         expect(add).toHaveBeenLastCalledWith(type);
       });
   }
-  expect(add).toHaveBeenCalledTimes(16);
+  expect(add).toHaveBeenCalledTimes(17);
 });
 
 it("filters the open studio catalog and inserts a variable for Script", () => {
@@ -69,7 +70,7 @@ it("separa inserção, prévia e consulta e ensina a testar API v2",()=>{
  const view=render(<LigoPalette expanded editable catalog={AUTOMATION_NODE_CATALOG_V1} onAdd={vi.fn()} onPreview={vi.fn()}/>);
  const mode=view.getByLabelText("Disponibilidade do bloco");
  fireEvent.change(mode,{target:{value:"native"}});
- expect(view.getAllByRole("listitem")).toHaveLength(16);
+ expect(view.getAllByRole("listitem")).toHaveLength(17);
  fireEvent.change(view.getByLabelText("Pesquisar referência"),{target:{value:"webhook"}});
  expect(view.getAllByRole("listitem")).toHaveLength(2);
  const api=within(view.getByText("API v2").closest("li")!);
@@ -79,7 +80,7 @@ it("separa inserção, prévia e consulta e ensina a testar API v2",()=>{
  fireEvent.change(mode,{target:{value:"preview"}});
  expect(view.getAllByRole("listitem")).toHaveLength(1);
  fireEvent.change(mode,{target:{value:"reference"}});
- expect(view.getAllByRole("listitem")).toHaveLength(65);
+ expect(view.getAllByRole("listitem")).toHaveLength(64);
 });
 
 it("insere pesquisa local apenas com o menu habilitado",()=>{

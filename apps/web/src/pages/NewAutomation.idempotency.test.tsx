@@ -23,7 +23,52 @@ function client(request: ApiClient['request']): ApiClient {
 
 beforeEach(() => sessionStorage.clear());
 
+it('cancela o arquivo inválido sem salvar o formulário anterior por engano',async()=>{
+  const request=vi.fn(async(_path:string,_init?:RequestInit)=>({enabled:true}));
+  render(<SessionProvider client={client(request as ApiClient['request'])}><MemoryRouter><NewAutomationPage/></MemoryRouter></SessionProvider>);
+  const input=await screen.findByLabelText('Arquivo JSON');
+  await waitFor(()=>expect(input).toBeEnabled());
+  fireEvent.change(screen.getByLabelText('Nome da automação'),{target:{value:'Sem resíduos'}});
+  fireEvent.change(input,{target:{files:[{size:8,text:async()=>'{'}]}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('JSON inválido');
+  expect(screen.getByRole('button',{name:'Criar e abrir editor'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Descartar arquivo'}));
+  expect(screen.getByRole('button',{name:'Criar e abrir editor'})).toBeEnabled();
+  expect(request.mock.calls.filter(call=>call[1]?.method==='POST')).toEqual([]);
+});
+
 describe('NewAutomation retry', () => {
+  it('começa do zero somente com o início e mantém o modelo de boas-vindas como escolha explícita',async()=>{
+    const request=vi.fn(async(path:string,_init?:RequestInit)=>path==='/v1/automations/status'?{enabled:true}:definition);
+    render(<SessionProvider client={client(request as ApiClient['request'])}><MemoryRouter><NewAutomationPage/></MemoryRouter></SessionProvider>);
+    const model=await screen.findByLabelText('Modelo inicial');
+    await waitFor(()=>expect(model).toBeEnabled());
+    expect(model).toHaveValue('BLANK');
+    expect(screen.getByRole('option',{name:'Boas-vindas simples'})).toHaveValue('WELCOME');
+    fireEvent.change(screen.getByLabelText('Nome da automação'),{target:{value:'Biblioteca municipal'}});
+    fireEvent.click(screen.getByRole('button',{name:'Criar e abrir editor'}));
+    const writes=request.mock.calls.filter(call=>call[1]?.method==='POST');
+    expect(writes.map(call=>call[0])).toEqual(['/v1/automations']);
+    expect(JSON.parse(String(writes[0]![1]!.body)).graph).toEqual({
+      nodes:[expect.objectContaining({type:'start',label:'Início',data:{}})],edges:[]
+    });
+  });
+  it('encaminha nodes e edges nativos para prévia e mostra o que será configurado antes de salvar',async()=>{
+    const graph=welcomeFlow();
+    const request=vi.fn(async(path:string,_init?:RequestInit)=>path==='/v1/automations/status'?{enabled:true}:
+      {name:'Importado',graph,report:{summary:{total:3,exact:3,partial:0,unsupported:0,manualReviewRequired:false},nodes:[],warnings:[]}});
+    render(<SessionProvider client={client(request as ApiClient['request'])}><MemoryRouter><NewAutomationPage/></MemoryRouter></SessionProvider>);
+    const input=await screen.findByLabelText('Arquivo JSON');
+    await waitFor(()=>expect(input).toBeEnabled());
+    fireEvent.change(input,{target:{files:[{name:'exemplo.json',size:501,text:async()=>JSON.stringify({name:'Importado',...graph})}]}});
+    expect(await screen.findByRole('heading',{name:'Revisar importação'})).toBeVisible();
+    const calls=request.mock.calls.filter(call=>call[1]?.method==='POST');
+    expect(calls.map(c=>c[0])).toEqual(['/v1/automation-imports/preview']);
+    expect(JSON.parse(JSON.parse(String(calls[0]![1]?.body)).content)).toEqual({format:'jrc-broker-flows/1',flow:{name:'Importado',graph}});
+    expect(screen.getByText('Blocos do arquivo (3)')).toBeVisible();
+    expect(screen.getByText('Boas-vindas')).toBeInTheDocument();
+  });
+
   it('offers the partial OIA reconstruction as an unbound draft',async()=>{
     const request=vi.fn(async(path:string,_init?:RequestInit)=>path==='/v1/automations/status'?{enabled:true}:definition);
     render(<SessionProvider client={client(request as ApiClient['request'])}><MemoryRouter><NewAutomationPage/></MemoryRouter></SessionProvider>);

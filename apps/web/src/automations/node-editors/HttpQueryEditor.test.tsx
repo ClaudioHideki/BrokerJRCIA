@@ -66,3 +66,75 @@ it('edits the API v2 JSON profile and disables automatic mutation retries',async
  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({httpConfigVersion:2,method:'POST',bodyJson:'{"text":"{{message}}"}',headers:{'accept-language':'pt-BR'},retryAttempts:0}))
  expect(screen.getByLabelText('Novas tentativas de consulta')).toBeDisabled()
 })
+describe('API v2 · corpo e prévia com valores fictícios',()=>{
+ const post={...config,method:'POST',httpConfigVersion:2,headers:{},bodyJson:'{}'};
+ const edit=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
+ const preview=()=>fireEvent.click(screen.getByRole('button',{name:'Visualizar payload'}));
+ const open=()=>fireEvent.click(screen.getByText('Testar corpo JSON'));
+ it('insere uma variável no objeto vazio e no cursor e mantém POST, cabeçalhos e versão',async()=>{
+  const {changed}=harness(vi.fn().mockResolvedValue(page()),post);
+  await screen.findByText(/ERP da empresa/);
+  const insert=screen.getByRole('button',{name:'Inserir variável'});
+  edit('Variável do corpo','cliente.nome');
+  fireEvent.click(insert);
+  const body=screen.getByLabelText('Corpo JSON') as HTMLTextAreaElement;
+  expect(JSON.parse(body.value)).toEqual({'cliente.nome':'{{cliente.nome}}'});
+  edit('Corpo JSON','{"texto":"Olá, !"}');
+  body.setSelectionRange(15,15);
+  edit('Variável do corpo','message');
+  fireEvent.click(insert);
+  expect(JSON.parse(body.value)).toEqual({texto:'Olá, {{message}}!'});
+  expect(changed.mock.lastCall?.[0]).toEqual({...post,bodyJson:body.value});
+  body.setSelectionRange(2,4);
+  edit('Variável do corpo','novo');
+  const edits=changed.mock.calls.length;
+  fireEvent.click(insert);
+  expect(screen.getByRole('status')).toHaveTextContent('As chaves são fixas');
+  expect(changed).toHaveBeenCalledTimes(edits);
+  edit('Variável do corpo','__proto__');
+  expect(insert).toBeDisabled();
+ });
+ it('respeita tipos, listas e aspas sem avaliar uma segunda vez nem gravar os dados de teste',async()=>{
+  const request=vi.fn().mockResolvedValue(page());
+  const {changed}=harness(request,{...post,bodyJson:'{"itens":["{{qtd}}", "{{ cliente.nome }}"],"aviso":"Nome {{cliente.nome}} · {{qtd}}","detalhes":"{{detalhes}}"}'});
+  await screen.findByText(/ERP da empresa/);open();
+  fireEvent.click(screen.getByRole('button',{name:'Preencher nomes das variáveis'}));
+  expect(JSON.parse((screen.getByLabelText('Valores fictícios em JSON') as HTMLTextAreaElement).value)).toEqual({'cliente.nome':'',qtd:'',detalhes:''});
+  edit('Valores fictícios em JSON',JSON.stringify({'cliente.nome':'Exemplo "A" {{qtd}}',qtd:3,detalhes:{ok:true}}));
+  preview();
+  expect(JSON.parse(screen.getByLabelText('Prévia do corpo JSON').textContent!)).toEqual({itens:[3,'Exemplo "A" {{qtd}}'],aviso:'Nome Exemplo "A" {{qtd}} · 3',detalhes:{ok:true}});
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
+  edit('Corpo JSON','{"novo":"{{novo}}"}');
+  expect(screen.queryByLabelText('Prévia do corpo JSON')).not.toBeInTheDocument();
+  preview();expect(screen.getByText(/Faltam valores fictícios para novo/)).toBeVisible();
+ });
+ it('orienta sobre chave dinâmica, dados protegidos, JSON inválido e limite de bytes mesmo sem credencial',async()=>{
+  harness(vi.fn().mockResolvedValue(page()),post);
+  await screen.findByText(/ERP da empresa/);open();
+  for(const invalid of ['{"{{x}}":1}','{"teste":{"token":"oculto"}}','{"a":','[]','{"a":"'+'é'.repeat(17000)+'"}']){
+    edit('Corpo JSON',invalid);
+    expect(screen.getByRole('button',{name:'Visualizar payload'})).toBeDisabled();
+  }
+  edit('Corpo JSON','{"texto":"{{x}}","outra":"{{x}}"}');
+  for(const sample of ['invalid','{"x":{"password":"oculto"}}',JSON.stringify({x:'a'.repeat(17000)})]){
+   edit('Valores fictícios em JSON',sample);preview();
+   expect(screen.queryByLabelText('Prévia do corpo JSON')).not.toBeInTheDocument();
+   // A pessoa ainda vê o que digitou no campo, mas o alerta e a prévia não reproduzem o conteúdo.
+   expect(screen.queryByText(/oculto/,{ignore:'textarea,script,style'})).not.toBeInTheDocument();
+   expect(screen.getAllByRole('alert').some(el=>/fictícios|32 KiB/.test(el.textContent??''))).toBe(true);
+  }
+ });
+ it('não mantém valores fictícios ao mudar de organização e respeita o modo de leitura',async()=>{
+  const request=vi.fn().mockResolvedValue(page()),client={request} as unknown as ApiClient;
+  const form=(organizationId:string,editable:boolean)=><HttpQueryEditor node={node({...post,bodyJson:'{"dado":"{{message}}"}'})} editable={editable} organizationId={organizationId} rootAutomationId={root} client={client} onChange={vi.fn()}/>;
+  const view=render(form(org,true));
+  await screen.findByText(/ERP da empresa/);open();
+  edit('Valores fictícios em JSON','{"message":"fictício"}');preview();
+  view.rerender(form(root,false));
+  expect(screen.queryByLabelText('Prévia do corpo JSON')).not.toBeInTheDocument();
+  expect(screen.queryByDisplayValue(/fictício/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Corpo JSON')).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Inserir variável'})).toBeDisabled();
+ });
+});

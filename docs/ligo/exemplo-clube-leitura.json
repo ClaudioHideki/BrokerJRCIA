@@ -1,0 +1,179 @@
+{
+  "format": "jrc-broker-flows/1",
+  "flow": {
+    "name": "Exemplo · Clube de leitura",
+    "graph": {
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "label": "Início",
+          "position": {
+            "x": 60,
+            "y": 260
+          },
+          "data": {}
+        },
+        {
+          "id": "menu",
+          "type": "menu",
+          "label": "Receber leitores",
+          "position": {
+            "x": 335,
+            "y": 260
+          },
+          "data": {
+            "menuConfigVersion": 1,
+            "maxAttempts": 2,
+            "text": "Boas-vindas ao clube de leitura! Escolha uma opção.",
+            "variable": "escolha",
+            "options": [
+              {
+                "value": "1",
+                "label": "Ver horário do encontro"
+              },
+              {
+                "value": "2",
+                "label": "Sugerir um livro"
+              }
+            ]
+          }
+        },
+        {
+          "id": "time",
+          "type": "message",
+          "label": "Mostrar horário",
+          "position": {
+            "x": 620,
+            "y": 60
+          },
+          "data": {
+            "text": "O encontro do clube é sábado, às 10h."
+          }
+        },
+        {
+          "id": "ask",
+          "type": "input",
+          "label": "Perguntar o título",
+          "position": {
+            "x": 620,
+            "y": 260
+          },
+          "data": {
+            "inputConfigVersion": 1,
+            "text": "Que livro você sugere para a próxima leitura?",
+            "variable": "titulo"
+          }
+        },
+        {
+          "id": "upper",
+          "type": "variable",
+          "label": "Destacar título",
+          "position": {
+            "x": 900,
+            "y": 260
+          },
+          "data": {
+            "variable": "destaque",
+            "scriptV1": {
+              "op": "template",
+              "variable": "destaque",
+              "template": "{{titulo}}",
+              "transform": "upper"
+            }
+          }
+        },
+        {
+          "id": "reply",
+          "type": "message",
+          "label": "Confirmar sugestão",
+          "position": {
+            "x": 1180,
+            "y": 260
+          },
+          "data": {
+            "text": "Sua sugestão foi {{destaque}}."
+          }
+        },
+        {
+          "id": "stop",
+          "type": "message",
+          "label": "Explicar limite",
+          "position": {
+            "x": 620,
+            "y": 505
+          },
+          "data": {
+            "text": "O menu foi encerrado após duas tentativas. Envie outra mensagem para recomeçar."
+          }
+        },
+        {
+          "id": "end",
+          "type": "end",
+          "label": "Encerrar",
+          "position": {
+            "x": 1460,
+            "y": 260
+          },
+          "data": {}
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "source": "start",
+          "target": "menu",
+          "port": "next"
+        },
+        {
+          "id": "e2",
+          "source": "menu",
+          "target": "time",
+          "port": "option-1"
+        },
+        {
+          "id": "e3",
+          "source": "menu",
+          "target": "ask",
+          "port": "option-2"
+        },
+        {
+          "id": "e4",
+          "source": "menu",
+          "target": "stop",
+          "port": "exhausted"
+        },
+        {
+          "id": "e5",
+          "source": "ask",
+          "target": "upper",
+          "port": "next"
+        },
+        {
+          "id": "e6",
+          "source": "upper",
+          "target": "reply",
+          "port": "next"
+        },
+        {
+          "id": "e7",
+          "source": "time",
+          "target": "end",
+          "port": "next"
+        },
+        {
+          "id": "e8",
+          "source": "reply",
+          "target": "end",
+          "port": "next"
+        },
+        {
+          "id": "e9",
+          "source": "stop",
+          "target": "end",
+          "port": "next"
+        }
+      ]
+    }
+  }
+}

@@ -6,6 +6,7 @@ type Props = {
   edges: FlowGraph['edges'];
   editable: boolean;
   allowAttemptLimit?: boolean;
+  managedExits?: boolean;
   onChange: (data: FlowNode['data'], edges: FlowGraph['edges']) => void;
 };
 const record = (value: unknown): Record<string, unknown> =>
@@ -14,7 +15,7 @@ const text = (value: unknown) => typeof value === 'string' || typeof value === '
 const validNumber = (value: string) => /^[1-9][0-9]?$/.test(value);
 
 /** Choice values are port identities. Moving a row must not renumber its branch. */
-export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit = true }: Props) {
+export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit = true, managedExits = false }: Props) {
   const helpId = useId();
   const container = useRef<HTMLFieldSetElement>(null);
   const restoreNumberFocus = useRef<{ nodeId: string; value: string } | null>(null);
@@ -29,10 +30,15 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
   const values = options.map(option => text(record(option).value).trim());
   const bounded = node.data.menuConfigVersion !== undefined;
   const extended = node.data.menuConfigVersion === 2;
+  const linkedTimer = managedExits && extended && edges.some(edge => edge.source === node.id && edge.port === 'timeout');
+  const retryMessage = 'Opção inválida. Tente novamente.';
   const limitInvalid = ![1,2].includes(Number(node.data.menuConfigVersion)) || !Number.isInteger(node.data.maxAttempts) || Number(node.data.maxAttempts) < 1 || Number(node.data.maxAttempts) > 100;
   function toggleLimit(enabled: boolean) {
-    if (!editable || !allowAttemptLimit) return;
-    if (enabled) onChange({ ...node.data, menuConfigVersion: 1, maxAttempts: 3 }, edges);
+    if (!editable || !allowAttemptLimit || linkedTimer) return;
+    if (enabled) onChange({
+      ...node.data, maxAttempts: 3,
+      ...(managedExits ? { menuConfigVersion: 2, errorMessage: retryMessage } : { menuConfigVersion: 1 }),
+    }, edges);
     else {
       const data = { ...node.data }; delete data.menuConfigVersion; delete data.maxAttempts; delete data.errorMessage;delete data.choiceStorage; delete data.timeoutSeconds;
       onChange(data, edges.filter(edge => edge.source !== node.id || !['exhausted','timeout'].includes(edge.port)));
@@ -68,37 +74,39 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
     save(options.filter((_, at) => at !== index),
       stillUsed ? edges : edges.filter(edge => edge.source !== node.id || edge.port !== 'option-' + value));
   }
-  function add() {
-    if (options.length >= 10) return;
+  const limit=allowAttemptLimit?30:10;
+  function add(at=options.length) {
+    if (options.length >= limit) return;
     const unused = Array.from({ length: 99 }, (_, index) => String(index + 1)).find(value => !values.includes(value));
-    if (unused) save([...options, { value: unused, label: 'Nova opção' }]);
+    if (unused) save([...options.slice(0,at), { value: unused, label: 'Nova opção' },...options.slice(at)]);
   }
   return <fieldset ref={container} className="automation-menu-editor" disabled={!editable} aria-describedby={helpId}>
     <legend>Opções do menu</legend>
-    <p id={helpId}>Adicione de 2 a 10 opções. Ao mover uma opção, seu número e destino são mantidos. Remover uma opção também remove sua conexão, preservando o bloco de destino.</p>
+    <p id={helpId}>Adicione de 2 a {limit} opções. Ao mover uma opção, seu número e destino são mantidos. Remover uma opção também remove sua conexão, preservando o bloco de destino.</p>
     {allowAttemptLimit && <>
-      <label><input type="checkbox" checked={bounded} onChange={event => toggleLimit(event.target.checked)}/>Limitar respostas inválidas</label>
+      <label><input type="checkbox" checked={bounded} disabled={linkedTimer} onChange={event => toggleLimit(event.target.checked)}/>Limitar respostas inválidas</label>
       {bounded && <>
         <label>Tentativas de resposta inválida<input type="number" min={1} max={100} step={1} required
           value={text(node.data.maxAttempts)} aria-invalid={limitInvalid}
           onChange={event => { if (editable) onChange({ ...node.data, maxAttempts: event.target.value === '' ? '' : Number(event.target.value) }, edges); }}/></label>
-        <label><input type="checkbox" checked={extended} onChange={event=>{
-          if(!editable)return;
-          if(event.target.checked)onChange({...node.data,menuConfigVersion:2,errorMessage:'Opção inválida. Tente novamente.',timeoutSeconds:300},edges);
+        <label><input type="checkbox" checked={extended} disabled={linkedTimer} onChange={event=>{
+          if(!editable||linkedTimer)return;
+          if(event.target.checked)onChange({...node.data,menuConfigVersion:2,errorMessage:retryMessage,...(managedExits?{}:{timeoutSeconds:300})},edges);
           else{const data:FlowNode['data']={...node.data,menuConfigVersion:1};delete data.errorMessage;delete data.choiceStorage;delete data.timeoutSeconds;
             onChange(data,edges.filter(edge=>edge.source!==node.id||edge.port!=='timeout'));}
         }}/>Mensagem de erro e prazo do menu</label>
+        {linkedTimer&&<small>Desconecte o destino do tempo limite antes de remover o temporizador ou o limite de tentativas.</small>}
         {extended&&<>
           <label>Armazenar opção escolhida<select disabled={!editable} value={String(node.data.choiceStorage??'NUMBER')} onChange={event=>{if(editable)onChange({...node.data,choiceStorage:event.target.value},edges);}}>
             <option value="NUMBER">Número da opção</option><option value="LABEL">Texto da opção</option><option value="NONE">Não gravar na variável</option>
           </select></label>
           <small>A escolha define a saída pelo número. O histórico e os valores anteriores são preservados.</small>
           <label>Mensagem de opção inválida<textarea required maxLength={4096} value={text(node.data.errorMessage)} onChange={event=>{if(editable)onChange({...node.data,errorMessage:event.target.value},edges);}}/></label>
-          <label>Prazo em segundos<input type="number" min={1} max={604800} step={1} value={text(node.data.timeoutSeconds)} onChange={event=>{
+          {!managedExits&&<><label>Prazo em segundos<input type="number" min={1} max={604800} step={1} value={text(node.data.timeoutSeconds)} onChange={event=>{
             if(!editable)return;const data={...node.data};
             if(event.target.value==='')delete data.timeoutSeconds;else data.timeoutSeconds=Number(event.target.value);
             onChange(data,event.target.value===''?edges.filter(edge=>edge.source!==node.id||edge.port!=='timeout'):edges);
-          }}/></label><p>O prazo começa ao entrar no menu e continua após uma resposta inválida. Conecte a saída Prazo esgotado. Deixe vazio para não usar prazo.</p>
+          }}/></label><p>O prazo começa ao entrar no menu e continua após uma resposta inválida. Conecte a saída Prazo esgotado. Deixe vazio para não usar prazo.</p></>}
         </>}
         <p>Ao atingir o limite, o fluxo segue por Sem tentativas. Conecte essa saída a um bloco de destino.</p>
         {limitInvalid && <p role="alert">Configure uma versão suportada e um número inteiro de 1 a 100 tentativas.</p>}
@@ -125,12 +133,13 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
           onChange={event => save(options.map((current, at) => at === index ? { ...record(current), label: event.target.value } : current))}/></label>
         {labelInvalid && <p id={errorId}>Informe um texto de até 120 caracteres.</p>}
         <div className="automation-menu-actions">
+          <button type="button" disabled={!editable||options.length>=limit} aria-label={'Inserir abaixo da opção '+identity} onClick={()=>add(index+1)}>Inserir abaixo</button>
           <button type="button" disabled={!editable || index === 0} aria-label={'Mover opção ' + identity + ' para cima'} onClick={() => move(index, -1)}>Subir</button>
           <button type="button" disabled={!editable || index === options.length - 1} aria-label={'Mover opção ' + identity + ' para baixo'} onClick={() => move(index, 1)}>Descer</button>
           <button type="button" disabled={!editable || options.length <= 2} aria-label={'Remover opção ' + identity} onClick={() => remove(index)}>Remover</button>
         </div>
       </fieldset>;
     })}
-    <button type="button" disabled={!editable || options.length >= 10} onClick={add}>Adicionar opção</button>
+    <button type="button" disabled={!editable || options.length >= limit} onClick={()=>add()}>Adicionar opção</button>
   </fieldset>;
 }

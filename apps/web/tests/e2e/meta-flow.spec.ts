@@ -111,6 +111,7 @@ test("reviews a form chain and reopens both questions from a draft", async ({
   test.setTimeout(90000);
   await signIn(page);
   await page.goto("/automations/new");
+  await page.getByLabel('Modelo inicial').selectOption('WELCOME');
   await page
     .getByLabel("Nome da automação")
     .fill(isMobile ? "Questionário móvel" : "Questionário de teste");
@@ -160,13 +161,14 @@ test("previews WhatsApp Flow and reopens an unbound draft without sending", asyn
     }),
   );
   await page.goto("/automations/new?channel=" + id + "&area=flow");
+  await page.getByLabel('Modelo inicial').selectOption('WELCOME');
   await page
     .getByLabel("Nome da automação")
     .fill(isMobile ? "Prévia móvel" : "Prévia desktop");
   await page.getByRole("button", { name: "Criar e abrir editor" }).click();
   if (isMobile) {
     await page.getByLabel("Buscar bloco", { exact: true }).fill("whatsapp");
-    await page.getByRole("button", { name: "WhatsApp Flow · Prévia" }).click();
+    await page.getByRole("button", { name: "WhatsApp Flow", exact:true }).click();
   } else {
     await page.getByText("Referência Ligo · 142 blocos").click();
     await page.getByLabel("Pesquisar referência").fill("WhatsApp Flow");

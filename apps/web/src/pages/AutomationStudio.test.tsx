@@ -489,6 +489,7 @@ it('creates and reconnects a script, then reopens two revisions without keeping 
     </Routes></MemoryRouter>
   </SessionProvider>);
   await waitFor(() => expect(screen.getByLabelText('Nome da automação')).toBeEnabled());
+  fill('Modelo inicial','WELCOME');
   fill('Nome da automação','Oficina de testes');
   fill('Descrição do bot','Sem canal');
   await waitFor(() => expect(screen.getByRole('button',{name:'Criar e abrir editor'})).toBeEnabled());

@@ -1,5 +1,11 @@
 # Matriz funcional • 15/12/2026
 
+**17/12 · Revisão pelo [manual do criador](MANUAL-CONSTRUTOR.md).** JRC-031 e 035 ganham configuração e suporte nativo. JRC-006 e 015 voltam a consulta por exigirem questionários e intenções. Permanecem 18 atalhos, uma prévia, 63 consultas e 60 referências de voz. JRC-001, 002, 004, 007 e 034 têm configurações e validações ampliadas. Os 35 tipos nativos do Broker não medem a paridade de ponta a ponta.
+
+**17/12 · Biblioteca de criação (JRC-001 a JRC-082).** [Quadro de cada bloco](BIBLIOTECA-BLOCOS.md) com 82 nomes em 12 categorias, 18 atalhos de configuração, uma prévia e 63 itens de consulta. A cobertura de inserção e a cobertura do motor são medidas separadamente. Os estados de homologação anteriores permanecem válidos.
+
+**17/12 · Ensaio complementar de Canais (JRC-175).** A simulação local a partir de um bot selecionado usa caixas QR e Meta fictícias. O vínculo operacional continua separado da simulação. A verificação por API criou e reabriu o bot do LAB. Mantido o estado do catálogo até haver aceitação física. [Verificação por etapa](PRONTIDAO-CANAIS.md).
+
 [Dados e evidências](matriz.json) · [Painel local](dashboard/index.html)
 
 Cada linha mede um cenário. A presença de um candidato não confirma equivalência. Os testes da importação cobrem apenas o comportamento descrito.

@@ -55,9 +55,9 @@ export const AUTOMATION_NODE_DEFINITIONS: readonly AutomationNodeDefinition[] = 
     timeout: z.unknown().refine(input => !(Number(input ?? 0) > 0), 'Timeout importado ainda não suportado.').optional() })),inputCapturePorts),
   define('menu', 'Menu textual', 'INPUTS', compatibleMenuSchema(config({ text, options: z.unknown().refine(options => {
     const parsed = menuOptions({ id: '', label: '', position: { x: 0, y: 0 }, type: 'menu', data: { options } });
-    return Array.isArray(options) && parsed.length >= 2 && parsed.length <= 10 && parsed.length === options.length && new Set(parsed.map(option => option.value)).size === parsed.length;
-  }, 'Configure de 2 a 10 opções numeradas e únicas.') })), menuAttemptPorts),
-  define('condition', 'Condição', 'LOGIC', config({ field: safeKey, operator: z.enum(['equals', 'not_equals', 'contains', 'starts_with', 'present']) }), () => ['yes', 'no']),
+    return Array.isArray(options) && parsed.length >= 2 && parsed.length <= 30 && parsed.length === options.length && new Set(parsed.map(option => option.value)).size === parsed.length;
+  }, 'Configure de 2 a 30 opções numeradas e únicas.') })), menuAttemptPorts),
+  define('condition', 'Condição', 'LOGIC', config({ field: safeKey, operator: z.enum(['equals', 'not_equals', 'contains', 'starts_with', 'present', 'not_contains', 'in', 'not_in', 'lt', 'lte', 'gt', 'gte']) }), () => ['yes', 'no']),
   define('switch','Decidir por vários valores','LOGIC',SwitchNodeConfigSchema,node=>switchNodePorts(node.data)),
   define('variable', 'Definir variável', 'DATA', config({ variable: safeKey,scriptV1:FlowScriptSchema.optional() }).refine(data=>data.scriptV1===undefined||FlowScriptSchema.safeParse(data.scriptV1).data?.variable===data.variable)),
   ...DATA_NODE_TYPES.map(type =>
@@ -69,7 +69,17 @@ export const AUTOMATION_NODE_DEFINITIONS: readonly AutomationNodeDefinition[] = 
   ...['ai-generate', 'ai-classify', 'ai-extract', 'ai-summarize', 'ai-agent'].map(type => define(type,
     ({ 'ai-generate': 'IA: gerar', 'ai-classify': 'IA: classificar', 'ai-extract': 'IA: extrair', 'ai-summarize': 'IA: resumir', 'ai-agent': 'Agente de IA' } as Record<string, string>)[type]!, 'AI',
     compatibleAiNodeSchema(type,config({ target: safeKey, credentialId })), node=>node.data.aiConfigVersion===undefined?['success','error']:['success','error','timeout','unknown'], type === 'ai-agent' ? 'agente genérico fora do escopo de criação Broker' : null)),
-  define('delay', 'Aguardar', 'LOGIC', config({ seconds: z.coerce.number().int().min(1).max(604800) }), next),
+  define('redirect','Direcionador','LOGIC',config(),next),
+  define('annotation','Anotação','ORGANIZATION',config({
+    text:z.string().max(4096), color:z.string().regex(/^#[0-9a-f]{6}$/i),
+    linkedNodeId:z.string().min(1).max(100).optional(),
+  }),terminal),
+  define('delay', 'Aguardar', 'LOGIC', config({
+    seconds:z.coerce.number().int().min(1).max(604800),
+    timerMessagesV1:z.strictObject({
+      enter:z.string().max(1000).optional(),waiting:z.string().max(1000).optional(),finish:z.string().max(1000).optional(),
+    }).optional(),
+  }), next),
   define('subflow', 'Subflow versionado', 'LOGIC', config({ automationId: credentialId, version: z.coerce.number().int().positive(), timeoutMs: z.preprocess(input => input ?? 10000, z.coerce.number().int().min(100).max(30000)).optional() }), next),
   define('handoff', 'Atendimento humano', 'HUMAN', CompatibleAutomationHandoffConfigSchema, terminal),
   define('end', 'Encerrar', 'LOGIC', config(), terminal),

@@ -1,5 +1,18 @@
 # Matriz de equivalência visual e funcional
 
+## Criação conforme o manual · 17/12/2026
+
+[Mapa dos blocos e fontes](MANUAL-CONSTRUTOR.md). A organização é obtida da sessão. Leitura do catálogo e validação usam permissão de leitura. Gravação e simulação exigem escrita. O POST de criação usa chave de idempotência. O PUT de gravação confere a revisão antes da alteração. Rascunho, validação e simulação não ativam canais.
+
+| Blocos e ação | React | Rota após /v1 | Serviço e persistência | Execução e evidência |
+|---|---|---|---|---|
+| Biblioteca e consulta do manual | BlockLibrary, block-manual | GET /automation-nodes | Catálogo do contrato e referências locais. Manual público abre em aba separada | Sem fila. FlowCanvas.manual e FlowCanvas.library |
+| 001, 002, 004 e 007, captura, menu, perguntas e duração | InputEditor, MenuEditor, AuthoringFields e ExitFields | POST /automations, PUT /automations/:id, GET /automations/:id | create, save e get. Grafo em automation_definitions por empresa, mesma revisão e persistência do editor | executeAutomation e eventos de mensagem e tempo. automation-builder-manual e automation-manual-journey |
+| 031, 034 e 035, desvio, comparação e lembrete | FlowCanvas e AuthoringFields | POST /automations/:id/validate | validateAutomationGraph verifica destino, referência e portas. Anotação não gera efeito | Sem novo worker. Testes de motor e FlowCanvas.manual |
+| Exemplo de visita | ImportReview, ExecutionPlayground | POST /automation-imports/preview, POST /automation-imports, POST /automations/:id/simulate | convertAutomationArtifact, simulateConversation. Importação confirmada cria rascunho | Teste local do importador e motor, sem envio. Pendente no canal real |
+
+[Criação do zero, biblioteca e JSON em 17/12](BIBLIOTECA-BLOCOS.md) relaciona cada item de chatbot com seu tipo de destino e as jornadas de importação, edição e validação. O resultado de busca não eleva o estado de execução de um bloco.
+
 [Inventário](frontend/INVENTARIO_TELAS.md) · [Cenários e requisitos](MATRIZ_PARIDADE.md) · [Contratos](backend/CONTRATOS.md)
 
 Cada linha é um recorte. TESTADO significa evidência do cenário local indicado. Em linhas sem evidência os componentes são candidatos e o traço indica vínculo sem prova ou não aplicável. A [inspeção autenticada](frontend/LIGO_AUTENTICADA.md) confirma controles visíveis. O aceite operacional continua pendente. Consulte matriz.json para dependências e pendências. Para atualizar, execute node docs/ligo/build.mjs.

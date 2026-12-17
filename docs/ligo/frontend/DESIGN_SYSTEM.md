@@ -1,5 +1,9 @@
 # Sistema visual JRC para bots
 
+O painel de Blocos mantém o azul JRC, o fundo branco e ícones SVG próprios. As categorias são recolhíveis. Os botões mostram o nome original do tipo. As marcas Consulta e Prévia indicam restrições por texto, além da cor. A pesquisa aceita acentos ou texto simples. Esc limpa o termo, Enter insere o resultado único habilitado. O nome do novo bloco recebe foco. Em dispositivos compactos, a biblioteca e a configuração se alternam sobre o mapa.
+
+A web usa o PNG oficial local no login e na navegação e a versão compacta vetorial com iniciais brancas para a aba. Login, navegação da empresa e vínculo usam azul #115fb9, hover #0c478a, fundo #edf5ff e superfícies brancas. Erros e confirmações têm texto próprio. O seletor de área fica no painel após o login. O teste `tests/jrc-brand.test.mjs` cobre os documentos públicos, o painel incorporado, o favicon e a integridade do logo.
+
 A extensão local está em apps/web/src/automations/bots.css. A navegação e a tipografia são herdadas do Broker. Os seletores se limitam às superfícies de bots e ao editor.
 
 | Elemento | Regra aplicada |

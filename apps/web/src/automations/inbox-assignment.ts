@@ -20,9 +20,10 @@ const changed = 'O vínculo ou a conexão mudou. Atualize e revise esta caixa.';
 const invalid = 'O retorno não corresponde à caixa ou à empresa selecionada.';
 export const providerLabel = (c: ChannelV1) => c.provider === 'QR' ? 'QR Code' : 'Meta oficial';
 export const boxName = (c: ChannelV1) => c.identity.displayName || 'Caixa WhatsApp';
+export const connectionReady = (c: ChannelV1) => c.providerStatus === 'READY' && c.transportStatus === 'CONNECTED';
 export function unavailable(c: ChannelV1) {
   if (c.archivedAt || c.provider === 'CENTRAL') return 'Caixa indisponível';
-  if (c.providerStatus !== 'READY' || c.transportStatus !== 'CONNECTED') return 'Conexão pendente';
+  if (!connectionReady(c)) return 'Conexão pendente';
   if (c.automationStatus === 'UNKNOWN' || c.automationStatus === 'ERROR') return 'Verifique a automação';
   return '';
 }

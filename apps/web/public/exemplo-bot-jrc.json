@@ -1,0 +1,80 @@
+{
+  "format": "jrc-broker-flows/1",
+  "flow": {
+    "name": "Exemplo · Transformar texto",
+    "graph": {
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "label": "Início",
+          "data": {},
+          "position": {
+            "x": 80,
+            "y": 80
+          }
+        },
+        {
+          "id": "transform",
+          "type": "variable",
+          "label": "Converter em maiúsculas",
+          "data": {
+            "variable": "resultado",
+            "scriptV1": {
+              "op": "template",
+              "variable": "resultado",
+              "template": "{{message}}",
+              "transform": "upper"
+            }
+          },
+          "position": {
+            "x": 350,
+            "y": 80
+          }
+        },
+        {
+          "id": "reply",
+          "type": "message",
+          "label": "Mostrar resultado",
+          "data": {
+            "text": "Você escreveu {{resultado}}."
+          },
+          "position": {
+            "x": 620,
+            "y": 80
+          }
+        },
+        {
+          "id": "end",
+          "type": "end",
+          "label": "Encerrar",
+          "data": {},
+          "position": {
+            "x": 890,
+            "y": 80
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "port": "next",
+          "source": "start",
+          "target": "transform"
+        },
+        {
+          "id": "e2",
+          "port": "next",
+          "source": "transform",
+          "target": "reply"
+        },
+        {
+          "id": "e3",
+          "port": "next",
+          "source": "reply",
+          "target": "end"
+        }
+      ]
+    }
+  }
+}

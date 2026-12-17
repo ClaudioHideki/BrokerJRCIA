@@ -77,6 +77,7 @@ test("runs all WhatsApp Flow outcomes in the local Playground", async ({
   await page
     .getByLabel("Nome da automação")
     .fill(isMobile ? "Retorno móvel" : "Retorno desktop");
+  await page.getByLabel('Modelo inicial').selectOption('WELCOME');
   await page.getByRole("button", { name: "Criar e abrir editor" }).click();
   await page.getByRole("tab", { name: "Playground" }).click();
   for (const scenario of ["complete", "error", "timeout"]) {

@@ -4,6 +4,7 @@ import {signIn,expectNoAutomaticAccessibilityViolations} from './helpers.js';
 
 test('compares immutable versions and explicitly copies history into the draft without publishing',async({page,isMobile})=>{
  test.setTimeout(90000);await signIn(page);await page.goto('/automations/new');
+ await page.getByLabel('Modelo inicial').selectOption('WELCOME');
  await page.getByRole('textbox',{name:'Nome da automação'}).fill('Comparação de versões sintética');await page.getByRole('button',{name:'Criar e abrir editor'}).click();
  await page.getByRole('button',{name:'Configurar Boas-vindas'}).click();const message=page.locator('.flows-inspector').getByRole('textbox',{name:'Mensagem',exact:true});
  const original=await message.inputValue();
@@ -34,6 +35,7 @@ test('builds, saves and simulates a menu with a captured response using only the
   page.setDefaultTimeout(15000);
   await signIn(page);
   await page.goto('/automations/new');
+  await page.getByLabel('Modelo inicial').selectOption('WELCOME');
   await page.getByRole('textbox',{name:'Nome da automação'}).fill('URA sintética pelo editor');
   await page.getByRole('button',{name:'Criar e abrir editor'}).click();
   await expect(page.getByRole('heading',{name:'Editor de automação',exact:true})).toBeVisible();
@@ -44,18 +46,18 @@ test('builds, saves and simulates a menu with a captured response using only the
     await page.getByRole('region',{name:'Canvas do flow',exact:true}).getByRole('button',{name:'Visão geral',exact:true}).click();
     await page.getByRole('button',{name:'Configurar '+label,exact:true}).click();
   };
-  await palette.getByRole('button',{name:/^Menu textual/}).click();
+  await palette.getByRole('button',{name:'Menu',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Escolher setor');
   await inspector.getByRole('textbox',{name:'Mensagem do menu'}).fill('Qual setor você deseja?');
   await inspector.getByRole('button',{name:'Adicionar opção'}).click();
   await inspector.getByRole('textbox',{name:'Texto da opção 3'}).fill('Financeiro');
   await inspector.getByRole('combobox',{name:'Número da opção 2'}).selectOption('8');
   await inspector.getByRole('button',{name:'Mover opção 8 para cima'}).click();
-  await palette.getByRole('button',{name:/^Capturar resposta/}).click();
+  await palette.getByRole('button',{name:'Formulário',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Identificar cliente');
   await inspector.getByRole('textbox',{name:'Pergunta'}).fill('Como você se chama?');
   await inspector.getByRole('textbox',{name:'Variável',exact:true}).fill('nome');
-  await palette.getByRole('button',{name:/^Condição/}).click();
+  await palette.getByRole('button',{name:'Condicional',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Verificar nome');
   await inspector.getByRole('combobox',{name:'Campo',exact:true}).selectOption('nome');
   await inspector.getByRole('textbox',{name:'Valor',exact:true}).fill('Maria');
@@ -187,6 +189,7 @@ test('150-block draft remains intact while navigating the editor and editing one
 
 test('four Flow areas keep canvas history and use scoped execution metrics with accessible tab navigation',async({page,isMobile})=>{
  test.setTimeout(90000);await signIn(page);await page.goto('/automations/new');
+ await page.getByLabel('Modelo inicial').selectOption('WELCOME');
  await page.getByRole('textbox',{name:'Nome da automação'}).fill('Áreas do Flow sintético');await page.getByRole('button',{name:'Criar e abrir editor'}).click();
  const editor=page.getByRole('tab',{name:'Editor',exact:true});await expect(editor).toHaveAttribute('aria-selected','true');await expect(page.getByRole('tab')).toHaveCount(4);
  await editor.focus();await editor.press('ArrowRight');const configuration=page.getByRole('tab',{name:'Configurações',exact:true});await expect(configuration).toBeFocused();

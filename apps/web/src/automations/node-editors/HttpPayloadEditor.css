@@ -1,0 +1,36 @@
+.jrc-http-payload {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jrc-http-payload details {
+  min-width: 0;
+  border: 1px solid #cddff3;
+  border-radius: 8px;
+  padding: 10px;
+  background: #f5f9ff;
+}
+.jrc-http-payload summary {
+  font-weight: 600;
+  color: #134f94;
+  cursor: pointer;
+}
+.jrc-http-payload pre,
+.flows-builder .jrc-http-payload textarea {
+  font: 13px/1.5 Consolas, monospace;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+.jrc-http-payload pre {
+  max-height: 15rem;
+  white-space: pre-wrap;
+  overflow: auto;
+  padding: 8px;
+  color: #133460;
+  background: white;
+}
+.jrc-http-payload [role="alert"] { color: #962431; }
+.jrc-http-payload button { white-space: normal; }

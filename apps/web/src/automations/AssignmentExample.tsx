@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
-// Disconnected walkthrough for organizations with no numbers. The component has
+import { Link } from 'react-router';
+
+// Only display information and the link to the built-in simulator. The component has
 // no session, API client, channel identifiers, persistence or activation action.
 const examples = [
   {name:'Comercial',provider:'Meta oficial',number:'****0101',current:'Recepção · v1'},
@@ -8,10 +10,15 @@ const examples = [
   {name:'Suporte',provider:'Meta oficial',number:'****0103',current:'',pending:true}
 ];
 
-export function AssignmentExample({close}:{close:()=>void}){
+type ExampleProps = {
+  close:()=>void;
+  draft?:{name:string;revision:number;testPath:string};
+};
+export function AssignmentExample({close,draft}:ExampleProps){
   const ref=useRef<HTMLDialogElement>(null);
   const [step,setStep]=useState<'select'|'review'|'done'>('select');
-  const [bot,setBot]=useState('Recepção · v2');
+  const [sample,setBot]=useState('Recepção · v2');
+  const bot=draft?draft.name+' · rascunho '+draft.revision:sample;
   const [selection,setSelection]=useState<string[]>([]);
   const [checked,setChecked]=useState(false);
   const chosen=examples.filter(item=>selection.includes(item.name));
@@ -31,15 +38,17 @@ export function AssignmentExample({close}:{close:()=>void}){
       <button type="button" aria-label="Fechar exemplo" onClick={close}>×</button>
     </div>
     <div className="assign-banner">
-      <strong>Demonstração com dados fictícios</strong>
+      <strong>{draft?'Simulação com caixas fictícias':'Demonstração com dados fictícios'}</strong>
+      {draft&&<><p className="assign-draft">{bot}</p>
+        <p>Confira a distribuição do rascunho. Para atender números reais, publique uma versão e vincule caixas conectadas.</p></>}
       <p>Não salva vínculos nem envia mensagens. Ao fechar, o exemplo é reiniciado.</p>
     </div>
     {step==='select'?<>
-      <label className="assign-field">Bot de exemplo
-        <select value={bot} onChange={event=>setBot(event.target.value)}>
+      {!draft&&<label className="assign-field">Bot de exemplo
+        <select value={sample} onChange={event=>setBot(event.target.value)}>
           <option>Recepção · v2</option><option>Vendas · v1</option>
         </select>
-      </label>
+      </label>}
       <p>Escolha uma ou mais caixas. O número pendente precisa de conexão para receber o bot.</p>
       {examples.map(item=><label className="assign-choice" key={item.name}>
         <input type="checkbox" checked={selection.includes(item.name)} disabled={!!item.pending}
@@ -64,6 +73,7 @@ export function AssignmentExample({close}:{close:()=>void}){
         <button type="button" className="button button--secondary" onClick={()=>{setChecked(false);setStep('select');}}>Voltar</button>
         <button type="button" className="button button--primary" disabled={replacing&&!checked} onClick={()=>setStep('done')}>Simular vínculo</button>
       </>}
+      {step==='done'&&draft&&<Link className="button button--secondary" to={draft.testPath}>Testar conversa</Link>}
       {step==='done'&&<button type="button" className="button button--primary" onClick={close}>Concluir</button>}
     </div>
   </dialog>;

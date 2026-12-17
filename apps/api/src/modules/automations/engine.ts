@@ -37,6 +37,25 @@ const schemaMatches=(schema:unknown,value:unknown):boolean=>{
 
 export { validateAutomationGraph } from '@jrc/contracts';
 
+function compareAnswer(operator:string, actual:string, expected:string) {
+  if(operator==='present')return Boolean(actual.trim());
+  if(operator==='not_equals')return actual!==expected;
+  if(operator==='contains'||operator==='not_contains')
+    return actual.toLowerCase().includes(expected.toLowerCase())===(operator==='contains');
+  if(operator==='starts_with')return actual.toLowerCase().startsWith(expected.toLowerCase());
+  if(operator==='in'||operator==='not_in'){
+    const choices=expected.split(',').map(v=>v.trim()).filter(Boolean);
+    return choices.includes(actual)===(operator==='in');
+  }
+  if(['lt','lte','gt','gte'].includes(operator)){
+    const parse=(s:string)=>/^[+-]?\d+(?:[.,]\d+)?$/.test(s.trim())?Number(s.trim().replace(',','.')):NaN;
+    const a=parse(actual),b=parse(expected);
+    if(!Number.isFinite(a)||!Number.isFinite(b))return false;
+    return operator==='lt'?a<b:operator==='lte'?a<=b:operator==='gt'?a>b:a>=b;
+  }
+  return actual===expected;
+}
+
 export async function executeAutomation(
   root:PublishedAutomation,input:RuntimeInput,resolve:(automationId:string,version:number)=>Promise<PublishedAutomation>,previous?:RuntimeState,
 ):Promise<RuntimeResult>{
@@ -62,6 +81,12 @@ export async function executeAutomation(
   // Ordinals are the emission order within this turn, including nested subflows.
   // Persistence adds the durable turn offset; node IDs are not sequence numbers.
   const effects:RuntimeResult['effects']=[],trace:RuntimeResult['trace']=[];
+  const announceTimer=(node:FlowNode,when:'enter'|'waiting'|'finish')=>{
+    const messages=node.data.timerMessagesV1 as Partial<Record<typeof when,string>>|undefined;
+    if(node.type!=='delay'||!messages?.[when])return;
+    const text=renderFlowText(messages[when],variables);
+    if(text.trim())effects.push({nodeId:node.id,ordinal:effects.length,kind:'SEND_TEXT',payload:{text}});
+  };
   const cache=new Map<string,PublishedAutomation>([[`${root.automationId}:${root.version}`,root]]);
   const getPublished=async(automationId:string,version:number)=>{const key=`${automationId}:${version}`,known=cache.get(key);if(known)return known;
     const loaded=await resolve(automationId,version);cache.set(key,loaded);return loaded;};
@@ -89,7 +114,9 @@ export async function executeAutomation(
     }else if(state.waiting.kind==='DELAY'){
       const wakeAt=state.waiting.wakeAt===undefined?undefined:new Date(state.waiting.wakeAt);
       if(wakeAt&&!Number.isFinite(wakeAt.getTime()))throw new Error('AUTOMATION_DELAY_STATE_INVALID');
+      if(input.eventType==='MESSAGE'&&wakeAt&&input.now<wakeAt)announceTimer(waiting,'waiting');
       if(input.eventType!=='TIMER'||(wakeAt&&input.now.getTime()<wakeAt.getTime()))return finish({status:'WAITING',state,effects,trace,wait:{kind:'DELAY',nodeId:waiting.id,...(wakeAt?{wakeAt}:{})}});
+      announceTimer(waiting,'finish');
       current=next(published.graph,waiting.id)??null;
     }else if(state.waiting.kind==='IO'){
       if(waiting.data.conversationEffectVersion===2||waiting.data.mediaEffectVersion===2){
@@ -269,6 +296,7 @@ export async function executeAutomation(
       published=await getPublished(frame.automationId,frame.version);state.automationId=frame.automationId;state.version=frame.version;current=frame.returnNodeId;continue;
     }
     const node=published.graph.nodes.find(candidate=>candidate.id===current);if(!node)throw new Error('AUTOMATION_NODE_MISSING');
+    if(node.type==='annotation')throw Error('AUTOMATION_ANNOTATION_NOT_EXECUTABLE');
     const record={nodeId:node.id,type:node.type,label:node.label,input:{message:variables.message??''},output:{} as Record<string,unknown>};trace.push(record);
     if(node.type==='whatsapp-flow'){
       if(!input.flowSimulation||!input.effectWaitId)throw Error('AUTOMATION_FLOW_TRANSPORT_DISABLED');
@@ -280,6 +308,11 @@ export async function executeAutomation(
       record.output={simulated:true,field:config.responseField};
       return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:node.id,waitId,deadlineAt:new Date(deadlineAt)},
         flowWait:{nodeId:node.id,waitId,field:config.responseField,body:config.body,cta:config.cta}});
+    }
+    if(node.type==='redirect'){
+      const destination=next(published.graph,node.id);
+      if(!destination)throw Error('AUTOMATION_REDIRECT_MISSING');
+      current=destination;state.nodeId=current;continue;
     }
     if(node.type==='end') {current=null;continue;}
     if(node.type==='handoff'){
@@ -361,6 +394,7 @@ export async function executeAutomation(
       state.nodeId=node.id;state.waiting={kind:'EVENT',nodeId:node.id,...(boundedMenu?{invalidAttempts:0}:{})};return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:node.id}});
     }
     if(node.type==='delay'){
+      announceTimer(node,'enter');
       const seconds=Number(node.data.seconds);const wakeAt=new Date(input.now.getTime()+seconds*1000);
       state.nodeId=node.id;state.waiting={kind:'DELAY',nodeId:node.id,...(stateVersion===2?{wakeAt:wakeAt.getTime()}:{})};return finish({status:'WAITING',state,effects,trace,wait:{kind:'DELAY',nodeId:node.id,wakeAt}});
     }
@@ -437,8 +471,7 @@ export async function executeAutomation(
     if(node.type==='condition'){
       const normalize=(value:string)=>node.data.comparisonMode==='JRC_NORMALIZED'?value.toLowerCase().trim():value;
       const actual=normalize(runtimeText(variables[string(node.data.field)])),expected=normalize(renderFlowText(node.data.value,variables)),operator=string(node.data.operator);
-      const ok=operator==='present'?Boolean(actual.trim()):operator==='not_equals'?actual!==expected:operator==='contains'?actual.toLowerCase().includes(expected.toLowerCase())
-        :operator==='starts_with'?actual.toLowerCase().startsWith(expected.toLowerCase()):actual===expected;port=ok?'yes':'no';
+      port=compareAnswer(operator,actual,expected)?'yes':'no';
     }
     current=next(published.graph,node.id,port)??null;state.nodeId=current;
   }

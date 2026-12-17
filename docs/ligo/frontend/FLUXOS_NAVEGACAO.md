@@ -1,5 +1,11 @@
 # Navegação
 
+- **Montar do zero** — Criar bot → Do zero → nome → Criar e abrir editor → Blocos. Escolha um tipo, dê nome à instância e configure suas saídas. A primeira inserção liga o início vazio. No mapa, use o botão Blocos para reabrir. Em telas pequenas, use Mais para salvar.
+- **Importar** — Criar bot → Arquivo JSON → Blocos do arquivo → Importar rascunho e abrir editor. Confira os [formatos e limites](../BIBLIOTECA-BLOCOS.md) e o JSON de exemplo antes de usar um arquivo da empresa.
+
+- **Ensaiar o vínculo sem número** — Flows e automações → cartão → Opções → Simular vínculo com caixas. A mesma opção está em Canais. Escolha uma ou duas caixas de exemplo, confira o responsável anterior, revise e simule. Testar conversa abre o Playground do rascunho. O perfil Leitor pode usar o exemplo genérico pelo painel de uma empresa sem caixas.
+- **Resolver uma conexão pendente** — Painel → Conferir conexão. A criação de um rascunho continua disponível. Apenas canal pronto e conectado pode receber o vínculo no seletor.
+
 - **Criar** — Flows e automações → Criar bot → Nova automação → Modelo inicial → Nome → Criar e abrir editor. A definição começa em rascunho.
 - **Editar identidade** — Automações → Buscar bots → Estado do bot → Opções → Configurações → Nome → Salvar alterações. Se o novo nome deixar de corresponder à consulta, limpar os filtros. Diante de conflito, fechar e atualizar a lista.
 - **Localizar** — Editar → Localizar bloco → nome, tipo ou ID → resultado ou Enter. O inspetor acompanha a seleção. Escape limpa a busca. Visão geral ajusta o enquadramento.
