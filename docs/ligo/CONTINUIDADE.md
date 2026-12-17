@@ -380,3 +380,21 @@ Ver [Painel, atalhos e homologação](PAINEL-SCRIPTS.md). Indicadores usam famí
 ## Entrada pelo painel da empresa · 16/12/2026
 
 O login do cliente pede apenas e-mail e senha. Depois da seleção da organização o destino é /dashboard. Os três atalhos levam a /channels, /automations e /relatorios. Os atalhos ficam disponíveis mesmo se a consulta dos indicadores falhar. Com sessão válida os links diretos continuam abrindo o módulo. O acesso administrativo permanece separado em /jrc. Validar com App.test.tsx, OrganizationSelect.test.tsx, SessionProvider.test.tsx e AuthorizePage.test.tsx.
+
+## 17/12/2026 · Candidata para teste do Flow
+
+Branch `codex/broker-flow-rc-20261217` a partir de `53a82ac9fe7f3ad73d3301ae77e037b8ff05addc`. Na abertura da candidata, a linha do Flow continha os 40 commits adicionais sobre `029818594b846ed0314d54c79d38239ddf5ec65a` e toda a ancestralidade da main. Inclui R2, R05, estabilização da entrada QR, login pelo painel da empresa, biblioteca, configuração de bot, scripts, testes de conversa e fluxos oficiais da Meta em desenvolvimento. A alteração desta candidata incorpora os testes de edição e persistência. Não muda o runtime, os SQLs, as permissões ou as configurações de clientes.
+
+### Como verificar o incremento
+
+1. Rodar [AutomationStudio.test.tsx](../../apps/web/src/pages/AutomationStudio.test.tsx) com o comando `npm test -- apps/web/src/pages/AutomationStudio.test.tsx`. O caso de criação usa a interface React e transporte simulado. Insere o bloco de Script da biblioteca, conecta duas arestas e reabre duas revisões sem cache. Verifica nome inválido, saída, formatação e descarte das amostras da prévia.
+2. Em PostgreSQL exclusivo de testes, executar `npm run test:integration -- apps/api/tests/integration/flow-r05-journeys.test.ts apps/api/tests/integration/r05-consolidation.test.ts --maxWorkers=1`. O [teste de rascunhos](../../apps/api/tests/integration/flow-r05-journeys.test.ts) usa organizações sintéticas, uma conexão nova e o motor do Broker. Confere a resposta das duas regras, rejeição de gravação antiga, isolamento na leitura e na gravação e preservação do segundo bot. As duas suítes independem de arquivos gerados pela outra.
+3. No LAB isolado, abrir o painel da organização, escolher Flow e criar um bot fictício separado com permissão de edição. Verificar a reabertura de cada revisão pelo navegador, validar e simular. Manter os rascunhos de clientes intactos. O ensaio anterior em sessão Leitor cobriu a navegação e o simulador, sem gravar na VM.
+
+### Pendências de homologação
+
+- O catálogo completo da candidata apresenta 16 atalhos básicos, uma pesquisa por menu de 1 a 5, uma prévia de WhatsApp Flow conforme o contexto e 64 itens de chatbot só para consulta. No LAB anterior, a pesquisa ainda aparece como consulta. O levantamento detalhado da origem tem sua própria contagem. Ver [painéis e contratos](PAINEL-SCRIPTS.md).
+- A Construtora tem 11 diagramas, 178 blocos e 176 saídas, com a ordem de 38 saídas de menu ainda provisória. O ensaio usa 35 scripts adaptados e seis perfis de POST. Confirmar o evento anterior ao bloco 78 e definir a continuidade das duas reservas. [Limites da simulação](EXECUCAO-GRUPOS.md).
+- Diagramas salvos, caixas, URLs, números, credenciais e sessões pertencem a cada ambiente. A branch não transfere o conteúdo dos rascunhos. Confirmar os destinos autorizados, as respostas do WhatsApp Flow e o atendimento nos dois sentidos pelo JRConversa. URA e Sytel permanecem adiadas.
+- Preservar os dois históricos do banco conforme a [ADR 0011](../adr/0011-consolidacao-r05-e-qr.md). A estabilização de filas em `389e10c` e `7181bd0` tem o mesmo patch no diretório da API. As variantes de reentrada da Branef `46fdb35` e `c0b4d81` são de outra frente. Conferir os workers efetivamente instalados antes de considerar qualquer substituição.
+- Para promover uma versão, registrar separadamente a CI do SHA final, digests e assinaturas das imagens, compatibilidade com o Compose e os workers vigentes, implantação autorizada e aceite do atendimento real. Esta branch é uma candidata de teste. A criação da referência não altera os ambientes.

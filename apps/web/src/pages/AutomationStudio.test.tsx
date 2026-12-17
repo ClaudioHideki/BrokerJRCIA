@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AUTOMATION_NODE_CATALOG_V1, welcomeFlow } from '@jrc/contracts';
+import { AUTOMATION_NODE_CATALOG_V1, AutomationDefinitionV1Schema, welcomeFlow } from '@jrc/contracts';
 import { ApiClientError, type ApiClient } from '../api/client.js';
 import { SessionProvider } from '../auth/SessionProvider.js';
 import { AutomationEditorPage, AutomationsPage, NewAutomationPage, AutomationExecutionDetailPage } from './AutomationStudio.js';
@@ -450,3 +450,106 @@ it('abre o teste do rascunho sem executar até o usuário pedir',async()=>{
  expect(await screen.findByRole('tab',{name:'Playground',selected:true})).toBeVisible();
  expect(request.mock.calls.some(([path])=>path.endsWith('/simulate'))).toBe(false);
 });
+
+it('creates and reconnects a script, then reopens two revisions without keeping preview samples', async () => {
+  const endpoint = '/v1/automations/' + automationId;
+  const writes: string[] = [];
+  let draft = AutomationDefinitionV1Schema.parse(definition);
+  const request = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/v1/automations/status') return {enabled:true, canEdit:true, canPublish:false, reasons:[]};
+    if (path === '/v1/automation-nodes') return {data:AUTOMATION_NODE_CATALOG_V1};
+    const method = init?.method ?? 'GET';
+    if (method !== 'GET') writes.push(method + ' ' + path);
+    if ((path === '/v1/automations' && method === 'POST') || (path === endpoint && method === 'PUT')) {
+      const {name, description, graph, revision} = JSON.parse(String(init?.body));
+      if (method === 'PUT') expect(revision).toBe(draft.draft.revision);
+      draft = AutomationDefinitionV1Schema.parse({
+        ...definition, name, description, draft:{graph, revision:method === 'POST' ? 1 : revision + 1},
+      });
+      return structuredClone(draft);
+    }
+    if (path === endpoint && method === 'GET') return structuredClone(draft);
+    if (path.startsWith('/v1/automations?')) return {data:[structuredClone(draft)]};
+    throw Error(path);
+  }) as ApiClient['request'];
+
+  const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
+  const fill = (label:string, value:string) => fireEvent.change(screen.getByLabelText(label), {target:{value}});
+  const openScript = () => {
+    const dialog = screen.getByLabelText('Editor de script') as HTMLDialogElement;
+    // Only shim the mounted dialog on jsdom versions without a modal implementation.
+    dialog.showModal ??= () => { dialog.open = true; };
+    dialog.close ??= () => { dialog.open = false; };
+    click('Editar script');
+  };
+  const create = render(<SessionProvider client={client(request)}>
+    <MemoryRouter initialEntries={['/automations/new']}><Routes>
+      <Route path="/automations/new" element={<NewAutomationPage/>}/>
+      <Route path="/automations/:id/edit" element={<AutomationEditorPage/>}/>
+    </Routes></MemoryRouter>
+  </SessionProvider>);
+  await waitFor(() => expect(screen.getByLabelText('Nome da automação')).toBeEnabled());
+  fill('Nome da automação','Oficina de testes');
+  fill('Descrição do bot','Sem canal');
+  await waitFor(() => expect(screen.getByRole('button',{name:'Criar e abrir editor'})).toBeEnabled());
+  click('Criar e abrir editor');
+  fireEvent.click(await screen.findByText('Referência Ligo · 142 blocos'));
+  expect(draft).toMatchObject({name:'Oficina de testes',description:'Sem canal',draft:{revision:1}});
+  const start = draft.draft.graph.nodes.find(n => n.type === 'start')!;
+  const first = draft.draft.graph.edges.find(e => e.source === start.id)!.target;
+  fill('Pesquisar referência','JRC-029');
+  const row = screen.getByText('Script').closest('li')!;
+  fireEvent.click(within(row).getByRole('button'));
+  fill('Nome do bloco','Gerar saudação');
+  openScript();
+  fill('Salvar resultado em','2 invalida');
+  expect(screen.getByRole('button',{name:'Aplicar ao bloco'})).toBeDisabled();
+  fill('Salvar resultado em','saudacao_lab');
+  fill('Modelo de texto','Olá, {{message}}!');
+  fill('Transformar resultado','upper');
+  fill('Teste · message','Pessoa Sintética');
+  expect(screen.getByText('OLÁ, PESSOA SINTÉTICA!')).toBeVisible();
+  click('Aplicar ao bloco');
+  fill('Destino Continuar',first);
+  click('Configurar ' + start.label);
+  const destination = screen.getByLabelText('Destino Continuar');
+  const script = within(destination).getByRole('option',{name:'Gerar saudação'}) as HTMLOptionElement;
+  fill('Destino Continuar',script.value);
+  click('Salvar');
+  await screen.findByText('Rascunho salvo.');
+  expect(draft.draft.revision).toBe(2);
+  expect(draft.draft.graph.edges).toEqual(expect.arrayContaining([
+    expect.objectContaining({source:start.id,target:script.value}),
+    expect.objectContaining({source:script.value,target:first}),
+  ]));
+  expect(JSON.stringify(draft)).not.toContain('Sintética');
+  create.unmount();
+  sessionStorage.clear();
+
+  const edit = mountEditor(request);
+  fireEvent.click(await screen.findByRole('button',{name:'Configurar Gerar saudação'}));
+  openScript();
+  expect(screen.getByLabelText('Salvar resultado em')).toHaveValue('saudacao_lab');
+  expect(screen.getByLabelText('Modelo de texto')).toHaveValue('Olá, {{message}}!');
+  expect(screen.getByLabelText('Teste · message')).toHaveValue('');
+  fill('Salvar resultado em','resposta_lab');
+  fill('Modelo de texto','{{message}} | JRC');
+  fill('Transformar resultado','trim');
+  click('Aplicar ao bloco');
+  fill('Nome da automação','Oficina editada');
+  click('Salvar');
+  await screen.findByText('Rascunho salvo.');
+  edit.unmount();
+  sessionStorage.clear();
+
+  mountEditor(request);
+  fireEvent.click(await screen.findByRole('button',{name:'Configurar Gerar saudação'}));
+  expect(screen.getByLabelText('Nome da automação')).toHaveValue('Oficina editada');
+  openScript();
+  expect(screen.getByLabelText('Salvar resultado em')).toHaveValue('resposta_lab');
+  expect(screen.getByLabelText('Modelo de texto')).toHaveValue('{{message}} | JRC');
+  expect(screen.getByLabelText('Transformar resultado')).toHaveValue('trim');
+  expect(draft).toMatchObject({lifecycleStatus:'DRAFT',activeVersion:null,draft:{revision:3}});
+  expect(draft.draft.graph.nodes.find(n => n.id === script.value)?.data.variable).toBe('resposta_lab');
+  expect(writes).toEqual(['POST /v1/automations','PUT ' + endpoint,'PUT ' + endpoint]);
+}, 30_000);

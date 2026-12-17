@@ -219,3 +219,9 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 - [ ] Homologar jornadas por empresa, respostas externas e a entrada anterior ao bloco 78.
 
 - [x] Escolher Caixas, Flow ou Relatórios no painel da empresa após autenticação. Preservar links diretos com sessão válida.
+
+## 17/12/2026 · [Candidata do Flow](docs/ligo/CONTINUIDADE.md)
+
+- [x] Incorporar o ensaio de criar, conectar, salvar e reabrir um script no editor, sem gravar os valores de teste.
+- [x] Exercitar o motor e a persistência real em PostgreSQL, incluindo conflito de revisão, leitura e edição cruzadas entre organizações.
+- [ ] Validar criação e reabertura em sessão com edição no LAB e concluir a homologação dos contratos externos por empresa.

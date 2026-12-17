@@ -45,3 +45,7 @@ Veja [TASKS.md](TASKS.md). Roadmaps e planos anteriores continuam válidos no se
 4. P3 posterior. Sytel e voz. Sem frente de substituição da Evolution.
 
 [Checkpoint técnico e próximos critérios](docs/CONTINUIDADE-CODEX.md)
+
+## 17/12/2026 · Validação do Flow R05
+
+Os testes de regressão cobrem criação pelo editor e reabertura no PostgreSQL. A próxima etapa é o aceite com edição no LAB e, separadamente, a conferência dos canais, workers e números oficiais por empresa. Ver [checkpoint da candidata](docs/ligo/CONTINUIDADE.md).
