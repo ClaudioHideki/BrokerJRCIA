@@ -1,5 +1,7 @@
 # Matriz funcional • 15/12/2026
 
+**17/12 · Manual do Flow JRC no editor.** Acesso contextual por bloco e pesquisa interna, inclusive para Leitor. Script tem edição por campos ou JSON de quatro operações e teste com dados fictícios. API v2 tem inserção de variáveis e prévia tipada do corpo sem rede. Testes de contrato, motor e interface não homologam chamadas externas. A cobertura de execução dos 142 itens permanece separada da cobertura documental. [Guia de configuração](MANUAL-CONSTRUTOR.md).
+
 **17/12 · Revisão pelo [manual do criador](MANUAL-CONSTRUTOR.md).** JRC-031 e 035 ganham configuração e suporte nativo. JRC-006 e 015 voltam a consulta por exigirem questionários e intenções. Permanecem 18 atalhos, uma prévia, 63 consultas e 60 referências de voz. JRC-001, 002, 004, 007 e 034 têm configurações e validações ampliadas. Os 35 tipos nativos do Broker não medem a paridade de ponta a ponta.
 
 **17/12 · Biblioteca de criação (JRC-001 a JRC-082).** [Quadro de cada bloco](BIBLIOTECA-BLOCOS.md) com 82 nomes em 12 categorias, 18 atalhos de configuração, uma prévia e 63 itens de consulta. A cobertura de inserção e a cobertura do motor são medidas separadamente. Os estados de homologação anteriores permanecem válidos.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { references } from "./ligo-palette.js";
 
 import {native,normalizeBlockSearch} from './block-library.js';
@@ -47,6 +47,21 @@ export function LigoPalette({
   const [query, setQuery] = useState("");
   const term = normalizeBlockSearch(query);
   const [mode,setMode]=useState("");
+  const results = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const list = results.current;
+    if (!list) return;
+    list.scrollTop = 0;
+    const panel = list.closest<HTMLElement>(".flows-palette");
+    const first = list.firstElementChild;
+    if (!panel || !first) return;
+    // The results and the surrounding palette scroll independently. Keep
+    // keyboard focus in the search field and leave the canvas and page alone.
+    panel.scrollTop = 0;
+    const bounds = panel.getBoundingClientRect();
+    const row = first.getBoundingClientRect();
+    if (row.bottom > bounds.bottom) panel.scrollTop = Math.ceil(row.bottom - bounds.bottom) + 4;
+  }, [open, origin, group, mode, query]);
   const rows = references.flatMap(([id,module,category,name])=>{
     if(module!==origin || (group&&category!==group))return [];
     const type=native[id];
@@ -121,7 +136,7 @@ export function LigoPalette({
               ? "Referência de voz. Telefonia adiada."
               : "Os atalhos inserem blocos JRC para configurar. Confira as saídas antes de salvar."}
           </p>
-          <ul>
+          <ul ref={results}>
             {rows.map(({id,category,name,item}) => {
               return (
                 <li key={id}>

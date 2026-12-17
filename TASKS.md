@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Manual do Flow JRC dentro do produto · 17/12/2026
+
+- [x] Substituir redirecionamentos por ajuda contextual pesquisável dentro do editor, também na versão embarcada.
+- [x] Editar Script por campos e por JSON, testar variáveis com amostras e visualizar o corpo resolvido da API sem envio.
+- [x] Conferir proveniência da imagem por serviço, histórico de 99 migrações em leitura e ensaio sintético até 104.
+- [ ] Conferir [a versão liberada](docs/ligo/CONTINUIDADE.md), as versões fixadas por caixa e a homologação de entrega antes de migrar clientes.
+
 ## Construção pelo manual · 17/12/2026
 
 - [x] Conferir 12 categorias, 82 nomes e os links localizados, separar 60 blocos de voz em 10 categorias de consulta e documentar os [limites por bloco](docs/ligo/MANUAL-CONSTRUTOR.md).

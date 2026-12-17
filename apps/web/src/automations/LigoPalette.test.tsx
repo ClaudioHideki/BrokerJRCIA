@@ -92,3 +92,30 @@ it("insere pesquisa local apenas com o menu habilitado",()=>{
  view.rerender(<LigoPalette {...props} catalog={[]}/>);
  expect(view.queryByRole("button",{name:"Adicionar pesquisa de 1 a 5"})).toBeNull();
 });
+
+it("mantém o primeiro resultado dentro do painel ao filtrar uma lista já rolada", () => {
+  const {container}=render(<aside className="flows-palette">
+    <LigoPalette expanded catalog={[]} editable={false} onAdd={()=>{}}/>
+  </aside>);
+  const panel=container.querySelector("aside")!;
+  const list=container.querySelector("ul")!;
+  const search=container.querySelector("input[type=search]")!;
+  panel.getBoundingClientRect=()=>new DOMRect(0,120,320,300);
+  list.scrollTop=82;
+  // O painel e a lista interna rolam independentemente.
+  const measure=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){
+    if(this.tagName!=="LI")return new DOMRect();
+    return new DOMRect(0,380-panel.scrollTop-list.scrollTop,300,86);
+  });
+  try {
+    fireEvent.change(search,{target:{value:"ticket"}});
+    expect(list.scrollTop).toBe(0);
+    expect(list.firstElementChild!.getBoundingClientRect().bottom).toBeLessThanOrEqual(420);
+    panel.scrollTop=310;
+    fireEvent.change(container.querySelector("select")!,{target:{value:"URA"}});
+    fireEvent.change(search,{target:{value:"audio"}});
+    expect(list.firstElementChild!.getBoundingClientRect().top).toBeGreaterThanOrEqual(120);
+  } finally {
+    measure.mockRestore();
+  }
+});

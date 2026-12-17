@@ -41,8 +41,10 @@
 .assign-start{border-radius:12px;background:#edf5ff;border:1px solid #d4e8f2;padding:18px;display:grid;gap:10px}
 .assign-start h2,.assign-start p{margin:0}
 .assign-start .button-row{display:flex;gap:10px;flex-wrap:wrap}
-.bot-home .automation-cards .flows-actions button.assign-open,.assign-open{font:inherit;font-weight:600;color:white;background:var(--jrc-primary,#115fb9);border:1px solid var(--jrc-primary,#115fb9);border-radius:8px;padding:9px 12px;cursor:pointer}
-.bot-home .automation-cards .flows-actions button.assign-open:hover,.assign-open:hover{background:var(--jrc-primary-hover,#0c478a);color:white}
+.bot-home .automation-cards .flows-actions button.assign-open,
+.flows-page button.assign-open,.assign-open{font:inherit;font-weight:600;color:white;background:var(--jrc-primary,#115fb9);border:1px solid var(--jrc-primary,#115fb9);border-radius:8px;padding:9px 12px;cursor:pointer}
+.bot-home .automation-cards .flows-actions button.assign-open:hover,
+.flows-page button.assign-open:hover:not(:disabled),.assign-open:hover{background:var(--jrc-primary-hover,#0c478a);color:white}
 @media(max-width:560px){.jrc-assign{padding:0 14px}.jrc-assign .assign-choice{grid-template-columns:20px 1fr}.jrc-assign .assign-tag{grid-column:2;justify-self:start}.jrc-assign .assign-actions .button{flex:1 1 auto}.jrc-assign .assign-actions span{width:100%}.jrc-assign .assign-actions,.jrc-assign .assign-top{padding:10px 0}}
 .jrc-assign .assign-draft{font-weight:650;overflow-wrap:anywhere;color:#0c478a}
 .jrc-assign .assign-actions a{text-decoration:none}

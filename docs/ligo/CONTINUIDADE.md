@@ -1,6 +1,18 @@
 # Ligo no Broker JRC · 14/12/2026
 
-## Construtor por categoria, regras e persistência · 17/12/2026
+## Manual nativo, payloads e Script · 17/12/2026
+
+O [Manual do Flow JRC](MANUAL-CONSTRUTOR.md) também está no **?** ao lado de cada bloco. A pesquisa do índice, as instruções e os exemplos funcionam sem abrir outro site. O catálogo separa inserção, prévia e consulta. A ajuda interna substitui os links do levantamento anterior. A busca do celular precisa manter o primeiro resultado visível dentro da biblioteca.
+
+- No mapa, escolha Texto, capture uma resposta e use o nome simples no campo da variável. No texto use `{{nome}}`.
+- Em Script, edite pelos campos ou pelo JSON de `scriptV1`. O motor admite composição de texto, atribuição, tradução de valores e leitura de contexto. Faça o teste com exemplos fictícios, aplique ao bloco e salve o rascunho. JavaScript arbitrário continua bloqueado.
+- Em API v2, configure a URL HTTPS permitida e uma referência de credencial da organização. GET usa a consulta. POST, PUT e PATCH admitem corpo JSON de até 32 KiB. Referências isoladas preservam o tipo. A prévia local não faz chamada nem grava as amostras. Ligue as respostas de sucesso, erro, timeout e resultado desconhecido e trate cada saída antes de ativar uma caixa.
+- A contagem de 35 tipos nativos do Broker se sobrepõe aos atalhos. Dos 82 itens de chatbot, 18 têm atalhos de configuração, um tem prévia e 63 servem para consulta. Os 60 de voz são referências. A entrega externa de WhatsApp Flow segue bloqueada e Sytel permanece fora deste corte. Nenhum desses números comprova migração de cliente.
+- Publicar a imagem não publica um rascunho, não transmite mensagens e não troca o responsável de uma caixa por si só. Conferir permissões, perfil de API, isolamento de tenant e recibos antes de homologar cada jornada. Preservar o escopo de reentrada individual da Branef.
+
+**Evidências da primeira candidata.** `d3586b6` na branch `codex/broker-flow-rc-20261217`, com [imagens assinadas](https://github.com/ClaudioHideki/BrokerJRCIA/actions/runs/50125965766) e proveniência conferida na VM. Os quatro serviços do LAB usaram os digests `139c254abfd0` e `3bf340f68b5c`, com os outros cinco preservados. A [CI de navegação](https://github.com/ClaudioHideki/BrokerJRCIA/actions/runs/50125256685) apontou seis falhas de contraste, rolagem da biblioteca e cadastro QR com a cota compartilhada. Não promover essa primeira imagem. A base produtiva conferida em leitura tem as 99 primeiras migrações exatas, incluindo mídia QR. O ensaio independente em PostgreSQL temporário 16.4 conferiu 99 → 104, repetição idempotente e a prontidão de leitura do runtime novo, da API anterior e do worker com a regra específica da Branef.
+
+## Histórico anterior · Construtor por categoria, regras e persistência · 17/12/2026
 
 Use o [manual com os nomes e as fontes](MANUAL-CONSTRUTOR.md), a [biblioteca](BIBLIOTECA-BLOCOS.md), o [exemplo de visita](exemplo-visita.json) e a [matriz de rotas](MATRIZ_FRONT_BACK.md). O catálogo de referência foi conferido por finalidade. São 82 blocos de chatbot distribuídos em 12 categorias, 56 vínculos com 55 artigos específicos e 26 itens sem artigo individual localizado. A aba de voz permite consultar 60 itens em dez grupos. As páginas do manual não equivalem a painéis da Ligo inspecionados individualmente.
 

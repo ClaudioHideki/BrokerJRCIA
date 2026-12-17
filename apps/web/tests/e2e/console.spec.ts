@@ -33,13 +33,28 @@ test.describe('jornadas da console JRC com API isolada e provider sintético', (
     await expect(page.getByRole('heading', { name: 'Entrar no Broker' })).toBeVisible();
   });
 
-  test('cria, lista, conecta por QR e pairing, acompanha status e desconecta', async ({ page }, testInfo) => {
-    await signIn(page);
+  test('cria, lista, conecta por QR e pairing, acompanha status e desconecta', async ({ page, isMobile }, testInfo) => {
+    // Both projects share the database. Each needs two slots, even if another
+    // journey failed before archiving its QR connection in Matriz.
+    const primary = isMobile ? 'JRC E2E Filial' : 'JRC E2E Matriz';
+    const other = isMobile ? 'JRC E2E Matriz' : 'JRC E2E Filial';
+    await signIn(page, primary);
+
+    async function createConnection(name: string) {
+      await page.getByRole('link', { name: 'Nova conexão' }).click();
+      await page.getByLabel('Nome da conexão').fill(name);
+      const [creation] = await Promise.all([
+        page.waitForResponse((response) =>
+          response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/v1/instances'),
+        ),
+        page.getByRole('button', { name: 'Criar conexão' }).click(),
+      ]);
+      expect(creation.status(), 'A API deve criar a conexão sintética').toBe(201);
+      await expect(page.getByRole('heading', { name })).toBeVisible();
+    }
+
     const firstName = `E2E QR sintética ${testInfo.project.name}`;
-    await page.getByRole('link', { name: 'Nova conexão' }).click();
-    await page.getByLabel('Nome da conexão').fill(firstName);
-    await page.getByRole('button', { name: 'Criar conexão' }).click();
-    await expect(page.getByRole('heading', { name: firstName })).toBeVisible();
+    await createConnection(firstName);
     await page.getByRole('button', { name: 'Conectar' }).click();
     await expect(page.getByRole('img', { name: 'QR Code para conectar o WhatsApp' })).toBeVisible();
     await expect(page.getByText('Conectada')).toBeVisible({ timeout: 10_000 });
@@ -47,16 +62,14 @@ test.describe('jornadas da console JRC com API isolada e provider sintético', (
     await page.getByRole('link', { name: 'Voltar para conexões' }).click();
     await expect(page.getByRole('link', { name: `${firstName}, ver detalhes` })).toBeVisible();
 
-    await page.getByLabel('Organização ativa').selectOption({ label: 'JRC E2E Filial' });
-    await expect(page.getByText('Organização ativa: JRC E2E Filial')).toBeVisible();
+    await page.getByLabel('Organização ativa').selectOption({ label: other });
+    await expect(page.getByText(`Organização ativa: ${other}`)).toBeVisible();
     await expect(page.getByRole('link', { name: `${firstName}, ver detalhes` })).not.toBeVisible();
-    await page.getByLabel('Organização ativa').selectOption({ label: 'JRC E2E Matriz' });
+    await page.getByLabel('Organização ativa').selectOption({ label: primary });
     await expect(page.getByRole('link', { name: `${firstName}, ver detalhes` })).toBeVisible();
 
     const secondName = `E2E Pairing sintética ${testInfo.project.name}`;
-    await page.getByRole('link', { name: 'Nova conexão' }).click();
-    await page.getByLabel('Nome da conexão').fill(secondName);
-    await page.getByRole('button', { name: 'Criar conexão' }).click();
+    await createConnection(secondName);
     await page.getByRole('radio', { name: 'Código de pareamento', exact: true }).check();
     await page.getByLabel('Número do WhatsApp', { exact: true }).fill(SYNTHETIC_PAIRING_HINT);
     await page.getByRole('button', { name: 'Conectar' }).click();
