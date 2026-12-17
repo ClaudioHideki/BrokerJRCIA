@@ -4,17 +4,17 @@ import {blockGuide} from './block-manual.js';
 import {matchesBlock, normalizeBlockSearch, type LibraryBlock} from './block-library.js';
 import './BlockGuide.css';
 
-export function BlockGuide({rows,initial,close,editable}:{rows:LibraryBlock[];initial:LibraryBlock;close:()=>void;editable:boolean}){
+export function BlockGuide({rows,initial,close,editable,host}:{host?:ShadowRoot;rows:LibraryBlock[];initial:LibraryBlock;close:()=>void;editable:boolean}){
  const ref=useRef<HTMLDialogElement>(null);
  const article=useRef<HTMLElement>(null);
  const [query,search]=useState('');
  const [row,select]=useState(initial);
  useEffect(()=>{
    const el=ref.current!;
-   const previous=document.activeElement;
+   const previous=(host??document).activeElement;
    if(el.showModal)el.showModal();else el.setAttribute('open','');
    return ()=>{el.close?.();if(previous instanceof HTMLElement&&previous.isConnected)previous.focus()};
- },[]);
+ },[host]);
  const term=normalizeBlockSearch(query);
  const found=rows.filter(r=>matchesBlock(r,term));
  const guide=blockGuide(row);
@@ -44,5 +44,5 @@ export function BlockGuide({rows,initial,close,editable}:{rows:LibraryBlock[];in
       {row.type&&<details><summary>Como montar e salvar um bot</summary><p>Em Flows e automações, escolha Criar bot e Do zero. Para reaproveitar um arquivo do Broker, escolha Importar JSON e confira a prévia.</p><p>Em Blocos, selecione o tipo e dê um nome ao bloco. Ligue as saídas. Variáveis recebem nomes sem chaves e são lidas no texto com {'{{nome}}'}. Salve o mapa e teste o rascunho antes de publicar. O vínculo com a caixa é uma etapa separada.</p></details>}
     </article>
    </div>
- </dialog>,document.body);
+ </dialog>,host??document.body);
 }

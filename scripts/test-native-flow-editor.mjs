@@ -66,7 +66,12 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Salvar', exact: true }).isEnabled(), true);
   assert.equal(await page.locator('#host-title').evaluate(el => getComputedStyle(el).color), 'rgb(90, 50, 10)');
   assert.equal(await page.getByRole('button', { name: 'Publicar', exact: true }).evaluate(el => getComputedStyle(el).fontSize) === '41px', false);
-  await page.getByRole('button', { name: /Decidir por vários valores/ }).click();
+  await page.getByRole('button', { name: 'Manual de Decidir por vários valores', exact: true }).click();
+  const guide = page.getByRole('dialog', { name: 'Manual do Flow JRC', exact: true });
+  await guide.waitFor();
+  assert.ok(await guide.evaluate(el => el.getRootNode() instanceof ShadowRoot && getComputedStyle(el).borderRadius === '16px'));
+  await page.getByRole('button', { name: 'Fechar manual', exact: true }).click();
+  await page.getByRole('button', { name: 'Decidir por vários valores', exact: true }).click();
   await page.getByLabel('Tipo do caso 1').selectOption('number');
   await page.getByLabel('Valor do caso 1').fill('1');
   await page.getByLabel('Nome da saída 1').fill('Comercial');
@@ -79,7 +84,7 @@ try {
   assert.equal(await page.locator('#native').evaluate(el => el.shadowRoot.childElementCount), 0);
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
-  console.log(JSON.stringify({ nativeBundle: 'PASS', scenarios: ['shared-editor', 'named-box', 'private-note-draft', 'typed-switch', 'publish-scope', 'shadow-css', 'session-close'], externalRequests: external.length }));
+  console.log(JSON.stringify({ nativeBundle: 'PASS', scenarios: ['shared-editor', 'named-box', 'private-note-draft', 'internal-block-manual', 'typed-switch', 'publish-scope', 'shadow-css', 'session-close'], externalRequests: external.length }));
 } finally {
   await browser?.close(); await new Promise(resolve => server.close(resolve));
 }

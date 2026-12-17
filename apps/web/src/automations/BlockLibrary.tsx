@@ -46,7 +46,7 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
   rows:LibraryBlock[];editable:boolean;hasStart:boolean;atLimit:boolean;
   insert:(row:LibraryBlock)=>void;close?:(()=>void)|undefined;
 }) {
-  const [guide,setGuide]=useState<LibraryBlock|null>(null);
+  const [guide,setGuide]=useState<{row:LibraryBlock;host?:ShadowRoot}|null>(null);
   const [voice,showVoice]=useState(false);
   function selectMode(next:boolean) {
     showVoice(next);setQuery('');setOnly(false);fold([]);
@@ -81,11 +81,14 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
       {row.preview?<em aria-hidden="true">Prévia</em>:!row.type?<em aria-hidden="true">Consulta</em>:null}
     </button>
       <button type="button" className="jrc-manual" aria-label={'Manual de '+row.name}
-        title={'Manual do Flow JRC · '+row.name} onClick={()=>setGuide(row)}>?</button>
+        title={'Manual do Flow JRC · '+row.name} onClick={event=>{
+          const root=event.currentTarget.getRootNode();
+          setGuide(root instanceof ShadowRoot?{row,host:root}:{row});
+        }}>?</button>
     </div>;
   }
   return <section className="jrc-library" aria-label="Biblioteca de blocos">
-    {guide&&<BlockGuide rows={source} initial={guide} editable={editable} close={()=>setGuide(null)}/>}
+    {guide&&<BlockGuide rows={source} initial={guide.row} {...(guide.host?{host:guide.host}:{})} editable={editable} close={()=>setGuide(null)}/>}
     <div className="jrc-library-head">
       <button type="button" className="jrc-library-title" aria-label={close?'Fechar biblioteca':'Blocos'} aria-expanded={open}
         onClick={close??(()=>setOpen(!open))}>
