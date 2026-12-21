@@ -1,6 +1,34 @@
 import {expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import {createInteractiveTurns} from '../../src/commands/branef-interactive.js';
+import {createInteractiveTurns,singleTurn} from '../../src/commands/branef-interactive.js';
+import {withQueueNotice} from '../../src/modules/automations/branef-queue-notice.js';
+
+it('puts one queue notice before an individual intake handoff only for its exact destination',()=>{
+ const organizationId=randomUUID(),channelId=randomUUID(),integrationId=randomUUID();
+ const scope=[organizationId,channelId,integrationId,7,9].join('/');
+ const payload={handoffVersion:1,destination:{integrationId,accountId:7,inboxId:9},target:{teamId:1,agentId:null},intakeRequest:{input:{email:'test@example.invalid'}}};
+ const effects=[{nodeId:'handoff',ordinal:0,kind:'HANDOFF' as const,payload}];
+ const add=(args:Record<string,unknown>={},env=scope)=>withQueueNotice(organizationId,channelId,[{...effects[0]!,payload:{...payload,...args}}],env);
+ expect(add().map(e=>e.kind)).toEqual(['SEND_TEXT','HANDOFF']);
+ expect(add()[0]!.payload.text).toMatch(/fila de atendimento/);
+ expect(add()[0]!.payload.text).not.toContain('@');
+ expect(add()[1]!.payload).toEqual(payload);
+ expect(withQueueNotice(organizationId,channelId,add(),scope)).toEqual(add());
+ for(const other of ['',scope+'0',scope.replace(channelId,randomUUID()),scope.replace(organizationId,randomUUID())])
+   expect(add({},other)).toHaveLength(1);
+ for(const args of [{intakeRequest:{input:{},capture_error:'invalid'}},{handoffVersion:3},{target:{teamId:null,agentId:4}},{intakeRequest:null}])
+   expect(add(args)).toHaveLength(1);
+});
+
+it('shares an active claim between normal and fast polls and releases the slot after failure',async()=>{
+ let release!:()=>void;
+ const run=vi.fn(()=>new Promise<void>(resolve=>{release=resolve;}));
+ const once=singleTurn(run);
+ const a=once('a'),b=once('a');
+ expect(run).toHaveBeenCalledOnce();release();await Promise.all([a,b]);
+ run.mockRejectedValueOnce(Error('test'));await expect(once('a')).rejects.toThrow('test');
+ const c=once('a');release();await c;expect(run).toHaveBeenCalledTimes(3);
+});
 
 it('starts only after the scoped tenant was visited, serializes live turns and drains on shutdown',async()=>{
  const org=randomUUID(),channel=randomUUID(),integration=randomUUID(),controller=new AbortController();

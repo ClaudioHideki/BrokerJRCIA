@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import {automationReady,createInteractiveTurns,singleTurn} from './branef-interactive.js';
 import { pathToFileURL } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { Pool } from 'pg';
@@ -101,9 +102,28 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
     ...(integrations.dashboardClient?{client:integrations.dashboardClient}:{})});
   const conversationOutbox=createOutboxDispatcher({transact,repository,enabled},conversationEffects.dispatcher,['IO_CONVERSATION','SEND_MEDIA']);
   const abort=new AbortController(),stop=()=>abort.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
+  const execute=singleTurn(async org=>{await execution.runOnce(org);});
+  const dispatch=singleTurn(async org=>{await outbox.runOnce(org);});
+  const turns=watch&&enabled?createInteractiveTurns({
+    scope:environment.BRANEF_PERMANENT_REENTRY_SCOPE,signal:abort.signal,intervalMs:700,
+    ready:(...scope)=>transact(scope[0],tx=>automationReady(tx,...scope)),
+    run:async org=>{await execute(org);if(!abort.signal.aborted)await dispatch(org);},
+  }):undefined;
   try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),
-    async org=>{await transact(org,tx=>recordAutomationHeartbeat(tx,org,'AUTOMATION_WORKER',instanceId,enabled));if(enabled)await integrations.groupAutomation?.refreshCatalogsOnce?.(org);if(enabled)await resume.runOnce(org);if(enabled)await resolvedHandoffs?.runOnce(org);await execution.runOnce(org);if(enabled&&handoff)await handoff.reconcileOnce(org);if(enabled)await integrations.groupAutomation?.enqueueEffectsOnce(org);await outbox.runOnce(org);if(enabled)await conversationEffects.reconcileOnce(org);await conversationOutbox.runOnce(org);},abort.signal,
+    async org=>{
+      await transact(org,tx=>recordAutomationHeartbeat(tx,org,'AUTOMATION_WORKER',instanceId,enabled));
+      turns?.observe(org);
+      if(enabled)await integrations.groupAutomation?.refreshCatalogsOnce?.(org);
+      if(enabled)await resume.runOnce(org);
+      if(enabled)await resolvedHandoffs?.runOnce(org);
+      await execute(org);
+      if(enabled&&handoff)await handoff.reconcileOnce(org);
+      if(enabled)await integrations.groupAutomation?.enqueueEffectsOnce(org);
+      await dispatch(org);
+      if(enabled)await conversationEffects.reconcileOnce(org);
+      await conversationOutbox.runOnce(org);
+    },abort.signal,
     (_error,org)=>process.stderr.write(JSON.stringify({event:'AUTOMATION_WORKER_ORGANIZATION_FAILED',organizationId:org})+'\n'));
     if(watch&&!abort.signal.aborted)await setTimeout(config.intervalMs,undefined,{signal:abort.signal}).catch(()=>undefined);
-  }while(watch&&!abort.signal.aborted);}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);await pool.end();}}
+  }while(watch&&!abort.signal.aborted);}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);await turns?.finish();await pool.end();}}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)runAutomationWorker(process.env,process.argv.includes('--watch')).catch(()=>{process.stderr.write('AUTOMATION_WORKER_FAILED\n');process.exitCode=1;});

@@ -526,15 +526,27 @@ export function createChatwootWorker(options: ChatwootOptions) {
       // checks below, including after recovery of expired leases. Use the
       // existing (organization_id,status,available_at,created_at) index.
       if (pilotActive === false) return;
-      const ready = await t.query<{ready:boolean}>(
+      const scoped=!mirrorsOnly&&surveyScope(org).length>0;
+      const noReplies=`NOT EXISTS(SELECT 1 FROM integration_jobs r WHERE r.organization_id=$1
+        AND r.status IN ('PENDING','HISTORY_PENDING') AND r.available_at<=now() AND r.kind<>'MIRROR_MESSAGE'
+        AND r.payload->>'historySyncVersion' IS DISTINCT FROM '2')`;
+      const ready = await t.query<{ready:boolean;only_mirrors:boolean}>(
         `SELECT ${mirrorsOnly?'':'tenant_is_active($1::uuid) AND '}EXISTS(
           SELECT 1 FROM integration_jobs WHERE organization_id=$1 ${mirrorsOnly?'AND integration_id=$2':''}
           AND status IN ('PENDING','HISTORY_PENDING') AND available_at<=now()
           AND payload->>'historySyncVersion' IS DISTINCT FROM '2'
-        ) AS ready`, mirrorsOnly?[org,mirrorIntegration]:[org],
+        ) AS ready,${scoped?noReplies:'false'} AS only_mirrors`, mirrorsOnly?[org,mirrorIntegration]:[org],
       );
       if (!ready.rows[0]?.ready) return;
       await configureNativeCsatPlan(t,org);
+      // Avoid planning all the reply proof joins on every delivery receipt.
+      // A reply arriving between reads invalidates the shortcut. Keep both
+      // mirror proofs, including the separate human status proof, under lock.
+      const justMirrors=ready.rows[0].only_mirrors;
+      const eligibility=(parameter:'$4'|'$5')=>justMirrors
+        ? `${noReplies} AND j.kind='MIRROR_MESSAGE' AND ${dueJob} AND (${queueClear(org)} OR (${independentMirror}) OR (${provenHumanStatus}))`
+        : eligibleJob(org,parameter);
+      const scopeParams=justMirrors?[]:surveyScope(org);
       const began=mirrorsOnly?performance.now():0;
       const connection = (
         await t.query<{ id: string }>(
@@ -545,12 +557,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
           AND d.approval_status='APPROVED'
           AND chatwoot_channel_identity_ready(c.organization_id,c.channel_id)
           AND ${mirrorsOnly?`(SELECT (${laneText})`:'EXISTS(SELECT 1'} FROM integration_jobs j
-            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND ${eligibleJob(org,mirrorsOnly?'$5':'$4')} AND ${outsidePausedGroups(org,'j')}
+            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND ${eligibility(mirrorsOnly?'$5':'$4')} AND ${outsidePausedGroups(org,'j')}
             AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($2::uuid[]))) AND ${outsideFrozenCohort('$3')}
             ${mirrorsOnly?`ORDER BY ${claimOrder} LIMIT 1`:''})
           AND NOT EXISTS(SELECT 1 FROM integration_jobs j WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND j.status='RUNNING' AND (j.lease_expires_at>now() OR ${outsidePausedGroups(org,'j')}))
         ORDER BY c.updated_at,c.id FOR NO KEY UPDATE OF c SKIP LOCKED LIMIT 1`,
-          [org,heldIntegrations,guardedIntegrations,...(mirrorsOnly?[mirrorIntegration]:[]),...surveyScope(org)],
+          [org,heldIntegrations,guardedIntegrations,...(mirrorsOnly?[mirrorIntegration]:[]),...scopeParams],
         )
       ).rows[0];
       if (!connection) return;
@@ -569,12 +581,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
             JOIN messaging_messages candidate ON candidate.organization_id=j.organization_id AND candidate.id=j.message_id AND candidate.conversation_id=previous.conversation_id
             WHERE blocked.organization_id=j.organization_id AND blocked.integration_id=j.integration_id AND blocked.status='UNKNOWN'
           ) AS receipt_only FROM integration_jobs j JOIN chatwoot_connections c ON c.organization_id=j.organization_id AND c.id=j.integration_id
-        WHERE j.organization_id=$1 AND j.integration_id=$2 AND ${eligibleJob(org,'$5')} AND ${outsidePausedGroups(org,'j')} AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($3::uuid[])))
+        WHERE j.organization_id=$1 AND j.integration_id=$2 AND ${eligibility('$5')} AND ${outsidePausedGroups(org,'j')} AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($3::uuid[])))
           AND ${outsideFrozenCohort('$4')}
           AND NOT EXISTS(SELECT 1 FROM integration_jobs busy WHERE busy.organization_id=j.organization_id
             AND busy.integration_id=j.integration_id AND busy.status='RUNNING' AND (busy.lease_expires_at>now() OR ${outsidePausedGroups(org,'busy')}))
         ORDER BY ${claimOrder} FOR UPDATE OF j ${mirrorsOnly?'NOWAIT':'SKIP LOCKED'} LIMIT 1`,
-          [org, connection.id, heldIntegrations, guardedIntegrations,...surveyScope(org)],
+          [org, connection.id, heldIntegrations, guardedIntegrations,...scopeParams],
         )
       ).rows[0];
       if (!job || (mirrorsOnly && !job.live_text)) return;
@@ -1006,6 +1018,32 @@ export function createChatwootWorker(options: ChatwootOptions) {
              AND (${noUnknown(job.organization_id)} OR (${independentNativeCsatSql('$3')}))`,
           [job.organization_id,job.id,process.env.BRANEF_PERMANENT_REENTRY_SCOPE??null]);
           if(!isolated.rowCount)throw new IntegrationError('ATTENDANCE_CONTROL_RECONCILIATION_REQUIRED',409);
+          // A late mirror can give the same closed attendance two JRC protocols.
+          // Under the channel lock reuse the original invitation and its rating
+          // mapping, including invitations queued before this worker was updated.
+          if('nativeChatCsat' in observation.event&&process.env.BRANEF_PERMANENT_REENTRY_SCOPE===
+            [scope.organizationId,scope.channelId,scope.integrationId,scope.accountId,scope.inboxId].join('/')){
+            const prior=await t.query<{id:string}>(`SELECT m.id FROM chatwoot_attendance_observations current_obs
+              JOIN chatwoot_attendance_observations prev ON prev.organization_id=current_obs.organization_id
+                AND prev.conversation_id=current_obs.conversation_id AND prev.cycle=current_obs.cycle
+                AND prev.integration_id=current_obs.integration_id AND prev.channel_id=current_obs.channel_id
+                AND prev.remote_conversation_id=current_obs.remote_conversation_id AND prev.account_id=current_obs.account_id
+                AND prev.inbox_id=current_obs.inbox_id AND prev.destination_revision=current_obs.destination_revision
+                AND prev.credential_revision=current_obs.credential_revision AND prev.disposition='APPLIED'
+                AND prev.event->>'kind'='NATIVE_CSAT' AND prev.event ? 'nativeChatCsat'
+              JOIN chatwoot_messages sent ON sent.organization_id=prev.organization_id AND sent.integration_id=prev.integration_id
+                AND sent.remote_message_id::text=prev.event->>'remoteMessageId'
+              JOIN messaging_messages m ON m.organization_id=sent.organization_id AND m.id=sent.message_id
+                AND m.channel_id=prev.channel_id AND m.conversation_id=prev.conversation_id
+                AND m.direction='OUTGOING' AND m.source='OPERATOR' AND m.state<>'FAILED'
+              WHERE current_obs.organization_id=$1 AND current_obs.id=$2 ORDER BY m.created_at,m.id LIMIT 1`,
+            [job.organization_id,data.attendanceObservationId]);
+            if(prior.rows[0]){
+              await t.query("UPDATE integration_jobs SET status='SUCCEEDED',message_id=$4,lease_token=NULL,lease_expires_at=NULL,last_error=NULL,updated_at=now() WHERE organization_id=$1 AND id=$2 AND lease_token=$3",
+                [job.organization_id,job.id,job.lease_token,prior.rows[0].id]);
+              return;
+            }
+          }
         }
       } else {
         // Backward-compatible jobs admitted before attendance observations existed.

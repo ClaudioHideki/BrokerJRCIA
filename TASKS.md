@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## BRANEF · Espelhamento, aviso de fila e pesquisa única
+
+- [x] Reproduzir duas saídas para dois convites distintos do JRC no mesmo ciclo físico. Reutilizar o envio original sob bloqueio do canal e preservar o vínculo da nota.
+- [x] Persistir o aviso público de encaminhamento antes da transferência para equipe com coleta válida. Manter a espera pelo envio e omitir os dados do cliente.
+- [x] Verificar a entrada, a execução da URA e o espelhamento recente entre as varreduras. Compartilhar a execução em andamento e preservar todas as barreiras de reserva.
+- [ ] Após a validação automatizada, medir a primeira resposta, o menu e as cópias no JRC. Conferir a fila, o encerramento, a quantidade de convites recebidos e a reentrada no contato de homologação. Registrar as evidências de operação fora do repositório.
+
 ## BRANEF · CSAT, reentrada e tempo de resposta
 
 - [x] Reproduzir a pesquisa retida por um espelho de outro contato nas operações de envio e criação. Conferir origem, ciclo resolvido, assinatura do conteúdo e isolamento na seleção e sob bloqueio do canal. Manter as entregas incertas inalteradas.

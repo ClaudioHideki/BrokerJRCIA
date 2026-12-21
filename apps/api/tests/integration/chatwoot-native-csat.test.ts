@@ -10,7 +10,8 @@ import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-
 import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {chatwootEnvironment} from '../../src/modules/integrations/chatwoot-service.js';
-import {interactiveReady} from '../../src/commands/branef-interactive.js';
+import {automationReady,interactiveReady,mirrorReady} from '../../src/commands/branef-interactive.js';
+import {createPostgresAutomationRepository} from '../../src/modules/automations/repository.js';
 import {configureNativeCsatPlan} from '../../src/modules/integrations/chatwoot-native-csat-proof.js';
 import {isDelayedContactMirror} from '../../src/modules/integrations/chatwoot-delayed-mirror.js';
 
@@ -148,6 +149,59 @@ describe('native CSAT durable transport without attendance control',()=>{
     expect(await send(randomUUID())).toHaveLength(0);
     expect(await send(t.channel)).toHaveLength(1);
     expect(await send(t.channel)).toHaveLength(0);
+  });
+  it('wakes only for scoped bot work, persists a single notice ahead of the handoff and respects blocked predecessors',async()=>{
+    const t=await fixture(),id=randomUUID(),lease=randomUUID(),repo=createPostgresAutomationRepository();
+    const ready=(inbox='9')=>db.transact(t.org,tx=>automationReady(tx,t.org,t.channel,t.integration,'7',inbox));
+    const pool=db.database.pool;
+    await pool.query("update messaging_channels set bot_public_id=$2,bot_origin_reference='jrc-automation-v2' where id=$1",[t.channel,t.automation]);
+    expect(await ready()).toBe(false);
+    const binding=randomUUID();
+    await pool.query('insert into automation_bindings(organization_id,id,automation_id,version,channel_id) values($1,$2,$3,1,$4)',[t.org,binding,t.automation,t.channel]);
+    await pool.query(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,status)
+      values($1,$2,$3,1,$4,$5,$6,'synthetic',$7,'QUEUED')`,[t.org,id,t.automation,binding,t.channel,t.conversation,randomUUID()]);
+    expect(await ready('10')).toBe(false);expect(await ready()).toBe(true);
+    await pool.query("update automation_executions set updated_at=now()-interval '1 hour' where id=$1",[id]);
+    expect(await ready()).toBe(false);
+    await pool.query("update automation_executions set status='RUNNING',lease_token=$2,lease_expires_at=now()+interval '1 minute' where id=$1",[id,lease]);
+    const payload={handoffVersion:1,destination:{integrationId:t.integration,accountId:7,inboxId:9},target:{teamId:4,agentId:null},intakeRequest:{input:{email:'test@example.invalid'}}};
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,9].join('/'));
+    try{
+      await db.transact(t.org,async tx=>{
+        const row=(await repo.getExecution(tx,t.org,id))!;
+        await repo.saveExecutionResult(tx,row,{status:'HANDOFF',state:row.state,trace:[],effects:[{nodeId:'handoff',ordinal:0,kind:'HANDOFF',payload}]});
+      });
+      expect((await pool.query('select kind from automation_outbox where execution_id=$1 order by ordinal',[id])).rows)
+        .toEqual([{kind:'SEND_TEXT'},{kind:'HANDOFF'}]);
+      expect(await ready()).toBe(true);
+      await pool.query("update automation_outbox set available_at=now()+interval '1 hour' where execution_id=$1 and kind='SEND_TEXT'",[id]);
+      expect(await ready()).toBe(false);
+    }finally{vi.unstubAllEnvs();}
+  });
+  it('sends one chat survey for two different JRC protocols on one closed BRANEF cycle',async()=>{
+    const t=await fixture();await closePhysicalCycle(t);
+    vi.stubEnv('CHATWOOT_CSAT_CHAT_INTEGRATIONS',t.integration);
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,9].join('/'));
+    try{
+      for(const id of [61,62]){
+        await t.record({...t.invitation,id,content_attributes:{branef_csat_chat:true,branef_protocol:'JRC-51-'+(id+10),branef_attendance_id:id}});
+        expect(await db.transact(t.org,tx=>mirrorReady(tx,t.org,t.channel,t.integration,'7','9'))).toBe(true);
+        expect(await db.transact(t.org,tx=>mirrorReady(tx,t.org,t.channel,t.integration,'7','10'))).toBe(false);
+        await t.worker.runOnce(t.org,true);
+        await db.database.pool.query("update messaging_messages set state='DELIVERED' where organization_id=$1 and direction='OUTGOING'",[t.org]);
+      }
+      const jobs=await db.database.pool.query("select status,message_id,last_error from integration_jobs where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org]);
+      expect(jobs.rows.map(row=>row.last_error)).toEqual([null,null]);
+      expect(jobs.rows.map(row=>row.status)).toEqual(['SUCCEEDED','SUCCEEDED']);
+      expect((await db.database.pool.query("select id from messaging_messages where organization_id=$1 and direction='OUTGOING'",[t.org])).rows).toHaveLength(1);
+      expect(jobs.rows[1].message_id).toBe(jobs.rows[0].message_id);
+      expect((await db.database.pool.query('select remote_message_id::text as id from chatwoot_messages where organization_id=$1',[t.org])).rows).toEqual([{id:'61'}]);
+      const contactId=(await db.database.pool.query('select contact_id from messaging_conversations where id=$1',[t.conversation])).rows[0].contact_id;
+      expect(await db.transact(t.org,tx=>findChatCsatReplyConversation(tx,{organizationId:t.org,channelId:t.channel,contactId,
+        providerMessageId:'synthetic-single-reply',content:{type:'TEXT',text:'4'},occurredAt:new Date()}))).toBe(t.conversation);
+      expect((await db.database.pool.query(`select event->>'remoteMessageId' as id from chatwoot_attendance_observations
+        where organization_id=$1 and event ? 'nativeChatCsatReplyProviderId'`,[t.org])).rows).toEqual([{id:'61'}]);
+    }finally{vi.unstubAllEnvs();}
   });
   it('keeps a score in its closed physical cycle once without starting another attendance',async()=>{
     const t=await fixture();await closePhysicalCycle(t);

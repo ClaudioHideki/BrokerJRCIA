@@ -1,6 +1,7 @@
 import {automationEntryConfig,matchesAutomationEntry,type AutomationGraphV1,type AutomationSubflowCatalogItem} from '@jrc/contracts';
 import type { TenantTransaction } from '../../db/tenant-transaction.js';
 import type { RuntimeResult, RuntimeState } from './types.js';
+import {withQueueNotice} from './branef-queue-notice.js';
 import { automationMessageInput,promoteAttendanceInput } from '../attendance/event-router.js';
 import { runtimeAuthorityAllows } from '../attendance/runtime-authority.js';
 import { AttendanceError } from '../attendance/types.js';
@@ -176,6 +177,11 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     return null;
   },
   async saveExecutionResult(tx,execution,result){
+    const scope=process.env.BRANEF_PERMANENT_REENTRY_SCOPE;
+    if(result.status==='HANDOFF'&&scope?.startsWith(execution.organizationId+'/'+execution.channelId+'/')&&
+      (await tx.query("SELECT 1 FROM messaging_conversations WHERE organization_id=$1 AND channel_id=$2 AND id=$3 AND recipient_kind='INDIVIDUAL'",
+        [execution.organizationId,execution.channelId,execution.conversationId])).rowCount)
+      result={...result,effects:withQueueNotice(execution.organizationId,execution.channelId,result.effects,scope)};
     if(execution.attempts===1 && (await tx.query("SELECT 1 FROM messaging_conversations WHERE organization_id=$1 AND id=$2 AND recipient_kind='GROUP'",[execution.organizationId,execution.conversationId])).rowCount)
       result={...result,effects:[{nodeId:'group-session-policy',ordinal:0,kind:'SEND_TEXT',payload:{text:'Este atendimento segue somente as respostas de quem iniciou. Outros participantes não avançam o menu.'}},...result.effects]};
     const turnOffset=execution.attempts*1000;

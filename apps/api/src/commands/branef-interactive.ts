@@ -6,15 +6,17 @@ type Scope=z.infer<typeof scopeSchema>;
 
 // Advisory only. The standard claims recheck ownership, channel, leases,
 // suppression, ordering, previous attempts and human takeover before dispatch.
-export async function interactiveReady(tx:TenantTransaction,...scope:Scope):Promise<boolean>{
- const result=await tx.query(`SELECT 1 FROM chatwoot_connections link
+const authority=`SELECT 1 FROM chatwoot_connections link
   JOIN chatwoot_accounts account ON account.organization_id=link.organization_id AND account.status='READY'
   JOIN messaging_channels ch ON ch.organization_id=link.organization_id AND ch.id=link.channel_id
   JOIN attendance_owners own ON own.organization_id=ch.organization_id AND own.channel_id=ch.id
    AND own.integration_id=link.id AND own.executor='BROKER' AND own.automation_id::text=ch.bot_public_id
   WHERE link.organization_id=$1 AND link.channel_id=$2 AND link.id=$3 AND link.status='READY'
    AND account.account_id::text=$4 AND link.inbox_id::text=$5 AND tenant_is_active($1)
-   AND ch.bot_origin_reference='jrc-automation-v2' AND ch.deleting_at IS NULL AND ch.transport='BROKER_TRANSPORT'
+   AND ch.bot_origin_reference='jrc-automation-v2' AND ch.deleting_at IS NULL AND ch.transport='BROKER_TRANSPORT'`;
+
+export async function interactiveReady(tx:TenantTransaction,...scope:Scope):Promise<boolean>{
+ const result=await tx.query(`${authority}
    AND (EXISTS(SELECT 1 FROM messaging_bot_jobs j JOIN messaging_conversations c
       ON c.organization_id=j.organization_id AND c.id=j.conversation_id
       WHERE j.organization_id=$1 AND j.status='PENDING' AND c.channel_id=$2 AND c.recipient_kind='INDIVIDUAL' AND c.mode='BOT')
@@ -25,11 +27,49 @@ export async function interactiveReady(tx:TenantTransaction,...scope:Scope):Prom
  return Boolean(result.rowCount);
 }
 
-// Only the normal messaging worker that actually visited this tenant on its
+export async function automationReady(tx:TenantTransaction,...scope:Scope):Promise<boolean>{
+ const result=await tx.query(`${authority} AND EXISTS(
+   SELECT 1 FROM automation_executions e JOIN messaging_conversations c
+    ON c.organization_id=e.organization_id AND c.channel_id=e.channel_id AND c.id=e.conversation_id
+   WHERE e.organization_id=$1 AND e.channel_id=$2 AND e.automation_id=own.automation_id AND c.recipient_kind='INDIVIDUAL'
+    AND ((e.status='QUEUED' AND e.updated_at>now()-interval '30 minutes') OR EXISTS(
+     SELECT 1 FROM automation_outbox o WHERE o.organization_id=$1 AND o.execution_id=e.id
+      AND o.kind IN ('SEND_TEXT','HANDOFF') AND o.status='PENDING' AND o.available_at<=now()
+      AND o.created_at>now()-interval '30 minutes'
+      AND NOT EXISTS(SELECT 1 FROM automation_outbox p WHERE p.organization_id=$1 AND p.execution_id=e.id
+       AND p.ordinal<o.ordinal AND p.status NOT IN ('SENT','FAILED','CANCELED')))))`,scope);
+ return Boolean(result.rowCount);
+}
+
+export async function mirrorReady(tx:TenantTransaction,...scope:Scope):Promise<boolean>{
+ const result=await tx.query(`${authority} AND EXISTS(
+   SELECT 1 FROM integration_jobs j WHERE j.organization_id=$1 AND j.integration_id=$3
+    AND j.status='PENDING' AND j.available_at<=now() AND j.created_at>now()-interval '30 minutes'
+    AND j.kind IN ('MIRROR_MESSAGE','CHATWOOT_REPLY') AND j.payload->>'historySyncVersion' IS DISTINCT FROM '2'
+    AND j.payload->>'historical' IS DISTINCT FROM 'true')
+   AND NOT EXISTS(SELECT 1 FROM integration_jobs b WHERE b.organization_id=$1 AND b.integration_id=$3
+    AND b.status='RUNNING' AND b.lease_expires_at>now())`,scope);
+ return Boolean(result.rowCount);
+}
+
+// The ordinary scan and the interactive timer must never start two engines
+// or two mirror polls for the same tenant in this process.
+export function singleTurn(run:(org:string)=>Promise<void>){
+ const active=new Map<string,Promise<void>>();
+ return (org:string)=>{
+   const current=active.get(org);
+   if(current)return current;
+   const turn=run(org).finally(()=>{active.delete(org);});
+   active.set(org,turn);
+   return turn;
+ };
+}
+
+// Only the normal worker that actually visited this tenant on its
 // shard may poll. Schedule the next check after completion, never in parallel.
 export function createInteractiveTurns(options:{
  scope:string|undefined;signal:AbortSignal;ready:(...scope:Scope)=>Promise<boolean>;
- run:(organizationId:string,channelId:string)=>Promise<void>;
+ run:(organizationId:string,channelId:string)=>Promise<void>;intervalMs?:number;
 }){
  const parsed=scopeSchema.safeParse(options.scope?.split('/'));
  let pending:Promise<void>|undefined,timer:ReturnType<typeof setTimeout>|undefined,stopped=false;
@@ -41,7 +81,7 @@ export function createInteractiveTurns(options:{
        if(await options.ready(...scope)&&!stopped&&!options.signal.aborted)await options.run(scope[0],scope[1]);
      })().catch(()=>{process.stderr.write('BRANEF_INTERACTIVE_TURN_FAILED\n');})
        .finally(()=>{pending=undefined;schedule(scope);});
-   },1500);
+   },options.intervalMs??1500);
  };
  return {
    observe(org:string){if(parsed.success&&org===parsed.data[0]&&!timer&&!pending)schedule(parsed.data);},
