@@ -1,13 +1,22 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
 import type {EnqueueOutgoingInput} from '../messaging/repository.js';
 
+// The survey proof spans the job, observation, map, closure and ownership.
+// Reordering that graph can exhaust the five-second reservation before the
+// worker even attempts a delivery. Keep the selective job first, locally.
+export async function configureNativeCsatPlan(tx:TenantTransaction,org:string):Promise<void>{
+ if(!process.env.BRANEF_PERMANENT_REENTRY_SCOPE?.startsWith(org+'/'))return;
+ await tx.query("SELECT set_config('join_collapse_limit','1',true),set_config('from_collapse_limit','1',true),set_config('jit','off',true)");
+}
+
 // Shared aliases are internal SQL, never supplied by a caller. A native survey
 // retains its old map and must not be interpreted as a new human response.
 export const nativeCsatProofJoinsSql=`
  JOIN chatwoot_attendance_observations observation ON observation.organization_id=job.organization_id
-  AND observation.id::text=job.payload->>'attendanceObservationId'
+  AND observation.id=CASE WHEN job.payload->>'attendanceObservationId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   THEN (job.payload->>'attendanceObservationId')::uuid END
  JOIN chatwoot_conversations mapping ON mapping.organization_id=job.organization_id AND mapping.integration_id=job.integration_id
-  AND mapping.remote_conversation_id::text=job.payload->>'conversationId'
+  AND mapping.remote_conversation_id=observation.remote_conversation_id AND mapping.conversation_id=observation.conversation_id
  JOIN messaging_conversations conversation ON conversation.organization_id=mapping.organization_id AND conversation.id=mapping.conversation_id
  JOIN chatwoot_connections connection ON connection.organization_id=mapping.organization_id AND connection.id=mapping.integration_id
   AND connection.channel_id=conversation.channel_id AND connection.status='READY'

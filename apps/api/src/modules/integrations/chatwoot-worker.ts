@@ -1,5 +1,5 @@
 import {canReuse,rotate} from './permanent-reentry.js';
-import {independentNativeCsatSql} from './chatwoot-native-csat-proof.js';
+import {configureNativeCsatPlan,independentNativeCsatSql} from './chatwoot-native-csat-proof.js';
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseError } from 'pg';
@@ -533,6 +533,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
         ) AS ready`, mirrorsOnly?[org,mirrorIntegration]:[org],
       );
       if (!ready.rows[0]?.ready) return;
+      await configureNativeCsatPlan(t,org);
       const began=mirrorsOnly?performance.now():0;
       const connection = (
         await t.query<{ id: string }>(
@@ -997,6 +998,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           !('remoteMessageId' in observation.event)||observation.event.remoteMessageId!==data.messageId||observation.event.remoteConversationId!==data.conversationId))
           throw new IntegrationError('CHATWOOT_CSAT_PROOF_REQUIRED',409);
         if(nativeCsat){
+          await configureNativeCsatPlan(t,job.organization_id);
           const isolated=await t.query(`SELECT 1 FROM integration_jobs j
             JOIN chatwoot_connections c ON c.organization_id=j.organization_id AND c.id=j.integration_id
             WHERE j.organization_id=$1 AND j.id=$2
