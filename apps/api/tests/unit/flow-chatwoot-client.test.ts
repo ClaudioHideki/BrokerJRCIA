@@ -2,6 +2,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { ChatwootClient } from '../../src/modules/integrations/chatwoot-client.js';
 
 describe('Chatwoot Agent Bot transport', () => {
+  it('keeps delayed contact text visible as history and never marks new input or operator replies',async()=>{
+    const fetch=vi.fn<typeof globalThis.fetch>().mockImplementation(async()=>Response.json({id:17}));
+    const client=new ChatwootClient({baseUrl:'https://support.example.test',token:'synthetic-token',fetch});
+    const input={text:'test',brokerMessageId:'11111111-1111-4111-8111-111111111111'};
+    await client.sendMessage(2,9,{...input,incoming:true,delayedMirror:true});
+    await client.sendMessage(2,9,{...input,incoming:true});
+    await client.sendMessage(2,9,{...input,incoming:false,delayedMirror:true});
+    const sent=fetch.mock.calls.map(call=>JSON.parse(String(call[1]?.body)));
+    expect(sent[0]).toMatchObject({content:'test',private:false,message_type:'incoming',content_attributes:{
+      jrc_broker_message_id:input.brokerMessageId,jrc_broker_historical:true}});
+    for(const live of sent.slice(1))expect(live.content_attributes).not.toHaveProperty('jrc_broker_historical');
+  });
   it('reads the same conversation with a null contact name and preserves its assignment', async () => {
     const meta = { sender: { id: 3, name: null }, assignee: { id: 5, type: 'User' } };
     const data = { id: 9, account_id: 2, inbox_id: 7, status: 'open', meta };

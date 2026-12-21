@@ -1,5 +1,6 @@
 import {canReuse,rotate} from './permanent-reentry.js';
 import {configureNativeCsatPlan,independentNativeCsatSql} from './chatwoot-native-csat-proof.js';
+import {isDelayedContactMirror} from './chatwoot-delayed-mirror.js';
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseError } from 'pg';
@@ -1540,6 +1541,9 @@ export function createChatwootWorker(options: ChatwootOptions) {
           }
         }
       };
+      const delayedMirror=!nativeBody && message.direction==='INCOMING' && message.source==='CONTACT' &&
+        surveyScope(org).length>0 && await tx(org,t=>isDelayedContactMirror(t,attendanceScope,message.conversation_id,
+          Number(map.remote_conversation_id),message.created_at,job.created_at));
       const started = await acquireAttempt();
       const attempt=started.attempt;Object.assign(job.payload,started.patch);
       const assertCurrent=async(t:TenantTransaction,beforePost=false)=>{
@@ -1572,6 +1576,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
               incoming: message.direction === "INCOMING",
               qr: message.channel_provider === "BAILEYS",
               brokerMessageId: message.id,
+              ...(delayedMirror?{delayedMirror:true}:{}),
               ...(externalObserved?{messageOrigin:'EXTERNAL_OBSERVED' as const}:{}),
               ...(externalObserved?{presentationText}:{}),
             },
@@ -1583,6 +1588,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
               text: text!,
               incoming: message.direction === "INCOMING",
               brokerMessageId: message.id,
+              ...(delayedMirror?{delayedMirror:true}:{}),
               ...(externalObserved?{messageOrigin:'EXTERNAL_OBSERVED' as const}:{}),
             },
           ));

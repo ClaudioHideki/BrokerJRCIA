@@ -12,6 +12,7 @@ import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-pers
 import {chatwootEnvironment} from '../../src/modules/integrations/chatwoot-service.js';
 import {interactiveReady} from '../../src/commands/branef-interactive.js';
 import {configureNativeCsatPlan} from '../../src/modules/integrations/chatwoot-native-csat-proof.js';
+import {isDelayedContactMirror} from '../../src/modules/integrations/chatwoot-delayed-mirror.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -54,6 +55,26 @@ describe('native CSAT durable transport without attendance control',()=>{
     await db.transact(t.org,tx=>recordChatwootAttendanceEvent(tx,t.scope,{event:'conversation_updated',id:51,account:{id:7},inbox_id:9,status:'resolved',updated_at:101,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}}));
     expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
   }
+  it('marks only already queued input from before the first resolution of this mapped cycle',async()=>{
+    const t=await fixture();
+    const check=(sent:number,queued:number,remote=51,scope=t.scope)=>db.transact(t.org,tx=>
+      isDelayedContactMirror(tx,scope,t.conversation,remote,new Date(sent*1000),new Date(queued*1000)));
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,9].join('/'));
+    try{
+      expect(await check(95,96)).toBe(false);
+      await closePhysicalCycle(t);
+      expect(await check(95,96)).toBe(true);
+      expect(await check(101,101)).toBe(false);
+      expect(await check(95,102)).toBe(false);
+      expect(await check(102,102)).toBe(false);
+      expect(await check(95,96,52)).toBe(false);
+      expect(await check(95,96,51,{...t.scope,credentialRevision:2})).toBe(false);
+      await db.transact(t.org,tx=>recordChatwootAttendanceEvent(tx,t.scope,{event:'conversation_updated',id:51,account:{id:7},inbox_id:9,status:'resolved',updated_at:110,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}}));
+      expect(await check(102,103)).toBe(false);
+      vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,10].join('/'));
+      expect(await check(95,96)).toBe(false);
+    }finally{vi.unstubAllEnvs();}
+  });
   it('bounds the native survey join search in its own transaction only',async()=>{
     const t=await fixture();
     const settings="select current_setting('join_collapse_limit') as joins,current_setting('from_collapse_limit') as subqueries,current_setting('jit') as jit";
