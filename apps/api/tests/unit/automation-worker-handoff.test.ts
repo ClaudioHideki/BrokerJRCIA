@@ -9,6 +9,21 @@ function setup(handoff?:{dispatch:ReturnType<typeof vi.fn>}){
   return {dispatcher,messaging};
 }
 describe('automation worker native handoff dispatch',()=>{
+  it('rechecks an absent local protocol mapping early, without accelerating remote failures',async()=>{
+    const prepare=vi.fn().mockRejectedValueOnce(Error('ATTENDANCE_PROTOCOL_WAITING_MIRROR'))
+      .mockRejectedValueOnce(Error('ATTENDANCE_PROTOCOL_WAITING_MIRROR')).mockRejectedValueOnce(Error('ATTENDANCE_PROTOCOL_UNAVAILABLE'));
+    const dispatcher=createAutomationEffectDispatcher({transact:vi.fn(),messaging:{} as never,protocolGreeting:{prepare}});
+    const effect={...item,kind:'SEND_TEXT' as const,payload:{text:'Welcome',jrcAttendanceProtocolVersion:1}};
+    vi.useFakeTimers();vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE','tenant/channel/integration/3/13');
+    try{
+      for(const [attempts,delay] of [[1,2000],[6,30000],[1,30000]] as const){
+        expect(await dispatcher.dispatch({...effect,attempts})).toMatchObject({kind:'NOT_SENT',retryAt:new Date(Date.now()+delay)});
+      }
+      vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE','other/channel/integration/3/13');
+      prepare.mockRejectedValueOnce(Error('ATTENDANCE_PROTOCOL_WAITING_MIRROR'));
+      expect(await dispatcher.dispatch(effect)).toMatchObject({kind:'NOT_SENT',retryAt:new Date(Date.now()+30000)});
+    }finally{vi.useRealTimers();vi.unstubAllEnvs();}
+  });
   it('delegates to durable remote handoff and never fabricates success from local HUMAN mode',async()=>{
     const dispatch=vi.fn(async()=>({kind:'SENT' as const,remoteReference:'chatwoot-handoff:confirmed'}));
     const h=setup({dispatch});await expect(h.dispatcher.dispatch(item)).resolves.toEqual({kind:'SENT',remoteReference:'chatwoot-handoff:confirmed'});

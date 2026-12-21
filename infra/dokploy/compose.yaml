@@ -212,7 +212,7 @@ services:
 
 
   worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: ${BRANEF_WORKERS_IMAGE:-${JRC_API_IMAGE:?required}}
 
     entrypoint:
       - node
@@ -233,6 +233,7 @@ services:
       MEDIA_S3_DEDICATED_BUCKET: ${MEDIA_S3_DEDICATED_BUCKET:-}
       MEDIA_S3_REQUEST_TIMEOUT_MS: ${MEDIA_S3_REQUEST_TIMEOUT_MS:-}
       MESSAGING_WORKER_MODE: automatic
+      BRANEF_PERMANENT_REENTRY_SCOPE: ${BRANEF_PERMANENT_REENTRY_SCOPE:-}
       CHATWOOT_FIRST_CONTACT_INTEGRATIONS: ${CHATWOOT_FIRST_CONTACT_INTEGRATIONS:-}
       CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS: ${CHATWOOT_GROUP_HUMAN_ASSIGNMENT_TARGETS:-}
       QR_GROUP_INGRESS_CUSTODY_SCOPES: ${QR_GROUP_INGRESS_CUSTODY_SCOPES:-}
@@ -289,7 +290,7 @@ services:
       MESSAGING_WORKER_DB_POOL_MAX: "2"
 
   automation-worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: ${BRANEF_WORKERS_IMAGE:-${JRC_API_IMAGE:?required}}
     entrypoint:
       - node
       - apps/api/dist/commands/automation-worker.js
@@ -298,6 +299,7 @@ services:
     environment:
       <<: *runtime
       AUTOMATION_WORKER_INTERVAL_MS: ${AUTOMATION_WORKER_INTERVAL_MS:-1000}
+      BRANEF_PERMANENT_REENTRY_SCOPE: ${BRANEF_PERMANENT_REENTRY_SCOPE:-}
     depends_on:
       api:
         condition: service_healthy

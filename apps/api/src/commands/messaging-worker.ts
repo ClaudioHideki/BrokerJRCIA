@@ -1,5 +1,6 @@
 import {createEvolutionFleetRuntime} from '../modules/evolution-fleet/runtime.js';
 import {createCentralCatalogMaintenance} from './central-catalog-maintenance.js';
+import {createInteractiveTurns,interactiveReady} from './branef-interactive.js';
 import { pathToFileURL } from "node:url";
 import { createFlowService } from '../modules/flows/service.js';
 import { createHash } from "node:crypto";
@@ -186,6 +187,7 @@ export async function runMessagingWorker(
     control,
   );
   const shutdown = new AbortController();
+  let interactive:ReturnType<typeof createInteractiveTurns>|undefined;
   const catalogMaintenance=createCentralCatalogMaintenance({
     signal:shutdown.signal,
     loadPage:async(after,limit)=>config.mode==='automatic'
@@ -231,6 +233,13 @@ export async function runMessagingWorker(
         ? { resolveQrClient: integrations.qr.resolveClient,captureQrBinding:integrations.qr.captureBinding }
         : {}),
     });
+    if(watch&&automationRuntimeEnabled(environment)){
+      interactive=createInteractiveTurns({
+        scope:environment.BRANEF_PERMANENT_REENTRY_SCOPE,signal:shutdown.signal,
+        ready:(...scope)=>withOrganizationTransaction(pool,scope[0],tx=>interactiveReady(tx,...scope)),
+        run:(org,channel)=>worker.runOnce(org,channel),
+      });
+    }
     do {
       if(integrations.refreshCentralGroupCatalogs)catalogMaintenance.start();
       if (environment.WORKER_HEARTBEAT_FILE)
@@ -273,6 +282,7 @@ export async function runMessagingWorker(
             await integrations.centralIngress?.runOnce(organizationId);
             await integrations.centralDispatcher?.runOnce(organizationId);
             await worker.runOnce(organizationId);
+            interactive?.observe(organizationId);
             await integrations.chatwootWorker?.runOnce(organizationId, watch);
             await integrations.flowChatwoot?.runOnce(organizationId);
             await integrations.onboarding?.runOnce(organizationId);
@@ -299,6 +309,7 @@ export async function runMessagingWorker(
     } while (watch && !shutdown.signal.aborted);
   } finally {
     shutdown.abort();
+    await interactive?.finish();
     await catalogMaintenance.finish();
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);

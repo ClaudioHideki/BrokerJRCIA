@@ -50,6 +50,20 @@ function renderCompose(overrides = {}) {
 }
 
 describe('Dokploy Compose interpolation', () => {
+  it('pins only the two BRANEF runtime workers and preserves the default API image', () => {
+    const scope='test-org/test-channel/test-integration/3/13';
+    const image='example.invalid/jrc-api:worker-test';
+    const original=renderCompose().services;
+    const selected=renderCompose({BRANEF_WORKERS_IMAGE:image,BRANEF_PERMANENT_REENTRY_SCOPE:scope}).services;
+    for(const name of ['worker','automation-worker']){
+      expect(original[name].image).toBe(original.api.image);
+      expect(selected[name].image).toBe(image);
+      expect(selected[name].environment.BRANEF_PERMANENT_REENTRY_SCOPE).toBe(scope);
+    }
+    for(const name of ['api','web','automation-io-worker','postgres','redis','evolution']){
+      expect(selected[name]).toEqual(original[name]);
+    }
+  });
   it('forwards the catalog opt-in to API and worker with an empty default', () => {
     const key = 'EVOLUTION_GROUP_CATALOG_METADATA_ONLY_ORGANIZATION_ID';
     for (const selected of ['', 'b83b3e44-0424-4b73-b150-f678e2220521']) {

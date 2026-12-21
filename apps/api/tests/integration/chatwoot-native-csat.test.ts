@@ -10,6 +10,7 @@ import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-
 import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {chatwootEnvironment} from '../../src/modules/integrations/chatwoot-service.js';
+import {interactiveReady} from '../../src/commands/branef-interactive.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -52,6 +53,64 @@ describe('native CSAT durable transport without attendance control',()=>{
     await db.transact(t.org,tx=>recordChatwootAttendanceEvent(tx,t.scope,{event:'conversation_updated',id:51,account:{id:7},inbox_id:9,status:'resolved',updated_at:101,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}}));
     expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
   }
+  it.each(['other','same','missing','unscoped','tampered','different-operation','same-remote','create-other','create-same-contact','create-same-thread','create-incomplete'])('isolates a closed survey from an uncertain mirror only with proof: %s',async scenario=>{
+    const t=await fixture();await closePhysicalCycle(t);
+    const pool=db.database.pool;
+    const other=(await pool.query(`with c as (insert into messaging_contacts(organization_id,external_id)
+      values($1,'other') returning id) insert into messaging_conversations(organization_id,channel_id,contact_id)
+      select $1,$2,c.id from c returning id`,[t.org,t.channel])).rows[0].id;
+    const message=(await pool.query(`insert into messaging_messages(organization_id,channel_id,conversation_id,direction,source,content,state)
+      values($1,$2,$3,'INCOMING','CONTACT','{"type":"TEXT","text":"test"}','DELIVERED') returning id`,
+      [t.org,t.channel,scenario==='same'?t.conversation:other])).rows[0].id;
+    await pool.query('update messaging_messages set upstream_message_id=$2 where id=$1',[message,randomUUID()]);
+    const create=scenario.startsWith('create-');
+    const payload=create?{operation:'CREATE_CONVERSATION',conversationId:scenario==='create-same-thread'?51:82,
+      contactId:scenario==='create-same-contact'?41:83,sourceId:scenario==='create-incomplete'?undefined:'other-source'}:
+      {operation:scenario==='different-operation'?'CREATE_CONTACT':'SEND_MESSAGE',conversationId:scenario==='same-remote'?51:82};
+    await pool.query(`insert into integration_jobs(organization_id,integration_id,kind,status,message_id,dedupe_key,payload,attempts,last_error)
+      values($1,$2,'MIRROR_MESSAGE','UNKNOWN',$3,'uncertain',$4::jsonb,1,'INTEGRATION_PROCESSING_FAILED')`,
+      [t.org,t.integration,scenario==='missing'?null:message,JSON.stringify(payload)]);
+    const allowed=scenario==='other'||scenario==='create-other';
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,scenario==='unscoped'?10:9].join('/'));
+    try{
+      await t.record();await t.record();
+      if(scenario==='tampered')await pool.query("update integration_jobs set payload=jsonb_set(payload,'{messageId}','99') where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org]);
+      await t.worker.runOnce(t.org);await t.worker.runOnce(t.org);
+      expect((await pool.query("select status from integration_jobs where organization_id=$1 and (kind='CHATWOOT_REPLY' or dedupe_key='uncertain') order by kind",[t.org])).rows)
+        .toEqual([{status:allowed?'SUCCEEDED':'PENDING'},{status:'UNKNOWN'}]);
+      expect((await pool.query("select conversation_id from messaging_messages where organization_id=$1 and direction='OUTGOING'",[t.org])).rows)
+        .toEqual(allowed?[{conversation_id:t.conversation}]:[]);
+    }finally{vi.unstubAllEnvs();}
+  });
+  it('reenters on a new message after an isolated human CSAT, with the fast turn restricted to the bound channel',async()=>{
+    const t=await fixture();await closePhysicalCycle(t);await t.record();await t.worker.runOnce(t.org);
+    const repo=createPostgresMessagingRepository();
+    const contact=(await db.database.pool.query('select contact_id from messaging_conversations where id=$1',[t.conversation])).rows[0].contact_id;
+    const ready=(inbox='9')=>db.transact(t.org,tx=>interactiveReady(tx,t.org,t.channel,t.integration,'7',inbox));
+    expect(await ready()).toBe(false);
+    const next=await db.transact(t.org,async tx=>{
+      const c=await repo.getOrCreateConversation(tx,{id:randomUUID(),organizationId:t.org,channelId:t.channel,contactId:contact});
+      await repo.recordIncoming(tx,{id:randomUUID(),organizationId:t.org,channelId:t.channel,conversationId:c.id,
+        webhookEventKey:randomUUID(),upstreamMessageId:randomUUID(),content:{type:'TEXT',text:'oi'},scheduleBot:true});
+      return c;
+    });
+    expect(next.id).not.toBe(t.conversation);expect(next.mode).toBe('BOT');
+    expect(await ready('10')).toBe(false);expect(await ready()).toBe(true);
+    const claim=(interactiveChannelId:string)=>db.transact(t.org,tx=>repo.claimBotTurn(tx,{organizationId:t.org,interactiveChannelId,
+      workerId:randomUUID(),now:new Date(Date.now()+1000),leaseMs:120000}));
+    expect(await claim(randomUUID())).toBeNull();
+    expect((await claim(t.channel))?.conversation.id).toBe(next.id);
+    expect(await claim(t.channel)).toBeNull();
+    expect(await ready()).toBe(false);
+    await db.transact(t.org,tx=>repo.enqueueOutgoing(tx,{id:randomUUID(),organizationId:t.org,channelId:t.channel,conversationId:next.id,
+      source:'AUTOMATION',content:{type:'TEXT',text:'menu'},idempotencyKey:'automation:'+randomUUID(),bodyHash:'b'.repeat(64),policy:{requireOptIn:false}}));
+    expect(await ready()).toBe(true);
+    const send=(interactiveChannelId:string)=>db.transact(t.org,tx=>repo.claimOutgoing(tx,{organizationId:t.org,interactiveChannelId,
+      workerId:randomUUID(),now:new Date(Date.now()+1000),leaseMs:120000,limit:1}));
+    expect(await send(randomUUID())).toHaveLength(0);
+    expect(await send(t.channel)).toHaveLength(1);
+    expect(await send(t.channel)).toHaveLength(0);
+  });
   it('keeps a score in its closed physical cycle once without starting another attendance',async()=>{
     const t=await fixture();await closePhysicalCycle(t);
     const previous=process.env.CHATWOOT_CSAT_CHAT_INTEGRATIONS;

@@ -71,7 +71,16 @@ export function createAutomationEffectDispatcher(options:{
         return queued;
       });
       return {kind:'SENT',remoteReference:queued.message.id};
-    }catch(error){const code=error instanceof Error?error.message:'AUTOMATION_EFFECT_FAILED';return ['CONVERSATION_PAUSED','CONTACT_SUPPRESSED','CONTACT_CONSENT_REQUIRED'].includes(code)?{kind:'FAILED',error:code}:{kind:'NOT_SENT',error:code,retryAt:new Date(Date.now()+30000)};}
+    }catch(error){
+      const code=error instanceof Error?error.message:'AUTOMATION_EFFECT_FAILED';
+      if(['CONVERSATION_PAUSED','CONTACT_SUPPRESSED','CONTACT_CONSENT_REQUIRED'].includes(code))return {kind:'FAILED',error:code};
+      // Only the local preflight can signal a missing mirror. No remote call
+      // or provider send has started. Back off again for persistent failures.
+      const waiting=code==='ATTENDANCE_PROTOCOL_WAITING_MIRROR'&&item.payload.jrcAttendanceProtocolVersion===1
+        &&process.env.BRANEF_PERMANENT_REENTRY_SCOPE?.startsWith(item.organizationId+'/'+item.channelId+'/');
+      const delay=waiting?Math.min(30000,2000*2**Math.max(0,item.attempts-1)):30000;
+      return {kind:'NOT_SENT',error:code,retryAt:new Date(Date.now()+delay)};
+    }
   }};
 }
 

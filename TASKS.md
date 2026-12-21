@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## BRANEF · CSAT, reentrada e tempo de resposta
+
+- [x] Reproduzir a pesquisa retida por um espelho de outro contato nas operações de envio e criação. Conferir origem, ciclo resolvido, assinatura do conteúdo e isolamento na seleção e sob bloqueio do canal. Manter as entregas incertas inalteradas.
+- [x] Validar em PostgreSQL descartável a nota no ciclo anterior, a próxima entrada em modo BOT, a reserva única no canal certo e a ausência de envio para vínculos conflitantes. Passaram os 32 testes em `chatwoot-native-csat.test.ts` e a verificação de tipos.
+- [x] Reduzir a espera do atendimento individual com uma verificação periódica da fila, sem reservar mensagens em lote. A simulação local percorreu 148 estados, 42 perguntas, 54 entradas inválidas e seis combinações válidas.
+- [ ] Conferir a revisão no GitHub, o estado dos dois processadores no Zero e a sequência de atendimento humano, solução, pesquisa e nova entrada no WhatsApp. A evidência de produção é separada da simulação.
+
 ## BRANEF · Validação local de 21/12/2026
 
 - [x] Integrar a base `13efbd2` das imagens API e Web do Zero. A revisão `f8c1572` estava em uma linha divergente. A integração preserva os 36 commits do servidor, inclusive as migrações 0099 a 0103. Passaram a verificação de tipos e 138 testes em 12 arquivos.

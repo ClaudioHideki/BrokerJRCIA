@@ -39,13 +39,15 @@ export interface MessagingWorkerOptions {
 export function createMessagingWorker(options: MessagingWorkerOptions) {
   const { repository, transact } = options;
   return {
-    async runOnce(organizationId: string): Promise<void> {
-      if(repository.recoverQrOutboundObservations)await transact(organizationId,tx=>repository.recoverQrOutboundObservations!(tx,organizationId));
-      await options.flows?.settleHandoffs(organizationId);
-      await options.automations?.settleResolved?.(organizationId);
-      // The same worker/tenant turn dispatches the explicit GROUP recipient.
-      // Its durable marker lives in the existing messaging outbox/QR ledger.
-      await options.groupAutomation?.dispatchOnce(organizationId);
+    async runOnce(organizationId: string, interactiveChannelId?:string): Promise<void> {
+      if (!interactiveChannelId) {
+        if(repository.recoverQrOutboundObservations)await transact(organizationId,tx=>repository.recoverQrOutboundObservations!(tx,organizationId));
+        await options.flows?.settleHandoffs(organizationId);
+        await options.automations?.settleResolved?.(organizationId);
+        // The same worker/tenant turn dispatches the explicit GROUP recipient.
+        // Its durable marker lives in the existing messaging outbox/QR ledger.
+        await options.groupAutomation?.dispatchOnce(organizationId);
+      }
       const botClaim = await transact(organizationId, (tx) =>
         repository.claimBotTurn(tx, {
           organizationId,
@@ -53,6 +55,7 @@ export function createMessagingWorker(options: MessagingWorkerOptions) {
           now: new Date(),
           leaseMs: 120_000,
           automationRuntimeEnabled:options.automationRuntimeEnabled??true,
+          ...(interactiveChannelId?{interactiveChannelId}:{}),
         }),
       );
       if (botClaim) {
@@ -144,6 +147,7 @@ export function createMessagingWorker(options: MessagingWorkerOptions) {
           now: new Date(),
           leaseMs: 120_000,
           limit: 1,
+          ...(interactiveChannelId?{interactiveChannelId}:{}),
         }),
       );
       for (const claim of claims) {

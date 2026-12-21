@@ -484,6 +484,7 @@ export interface MessagingRepository {
     transaction: TenantTransaction,
     input: {
       organizationId: string;
+      interactiveChannelId?: string;
       workerId: string;
       now: Date;
       leaseMs: number;
@@ -529,6 +530,7 @@ export interface MessagingRepository {
     transaction: TenantTransaction,
     input: {
       organizationId: string;
+      interactiveChannelId?: string;
       workerId: string;
       now: Date;
       leaseMs: number;
@@ -1281,6 +1283,8 @@ export function createPostgresMessagingRepository(): MessagingRepository {
                ON contact.organization_id = conversation.organization_id AND contact.id = conversation.contact_id
             WHERE outbox.organization_id = $1 AND outbox.lease_token IS NULL
               AND outbox.available_at <= $3 AND message.state = 'ACCEPTED'
+              ${input.interactiveChannelId?`AND message.channel_id=$6 AND message.source='AUTOMATION'
+                AND message.content->>'type'='TEXT' AND conversation.recipient_kind='INDIVIDUAL'`:''}
               AND EXISTS(SELECT 1 FROM messaging_channels channel WHERE channel.organization_id=message.organization_id
                 AND channel.id=message.channel_id AND channel.transport='BROKER_TRANSPORT')
               AND (message.content->>'type'<>'MEDIA' OR EXISTS(SELECT 1 FROM messaging_media asset WHERE asset.organization_id=message.organization_id AND asset.id=message.media_id AND asset.status IN ('READY','FAILED')))
@@ -1351,6 +1355,7 @@ export function createPostgresMessagingRepository(): MessagingRepository {
           input.now,
           input.leaseMs,
           input.limit,
+          ...(input.interactiveChannelId?[input.interactiveChannelId]:[]),
         ],
       );
       return result.rows.map(asClaim);
@@ -1749,6 +1754,10 @@ export function createPostgresMessagingRepository(): MessagingRepository {
                ON job_message.organization_id = job.organization_id AND job_message.id = job.message_id
             WHERE job.organization_id = $1 AND job.status = 'PENDING'
               AND job_message.created_at <= $3
+              ${input.interactiveChannelId?`AND job_message.channel_id=$7 AND job_message.source='CONTACT'
+                AND EXISTS(SELECT 1 FROM messaging_conversations live WHERE live.organization_id=job.organization_id
+                  AND live.id=job.conversation_id AND live.channel_id=$7 AND live.recipient_kind='INDIVIDUAL'
+                  AND live.mode='BOT' AND live.bot_origin_reference=$6)`:''}
               AND NOT EXISTS(SELECT 1 FROM qr_outbound_observations observation WHERE observation.organization_id=job.organization_id
                 AND observation.conversation_id=job.conversation_id AND observation.blocking)
               AND EXISTS (
@@ -1801,7 +1810,8 @@ export function createPostgresMessagingRepository(): MessagingRepository {
            CROSS JOIN LATERAL (
              SELECT bot_job.lease_token, 0::integer AS attempt_count
            ) outbox`,
-        [input.organizationId, input.workerId, input.now, input.leaseMs,input.automationRuntimeEnabled??true,AUTOMATION_ORIGIN],
+        [input.organizationId, input.workerId, input.now, input.leaseMs,input.automationRuntimeEnabled??true,AUTOMATION_ORIGIN,
+          ...(input.interactiveChannelId?[input.interactiveChannelId]:[])],
       );
       const row = first(result);
       return row ? asBotClaim(row) : null;
