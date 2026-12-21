@@ -3,10 +3,12 @@
 
 ## BRANEF · Espelhamento, aviso de fila e pesquisa única
 
+- [x] Conferir após a primeira publicação a passagem à equipe, uma pesquisa física, um novo ciclo sem nova pesquisa e a entrega das oito entradas do teste no JRC. O menu ainda levou 43,4 e 56 segundos.
+- [x] Reproduzir o custo de planejamento nas consultas repetidas de encerramento e autorização. Usar o plano local da pesquisa nas duas consultas da organização configurada e testar o isolamento da transação.
 - [x] Reproduzir duas saídas para dois convites distintos do JRC no mesmo ciclo físico. Reutilizar o envio original sob bloqueio do canal e preservar o vínculo da nota.
 - [x] Persistir o aviso público de encaminhamento antes da transferência para equipe com coleta válida. Manter a espera pelo envio e omitir os dados do cliente.
 - [x] Verificar a entrada, a execução da URA e o espelhamento recente entre as varreduras. Compartilhar a execução em andamento e preservar todas as barreiras de reserva.
-- [ ] Após a validação automatizada, medir a primeira resposta, o menu e as cópias no JRC. Conferir a fila, o encerramento, a quantidade de convites recebidos e a reentrada no contato de homologação. Registrar as evidências de operação fora do repositório.
+- [ ] Repetir a medição após o ajuste de planejamento. Manter os registros de operação e os identificadores do contato de homologação fora do repositório.
 
 ## BRANEF · CSAT, reentrada e tempo de resposta
 

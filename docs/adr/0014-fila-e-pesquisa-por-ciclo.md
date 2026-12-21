@@ -12,6 +12,10 @@ Usar o vínculo configurado de organização, canal, integração, conta e caixa
 
 Quando só há espelhos vencidos, evitar planejar as provas exclusivas das respostas. Confirmar a ausência de respostas pendentes nas duas seleções. Conservar as provas exigidas para espelhos e confirmações de mensagens humanas, a ordem e as barreiras para entregas incertas.
 
+Na primeira publicação, a espera entre perguntas continuou alta. A cada entrada o Broker confere o encerramento do ciclo anterior e a existência de envios humanos pendentes. Em PostgreSQL local com um contato sintético, a consulta de ciclo individual, a varredura de ciclos e a consulta de envio anterior levaram de 71 a 209 ms com a configuração padrão. Com a compilação JIT desativada e a ordem declarada de junções preservada, as três consultas levaram de 5 a 8 ms. A amostra local serve para orientar o ajuste. O tempo de entrega precisa ser verificado no canal.
+
+Reutilizar a configuração da prova de pesquisa antes dessas duas verificações, na organização configurada. A configuração vale até o fim da transação. Manter as condições SQL, as verificações sob bloqueio e o isolamento das demais organizações.
+
 No atendimento individual com coleta válida e destino de equipe da versão 1, gravar uma mensagem de encaminhamento antes da transferência. Usar a mesma transação e fila ordenada. O texto não inclui dados pessoais, posição, prazo ou confirmação de atribuição. A transferência continua aguardando a entrega dos textos anteriores.
 
 Para convites de pesquisa no chat, validar a origem e a autorização antes de verificar o envio já registrado sob bloqueio do canal. Conferir conversas local e remota, ciclo, destino e revisões. Reutilizar a mensagem anterior e manter o primeiro vínculo que receberá a nota. Uma nova conversa física pode receber outra pesquisa. Preservar o tratamento das pesquisas por link.

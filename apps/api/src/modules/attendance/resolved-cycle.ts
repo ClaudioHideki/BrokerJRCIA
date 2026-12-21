@@ -1,5 +1,6 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
 import {lockAttendanceChannel} from './repository.js';
+import {configureNativeCsatPlan} from '../integrations/chatwoot-native-csat-proof.js';
 import {SUPERSEDED_PHYSICAL_CYCLE_PREFIX} from './conversation-cycle-fence.js';
 
 // Closing a physical cycle never resumes it, sends text, changes a JRC assignee,
@@ -64,6 +65,8 @@ const eligible=`SELECT m.id,m.channel_id,co.integration_id,co.remote_conversatio
 type Cycle={id:string;channel_id:string;integration_id:string;remote_conversation_id:string;
  account_id:string;inbox_id:string;contact_id:string;observation_id:string;remote_updated_at:number;credential_revision:number;origin:string};
 export async function readResolvedCycleCandidates(tx:TenantTransaction,org:string,conversationId?:string,reviewInterrupted=false,lock=false,recoveryVersion?:number):Promise<Cycle[]>{
+ // Both the initial scan and the locked recheck use the same scoped plan.
+ await configureNativeCsatPlan(tx,org);
  return (await tx.query<Cycle>(`${eligible} ORDER BY m.channel_id,m.id LIMIT 25${lock?' FOR UPDATE OF m,co':''}`,[org,conversationId??null,reviewInterrupted,recoveryVersion??null])).rows;
 }
 export async function settleResolvedPhysicalCycles(tx:TenantTransaction,org:string,conversationId?:string,recoveryVersion?:number):Promise<number>{

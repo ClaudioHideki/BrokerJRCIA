@@ -7,6 +7,7 @@ import {createChatwootWorker} from '../../src/modules/integrations/chatwoot-work
 import {probeRequiredRuntimeSchema} from '../../src/db/runtime-schema.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {hasHistoricalHumanSend} from '../../src/modules/attendance/conversation-cycle-fence.js';
+import {readResolvedCycleCandidates} from '../../src/modules/attendance/resolved-cycle.js';
 import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {chatwootEnvironment} from '../../src/modules/integrations/chatwoot-service.js';
@@ -74,6 +75,26 @@ describe('native CSAT durable transport without attendance control',()=>{
       expect(await check(102,103)).toBe(false);
       vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,10].join('/'));
       expect(await check(95,96)).toBe(false);
+    }finally{vi.unstubAllEnvs();}
+  });
+  it('bounds both cycle proofs only for the configured tenant and only in the current transaction',async()=>{
+    const t=await fixture();
+    const query="select current_setting('join_collapse_limit') as joins,current_setting('from_collapse_limit') as subqueries,current_setting('jit') as jit";
+    const settings=()=>db.transact(t.org,async tx=>(await tx.query(query)).rows[0]);
+    const before=await settings();
+    try{
+      for(const scoped of [false,true]){
+        vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[scoped?t.org:randomUUID(),t.channel,t.integration,7,9].join('/'));
+        for(const proof of ['resolved','human']){
+          await db.transact(t.org,async tx=>{
+            expect((await tx.query(query)).rows[0]).toEqual(before);
+            if(proof==='resolved')expect(await readResolvedCycleCandidates(tx,t.org,t.conversation)).toEqual([]);
+            else expect(await hasHistoricalHumanSend(tx,t.org,t.conversation)).toBe(false);
+            expect((await tx.query(query)).rows[0]).toEqual(scoped?{joins:'1',subqueries:'1',jit:'off'}:before);
+          });
+          expect(await settings()).toEqual(before);
+        }
+      }
     }finally{vi.unstubAllEnvs();}
   });
   it('bounds the native survey join search in its own transaction only',async()=>{

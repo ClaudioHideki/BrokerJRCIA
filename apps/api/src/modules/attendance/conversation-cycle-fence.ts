@@ -1,5 +1,5 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
-import {nativeCsatProofJoinsSql,nativeCsatProofPredicateSql} from '../integrations/chatwoot-native-csat-proof.js';
+import {configureNativeCsatPlan,nativeCsatProofJoinsSql,nativeCsatProofPredicateSql} from '../integrations/chatwoot-native-csat-proof.js';
 
 export const SUPERSEDED_PHYSICAL_CYCLE_PREFIX='chatwoot-cycle:';
 export async function isSupersededPhysicalCycle(tx:TenantTransaction,org:string,conversation:string):Promise<boolean>{
@@ -15,6 +15,9 @@ export async function currentPhysicalCycle(tx:TenantTransaction,org:string,conve
     AND current.remote_conversation_key IS NULL AND current.id<>old.id`,[org,conversation])).rows[0];
 }
 export async function hasHistoricalHumanSend(tx:TenantTransaction,org:string,conversation:string):Promise<boolean>{
+ // Authority is checked repeatedly during the same turn. Keep the CSAT proof
+ // in its declared order even when it is nested inside this historical fence.
+ await configureNativeCsatPlan(tx,org);
  return Boolean((await tx.query(`SELECT 1 FROM messaging_conversations current JOIN messaging_conversations old
   ON old.organization_id=current.organization_id AND old.channel_id=current.channel_id AND old.contact_id=current.contact_id
   WHERE current.organization_id=$1 AND current.id=$2 AND current.remote_conversation_key IS NULL
