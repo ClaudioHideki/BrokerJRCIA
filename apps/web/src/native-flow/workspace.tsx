@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { welcomeFlow,oiaVisualReconstructionFlow, AutomationPublishedVersionV1Schema, type AutomationPublishedVersionV1, type AutomationDefinitionV1, type AutomationGraphV1 } from '@jrc/contracts';
 import type { ApiClient } from '../api/client.js';
+import {blankBot,prepareBotJson} from '../automations/bot-json.js';
 import { ImportReview, type ImportReport } from '../automations/ImportReview.js';
 import { AutomationAvailabilityNotice, type AutomationAvailability } from '../automations/AvailabilityNotice.js';
 import {getAutomation} from '../automations/api.js';
@@ -39,30 +40,41 @@ export function NativeWorkspace({ client, canEdit }: { client: ApiClient; canEdi
 type Preview = { name: string; graph: AutomationGraphV1; report: ImportReport };
 export function NativeNewFlow({ client, canEdit }: { client: ApiClient; canEdit: boolean }) {
   const navigate = useNavigate(), [name, setName] = useState(''), [preview, setPreview] = useState<Preview | null>(null);
-  const [template,setTemplate]=useState('WELCOME');
+  const [template,setTemplate]=useState('BLANK');
+  const [invalidFile,setInvalidFile]=useState(false);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), key = useRef(crypto.randomUUID());
   const controller = useRef(new AbortController()), mutation = useRef(false), generation = useRef(0);
-  useEffect(() => () => { generation.current++; controller.current.abort(); }, []);
+  useEffect(() => {
+    const active = new AbortController();
+    controller.current = active;
+    return () => { generation.current++; active.abort(); };
+  }, []);
+  function discardFile(){
+    setPreview(null);setName('');setError('');setInvalidFile(false);key.current=crypto.randomUUID();
+  }
   async function read(file: File) {
     if (!canEdit || mutation.current) return;
-    if (file.size > 2_097_152) { setError('O arquivo excede o limite de importação.'); return; }
+    setPreview(null);setInvalidFile(true);
+    if (file.size > 2_000_000) { setError('Selecione um JSON de até 2 MB.'); return; }
     const current = ++generation.current; mutation.current = true; setBusy(true); setError('');
     try {
-      const content = await file.text(); if (controller.current.signal.aborted) return;
+      const content = prepareBotJson(await file.text());
+      if (current!==generation.current||controller.current.signal.aborted) return;
+      if(new Blob([content]).size>2_000_000)throw new Error('O JSON preparado excede 2 MB.');
       const result = await client.request<Preview>('/v1/automation-imports/preview', { method: 'POST',
         signal: controller.current.signal, body: JSON.stringify({ source: 'AUTO', content }) });
-      if (current === generation.current) { setPreview(result); setName(result.name); key.current = crypto.randomUUID(); }
+      if (current === generation.current) { setInvalidFile(false); setPreview(result); setName(result.name); key.current = crypto.randomUUID(); }
     } catch (reason) { if (current === generation.current) setError(message(reason)); }
     finally { if (current === generation.current) { mutation.current = false; setBusy(false); } }
   }
   async function create() {
-    if (!canEdit || mutation.current || !name.trim()) return;
+    if (!canEdit || invalidFile || mutation.current || !name.trim()) return;
     const current = ++generation.current; mutation.current = true; setBusy(true); setError('');
     try {
       const item = await client.request<AutomationDefinitionV1>('/v1/automations', { method: 'POST',
         signal: controller.current.signal, headers: { 'Idempotency-Key': key.current },
-        body: JSON.stringify({ name, graph: preview?.graph ?? (template==='OIA_VISUAL_HML'?oiaVisualReconstructionFlow():welcomeFlow()) }) });
-      if (current === generation.current) navigate(`/automations/${item.id}/edit`, { state: preview ? { importReport: preview.report } : null });
+        body: JSON.stringify({ name, graph: preview?.graph ?? (template==='BLANK'?blankBot():template==='OIA_VISUAL_HML'?oiaVisualReconstructionFlow():welcomeFlow()) }) });
+      if (current === generation.current) navigate(`/automations/${item.id}/edit`, { state: preview ? { importReport: preview.report } : template==='BLANK'?{blankEditor:item.id}:null });
     } catch (reason) { if (current === generation.current) setError(message(reason)); }
     finally { if (current === generation.current) { mutation.current = false; setBusy(false); } }
   }
@@ -70,9 +82,12 @@ export function NativeNewFlow({ client, canEdit }: { client: ApiClient; canEdit:
     {error && <p role="alert">{error}</p>}<form onSubmit={event => { event.preventDefault(); void create(); }}>
       <label>Nome<input disabled={!canEdit || busy} required maxLength={160} value={name} onChange={event => { setName(event.target.value); key.current = crypto.randomUUID(); }} /></label>
       <label>Importar arquivo JSON<input type="file" accept="application/json,.json" disabled={!canEdit || busy} onChange={event => { const file = event.target.files?.[0]; if (file) void read(file); event.target.value = ''; }} /></label>
-      {!preview&&<label>Modelo inicial<select disabled={!canEdit||busy} value={template} onChange={event=>{setTemplate(event.target.value);key.current=crypto.randomUUID();}}><option value="WELCOME">Boas-vindas simples</option><option value="OIA_VISUAL_HML">OIA — RECONSTRUÇÃO VISUAL HML — PARIDADE PARCIAL</option></select></label>}
+      {!preview&&<label>Modelo inicial<select disabled={!canEdit||busy} value={template} onChange={event=>{setTemplate(event.target.value);key.current=crypto.randomUUID();}}><option value="BLANK">Do zero</option><option value="WELCOME">Boas-vindas simples</option><option value="OIA_VISUAL_HML">OIA — RECONSTRUÇÃO VISUAL HML — PARIDADE PARCIAL</option></select></label>}
       {!preview&&template==='OIA_VISUAL_HML'&&<p>Português e inglês, quatro departamentos e 26 caminhos. Horários e nomes iniciais são dados de teste: confirme o expediente e selecione os 13 destinos no catálogo da HML antes de publicar. Tentativas: 3; prazo de cada menu: 300 segundos. Paridade integral depende dos exports e configurações originais.</p>}
-      {preview && <ImportReview report={preview.report} />}<button disabled={!canEdit || busy || !name.trim()}>Criar rascunho e abrir editor</button>
+      {!preview&&template==='BLANK'&&<p>O rascunho começa só com o início. Em Blocos, escolha o que deseja configurar.</p>}
+      {preview && <ImportReview report={preview.report} graph={preview.graph}/>}
+      {(invalidFile||preview)&&!busy&&<button type="button" onClick={discardFile}>{preview?'Cancelar importação':'Descartar arquivo'}</button>}
+      <button disabled={!canEdit || invalidFile || busy || !name.trim()}>Criar rascunho e abrir editor</button>
     </form></section>;
 }
 export function NativeVersions({ client,organizationId,canEdit,scopeKey }: { client: ApiClient;organizationId:string;canEdit:boolean;scopeKey:string }) {

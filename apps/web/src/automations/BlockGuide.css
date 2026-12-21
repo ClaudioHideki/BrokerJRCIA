@@ -1,0 +1,32 @@
+.jrc-flow-book{width:min(890px,95vw);height:min(675px,91dvh);max-width:95vw;max-height:91dvh;background:white;color:#193658;border:1px solid #c6d9ef;padding:0;overflow:hidden;border-radius:16px;box-shadow:0 18px 90px #00174442;font:14px/1.5 system-ui,sans-serif}
+.jrc-flow-book::backdrop{background:#09234286}
+.jrc-flow-book header,.jrc-flow-book header>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.jrc-flow-book header{height:64px;border-bottom:1px solid #d9e4f3;padding:0 18px;font-weight:650}
+.jrc-flow-book header b{padding:7px 9px;background:#0751a0;color:#fff;border-radius:8px}
+.jrc-flow-book button,.jrc-flow-book input{font:inherit;cursor:pointer;color:#154780;border:0;background:none;border-radius:7px;padding:8px 10px}
+.jrc-flow-book button:hover,.jrc-flow-book button[aria-current=true]{background:#dfedff;color:#003e8e}
+.jrc-flow-book :focus-visible{outline:2px solid #376dc4;outline-offset:-2px}
+.guide-columns{display:grid;grid-template-columns:250px minmax(0,1fr);height:calc(100% - 65px)}
+.jrc-flow-book nav{min-height:0;display:flex;flex-direction:column;gap:12px;background:#f4f8fd;padding:14px}
+.jrc-flow-book nav>div,.jrc-flow-book article{overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.jrc-flow-book nav button{display:block;width:100%;text-align:left}
+.jrc-flow-book small{display:block;font-size:10.5px;color:#456587;font-weight:650;letter-spacing:.8px}
+.jrc-flow-book input{background:#fff;cursor:text;border:1px solid #a1b9d5;min-width:0}
+.jrc-flow-book article{padding:24px 30px}
+.jrc-flow-book h2{font-size:26px;margin:3px 0 8px}
+.jrc-flow-book h3{font-size:16px;margin:18px 0 8px}
+.jrc-flow-book li{margin-bottom:10px;padding-left:4px}
+.jrc-flow-book ol{padding-left:17px}
+.jrc-flow-book li::marker{font-weight:700;color:#135eb7}
+.jrc-flow-book aside,.jrc-flow-book pre{border-radius:10px;padding:15px;background:#edf5ff}
+.jrc-flow-book pre{background:#123965;color:#fff;white-space:pre-wrap;user-select:text}
+.jrc-flow-book aside p{margin:4px 0 0}
+.jrc-flow-book summary{color:#064e9e;cursor:pointer;margin:18px 0;font-weight:650}
+.guide-access{display:inline-block;font-size:12px;background:#eaf2ff;color:#114e9b;border-radius:5px;padding:3px 7px}
+.flows-builder .jrc-library .jrc-entry>.jrc-manual{padding:0;justify-content:center;cursor:help}
+@media(max-width:640px){
+ .guide-columns{grid-template-columns:1fr;grid-template-rows:min(145px,29dvh) minmax(0,1fr)}
+ .jrc-flow-book nav{padding:8px 12px;gap:6px}
+ .jrc-flow-book article{padding:16px}
+ .jrc-flow-book header{padding:0 10px;font-size:12px}
+}

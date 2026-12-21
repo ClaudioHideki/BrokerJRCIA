@@ -54,3 +54,37 @@ describe('ingestão Meta', () => {
     ]);
   });
 });
+
+it("routes a scoped nfm_reply once without writing its body to the conversation",async()=>{
+ const {createMetaFlowReceiver}=await import("../../src/modules/messaging/flow-replies.js")
+ const tx={} as TenantTransaction
+ const scope={organizationId:"tenant",channelId:"channel",sender:payload.entry[0]!.changes[0]!.value.messages[0]!.from}
+ const wait={...scope,waitId:"11111111-1111-4111-8111-111111111111",nodeId:"form",field:"setor",token:"synthetic_nonce",deadlineAt:2000}
+ let record:typeof wait|null=wait
+ const events:unknown[]=[]
+ const accepted=createMetaFlowReceiver({
+   lockCurrent:async(_,s)=>{expect(s).toEqual(scope);return record},
+   consumeOnce:async(_,result)=>{events.push(result);record=null},
+   now:()=>1000
+ })
+ const repository={async findChannel(){return {id:"channel",phoneNumberId:"phone",wabaId:"waba"}}} as unknown as MessagingRepository
+ const options={repository,bindings:{phone:{organizationId:"tenant",channelId:"channel"}},transact:async<T>(org:string,fn:(tx:TenantTransaction)=>Promise<T>)=>fn(tx)}
+ const ingest=createMetaIngestor({...options,flowReceiver:accepted})
+ const original=payload.entry[0]!.changes[0]!.value.messages[0]!
+ const envelope=(response_json:string)=>({object:payload.object,entry:[{id:"waba",changes:[{field:"messages",value:{metadata:{phone_number_id:"phone"},messages:[{...original,type:"interactive",interactive:{type:"nfm_reply",nfm_reply:{name:"flow",response_json}}}]}}]}]})
+ const valid=envelope(JSON.stringify({flow_token:wait.token,setor:"Vendas",other:"ignored"}))
+ await expect(createMetaIngestor(options)(valid)).rejects.toThrow("META_EVENT_UNSUPPORTED")
+ for(const wrong of ["{",JSON.stringify({flow_token:"other",setor:"Outro"})])await ingest(envelope(wrong))
+ for(const invalid of [{organizationId:"other"},{channelId:"other"},{sender:"other"},{deadlineAt:1000}]){
+  record={...wait,...invalid}
+  await ingest(valid)
+ }
+ expect(events).toEqual([])
+ record=wait
+ await ingest(valid)
+ await ingest(valid)
+ expect(events).toHaveLength(1)
+ expect(events[0]).toMatchObject({messageId:original.id,event:{type:"FLOW_REPLY",nodeId:"form",waitId:wait.waitId,fields:{setor:"Vendas"}}})
+ expect(JSON.stringify(events)).not.toContain(wait.token)
+ expect(JSON.stringify(events)).not.toContain("ignored")
+})

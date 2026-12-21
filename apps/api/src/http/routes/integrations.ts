@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { DatabaseError } from "pg";
 import {createHash} from 'node:crypto';
 import {OriginReceiptError,type OriginReceiptInput} from '../../modules/messaging/origin-receipt.js';
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -52,6 +53,7 @@ const qrIngressStatuses = new Map<string, number>([
   ['GROUP_INGRESS_CUSTODY_CHANGED', 409],
   ['HISTORY_SYNC_SCOPE_CHANGED', 409],
   ['EVOLUTION_ENGINE_DISABLED', 409],
+  ['QR_ADMISSION_BUSY', 503],
   ['QR_HISTORY_ACK_PENDING', 503],
   ['QR_IDENTITY_BACKLOG_FULL', 503],
   ['QR_HISTORY_CONTENT_UNSUPPORTED', 503],
@@ -64,6 +66,38 @@ const qrIngressStatuses = new Map<string, number>([
   ['GROUP_RUNTIME_UNAVAILABLE', 503],
   ['ORIGIN_RECEIPT_UNAVAILABLE', 503],
 ]);
+
+const qrDatabaseFailures = new Map([
+  ['57014', 'DB_QUERY_CANCELLED'],
+  ['55P03', 'DB_LOCK_UNAVAILABLE'],
+  ['40P01', 'DB_TRANSACTION_CONFLICT'],
+  ['40001', 'DB_TRANSACTION_CONFLICT'],
+  ['08000', 'DB_CONNECTION_FAILURE'],
+  ['08001', 'DB_CONNECTION_FAILURE'],
+  ['08003', 'DB_CONNECTION_FAILURE'],
+  ['08006', 'DB_CONNECTION_FAILURE'],
+  ['53300', 'DB_CONNECTION_LIMIT'],
+  ['57P03', 'DB_CONNECTION_FAILURE'],
+  ['57P01', 'DB_ADMIN_SHUTDOWN'],
+  ['57P02', 'DB_CRASH_SHUTDOWN'],
+  ['08007', 'DB_TRANSACTION_OUTCOME_UNKNOWN'],
+  ['25P03', 'DB_IDLE_TRANSACTION_TIMEOUT'],
+]);
+
+function qrIngressFailure(error: unknown): {failureCode: string; sqlState?: string} {
+  if (error instanceof DatabaseError && error.code) {
+    const failureCode = qrDatabaseFailures.get(error.code);
+    if (failureCode) return {failureCode, sqlState: error.code};
+  }
+  // pg-pool emits this exact Error without a code when an enqueued connect expires.
+  if (error instanceof Error && error.message === 'timeout exceeded when trying to connect') {
+    return {failureCode: 'DB_POOL_ACQUIRE_TIMEOUT'};
+  }
+  if (error instanceof Error && error.message === 'Connection terminated due to connection timeout') {
+    return {failureCode: 'DB_CONNECT_TIMEOUT'};
+  }
+  return {failureCode: 'UNCLASSIFIED'};
+}
 
 export async function registerIntegrationRoutes(
   app: FastifyInstance,
@@ -115,7 +149,7 @@ export async function registerIntegrationRoutes(
       const channel = params.safeParse(request.params);
       request.log.warn({
         channelId: channel.success ? channel.data.id : undefined,
-        failureCode: qrStatus !== undefined ? reason : 'UNCLASSIFIED',
+        ...(qrStatus !== undefined ? {failureCode: reason} : qrIngressFailure(error)),
         statusCode: status,
         elapsedMs: reply.elapsedTime,
       }, 'QR webhook refused');
@@ -406,6 +440,10 @@ export async function registerIntegrationRoutes(
     },
   );
   if (options.qr) await app.register(async scope=>{
+    // This map belongs only to this route instance. No completed receipt,
+    // bearer or payload is cached. Different bytes must reach the SQL fence.
+    type Admission = ReturnType<ReturnType<typeof createQrMessagingService>['ingest']>;
+    const inFlight = new Map<string,Admission>();
     // Isolated parser keeps exact bytes for the opt-in receipt hash without changing other APIs.
     scope.addContentTypeParser('application/json',{parseAs:'buffer',bodyLimit:1_048_576},(_request,body,done)=>done(null,body));
     scope.withTypeProvider<ZodTypeProvider>().post(
@@ -431,18 +469,23 @@ export async function registerIntegrationRoutes(
             ||createHash('sha256').update(request.body).digest('hex')!==digest)throw new OriginReceiptError('ORIGIN_RECEIPT_INVALID',400);
           metadata={sourceEventId:eventId,contentSha256:digest};
         }
-        const receipt=await options.qr!.ingest(
-          request.params.id,
-          typeof request.headers.authorization === "string"
-            ? request.headers.authorization
-            : undefined,
-          payload,
-          metadata,
-        );
+        const authorization=typeof request.headers.authorization==='string'?request.headers.authorization:undefined;
+        const key=metadata&&authorization ? createHash('sha256')
+          .update(JSON.stringify([request.params.id,metadata.sourceEventId,metadata.contentSha256,authorization]))
+          .digest('hex') : undefined;
+        const pending=key?inFlight.get(key):undefined;
+        const admission=pending??options.qr!.ingest(request.params.id,authorization,payload,metadata);
+        if(key&&!pending)inFlight.set(key,admission);
+        let receipt:Awaited<Admission>;
+        try {
+          receipt=await admission;
+        } finally {
+          if(key&&!pending)inFlight.delete(key);
+        }
         if(metadata){
           if(!receipt||receipt.sourceEventId!==metadata.sourceEventId||receipt.durablyAccepted!==true)
             throw new OriginReceiptError('ORIGIN_RECEIPT_UNAVAILABLE',503);
-          return reply.code(200).send(receipt);
+          return reply.code(200).send(pending?{...receipt,status:'duplicate'}:receipt);
         }
         return reply.code(200).send({ status: "accepted" });
       },

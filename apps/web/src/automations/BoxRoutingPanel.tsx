@@ -6,6 +6,7 @@ import {ApiClientError} from '../api/client.js';
 import {listChannels,getChannelAutomation} from '../channels/api.js';
 import {getBoxRouting,saveBoxRouting} from './box-routing-api.js';
 import {createAutomation} from './api.js';
+import {checkBoxRouting} from './check-box-routing.js';
 
 const messages:Record<string,string>={FLOW_BOX_PROFILE_CHANGED:'A configuração foi alterada por outro administrador. Atualize antes de tentar novamente.',
  FLOW_BOX_SCHEMA_PENDING:'A atualização do Flow ainda não foi concluída neste servidor. Solicite a implantação da release compatível.',
@@ -16,20 +17,20 @@ const messages:Record<string,string>={FLOW_BOX_PROFILE_CHANGED:'A configuração
  ATTENDANCE_DISABLE_INBOX_GREETING:'Desative a saudação automática desta caixa no JRC para evitar mensagens duplicadas.',
  ATTENDANCE_DISABLE_INBOX_AUTO_ASSIGNMENT:'Desative a atribuição automática desta caixa no JRC antes de ativar o Flow.'};
 const errorText=(e:unknown)=>e instanceof Error?(messages[e.message]??(e instanceof ApiClientError?e.message:'Não foi possível concluir. Atualize a configuração.')):'Não foi possível concluir.';
-type Props={client:ApiClient;organizationId:string;items:AutomationDefinitionV1[];editable:boolean;initialChannel?:string};
+type Props={client:ApiClient;organizationId:string;items:AutomationDefinitionV1[];editable:boolean;initialChannel?:string;initialBot?:string|undefined};
 type Binding=Awaited<ReturnType<typeof getChannelAutomation>>;
 const configFor=(catalog:BoxRoutingCatalog):BoxRoutingConfig=>catalog.profile?.config??{schemaVersion:1,routes:catalog.routes.map(r=>({routeKey:r.routeKey,teamId:0,mode:r.mode,membership:'ALL',agentIds:[]}))};
-export function BoxRoutingPanel({client,organizationId,items,editable,initialChannel}:Props){
+export function BoxRoutingPanel({client,organizationId,items,editable,initialChannel,initialBot}:Props){
  const [channels,setChannels]=useState<ChannelV1[]>([]),[cursor,setCursor]=useState<string|null>(null),[channelId,setChannelId]=useState(initialChannel??''),[automationId,setAutomationId]=useState('');
  const [data,setData]=useState<BoxRoutingCatalog|null>(null),[config,setConfig]=useState<BoxRoutingConfig|null>(null),[binding,setBinding]=useState<Binding|null>(null);
  const [savedRevision,setSavedRevision]=useState(0),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const generation=useRef(0),tenantGeneration=useRef(0),active=useRef(false),conversionKey=useRef<string|null>(null);
  const selected=channels.find(c=>c.id===channelId),channel=selected?.messagingChannelId??channelId,item=items.find(i=>i.id===automationId),version=item?.activeVersion??0;
  useEffect(()=>{
-  const current=++tenantGeneration.current;setChannels([]);setCursor(null);setData(null);setConfig(null);setBinding(null);setError('');setNotice('');setAutomationId('');setChannelId(initialChannel??'');setBusy(false);active.current=false;
+  const current=++tenantGeneration.current;setChannels([]);setCursor(null);setData(null);setConfig(null);setBinding(null);setError('');setNotice('');setAutomationId(initialBot??'');setChannelId(initialChannel??'');setBusy(false);active.current=false;
   if(editable)void listChannels(client,false,{pageSize:100}).then(page=>{if(current===tenantGeneration.current){setChannels(page.data.filter(c=>c.organizationId===organizationId));setCursor(page.nextCursor??null);}}).catch(e=>{if(current===tenantGeneration.current)setError(errorText(e));});
   return()=>{tenantGeneration.current++;};
- },[client,organizationId,editable,initialChannel]);
+ },[client,organizationId,editable,initialChannel,initialBot]);
  useEffect(()=>{
   const current=++generation.current;setData(null);setConfig(null);setBinding(null);setSavedRevision(0);setDirty(false);setError('');setNotice('');conversionKey.current=null;
   if(!editable||!version||!channel||!selected?.destination)return;
@@ -43,22 +44,7 @@ export function BoxRoutingPanel({client,organizationId,items,editable,initialCha
   try{const [catalog,owner]=await Promise.all([getBoxRouting(client,organizationId,automationId,version,channel),getChannelAutomation(client,channelId)]);
    if(current===generation.current){setData(catalog);setBinding(owner);setSavedRevision(catalog.profile?.revision??0);setConfig(configFor(catalog));setDirty(false);}}
   catch(e){if(current===generation.current)setError(errorText(e));}finally{if(current===generation.current)setBusy(false);}}
- const candidates=(route:BoxRoutingConfig['routes'][number])=>{
-  const members=data?.teamMembers.find(t=>t.teamId===route.teamId)?.agents??[];
-  return route.membership==='ALL'?[...members].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')||a.id-b.id):route.agentIds.flatMap(id=>{const a=members.find(a=>a.id===id);return a?[a]:[];});
- };
- const pending:string[]=[];
- if(data){
-  if(data.catalog.inboxPolicy.greetingEnabled!==false)pending.push('Confira e desative a saudação automática desta caixa no JRC.');
-  if(data.catalog.inboxPolicy.autoAssignmentEnabled!==false)pending.push('Confira e desative a atribuição automática desta caixa no JRC.');
-  if(data.catalog.capabilities.agentBot!=='SUPPORTED'||data.catalog.remoteBot!==null&&data.catalog.remoteBot.id!==data.catalog.brokerBotId)pending.push('Confira e remova o AgentBot concorrente desta caixa no JRC.');
-  for(const route of config?.routes??[]){const label=data.routes.find(r=>r.routeKey===route.routeKey)?.labels.pt??route.routeKey,agents=candidates(route);
-   if(!data.catalog.teams.some(t=>t.id===route.teamId))pending.push(`${label}: selecione um time.`);
-   if(route.mode==='AGENT'&&(!agents.length||agents.length>9))pending.push(`${label}: selecione de um a nove atendentes do time e da caixa.`);
-   if(route.mode==='AGENT'&&route.membership==='SELECTED'&&agents.length!==route.agentIds.length)pending.push(`${label}: um atendente selecionado não está mais disponível.`);
-   if(new Set(agents.map(a=>a.name.trim().toLocaleLowerCase('pt-BR'))).size!==agents.length)pending.push(`${label}: existem nomes iguais. Ajuste os nomes no JRC para evitar ambiguidade.`);
-  }
- }
+ const {candidates,pending}=checkBoxRouting(data,config);
  function change(index:number,patch:Partial<BoxRoutingConfig['routes'][number]>){setConfig(previous=>previous?{...previous,routes:previous.routes.map((r,i)=>i===index?{...r,...patch}:r)}:null);setDirty(true);setNotice('');}
  async function selectTeam(index:number,teamId:number){
   change(index,{teamId,agentIds:[]});

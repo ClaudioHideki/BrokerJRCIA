@@ -1,11 +1,12 @@
 import { AttendanceError } from '../../modules/attendance/types.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { AutomationExecutionQuerySchema,AUTOMATION_NODE_CATALOG_V1, AutomationGraphV1Schema, IdempotencyHeadersSchema, ActionResourceWriteSchema,
+import { LigoOriginSchema, AutomationExecutionQuerySchema,AUTOMATION_NODE_CATALOG_V1, AutomationGraphV1Schema, IdempotencyHeadersSchema, ActionResourceWriteSchema,
   ActionCatalogPageSchema, AutomationResourceChannelsSchema, AutomationMediaAssetSchema, nodeDiagnosticsToStrings, type NodeDiagnostic } from '@jrc/contracts';
 import { MediaError, SUPPORTED_UPLOAD_MIME_TYPES } from '@jrc/providers';
 import {tenantOperationalProblem} from '../../modules/tenancy/operational-limits.js';
 import { z } from 'zod';
+import {GroupedInputSchema} from '../../modules/automations/grouped-flow.js';
 import { SimulationInputSchema } from '../../modules/automations/simulation.js';
 import type { Role } from '../plugins/authorization.js';
 import { authenticateRequest, type AuthenticationOptions } from '../plugins/authentication.js';
@@ -19,7 +20,7 @@ export interface AutomationRouteOptions extends AuthenticationOptions {
   resolveCurrentRole(userId:string,organizationId:string):Promise<Role|null>;
 }
 const empty=z.strictObject({}),params=z.strictObject({id:z.uuid()}),bindingParams=z.strictObject({id:z.uuid(),bindingId:z.uuid()});
-const draft=z.strictObject({name:z.string().trim().min(1).max(120),graph:AutomationGraphV1Schema});
+const draft=z.strictObject({description:z.string().trim().max(150).optional(),name:z.string().trim().min(1).max(120),graph:AutomationGraphV1Schema});
 const problem=(reply:FastifyReply,request:FastifyRequest,status:number,code:string,details:NodeDiagnostic[]=[])=>reply.code(status).type('application/problem+json').send({type:'about:blank',title:code,status,code,details,diagnostics:details,legacyErrors:nodeDiagnosticsToStrings(details),requestId:request.id});
 export async function registerAutomationRoutes(app:FastifyInstance,options:AutomationRouteOptions){
   app.decorateRequest('authentication',null);app.addHook('onRequest',async(_request,reply)=>{reply.header('Cache-Control','no-store');});
@@ -56,7 +57,8 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   });
   api.get('/v1/automations/status',{preHandler:read,schema:{querystring:empty}},async request=>options.service.status(org(request),(await options.resolveCurrentRole(request.authentication!.actorId!,org(request)))??'VIEWER'));
   api.get('/v1/automation-nodes',{preHandler:read,schema:{querystring:empty}},()=>({schemaVersion:1,data:AUTOMATION_NODE_CATALOG_V1}));
-  api.get('/v1/automations',{preHandler:read,schema:{querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().min(1).max(256).optional()})}},request=>options.service.list(org(request),{
+  api.get('/v1/automations',{preHandler:read,schema:{querystring:z.strictObject({q:z.string().trim().max(120).optional(),status:z.enum(['DRAFT','PUBLISHED','ARCHIVED']).optional(),pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().min(1).max(256).optional()})}},request=>options.service.list(org(request),{
+    ...(request.query.q?{q:request.query.q}:{}),...(request.query.status?{status:request.query.status}:{}),
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),
     ...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
   }));
@@ -66,7 +68,11 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
    api.post('/v1/automations/migrations/legacy/:id/cutover',{preHandler:write,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:empty}},request=>migration.cutover(org(request),request.params.id,request.authentication!.actorId!));
    api.post('/v1/automations/migrations/legacy/:id/rollback',{preHandler:write,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:empty}},request=>migration.rollback(org(request),request.params.id,request.authentication!.actorId!));
   }
-  api.post('/v1/automations',{preHandler:write,schema:{headers:IdempotencyHeadersSchema,querystring:empty,body:draft}},async(request,reply)=>reply.code(201).send(await options.service.create(org(request),request.body,request.headers['idempotency-key'])));
+  api.get('/v1/automations/ligo/history',{preHandler:write,schema:{querystring:empty}},r=>options.service.ligoHistory(org(r)));
+  api.post('/v1/automations/ligo/import',{preHandler:write,bodyLimit:2000000,schema:{querystring:empty,body:z.strictObject({
+    items:z.array(draft.extend({ligo:LigoOriginSchema})).min(1).max(100)
+  })}},r=>options.service.importLigo(org(r),r.body.items));
+  api.post('/v1/automations',{preHandler:write,schema:{headers:IdempotencyHeadersSchema,querystring:empty,body:draft.extend({ligo:LigoOriginSchema.optional()})}},async(request,reply)=>reply.code(201).send(await options.service.create(org(request),request.body,request.headers['idempotency-key'])));
   api.get('/v1/automations/:id',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.get(org(request),request.params.id));
   api.get('/v1/automations/:id/ai-credentials',{preHandler:read,schema:{params,querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()})}},request=>options.service.aiCredentialCatalog(org(request),request.params.id,{
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
@@ -79,6 +85,7 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   }));
   api.put('/v1/automations/:id',{preHandler:write,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},request=>options.service.save(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/validate',{preHandler:read,schema:{params,querystring:empty,body:empty}},request=>options.service.validate(org(request),request.params.id));
+  api.post('/v1/automations/:id/grouped-preview',{preHandler:read,bodyLimit:65536,schema:{params,querystring:empty,body:GroupedInputSchema}},request=>options.service.previewGrouped(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/simulate',{preHandler:write,schema:{params,querystring:empty,body:SimulationInputSchema}},request=>options.service.simulate(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/publish',{preHandler:write,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>options.service.publish(org(request),request.params.id,request.body.revision));
   api.post('/v1/automations/:id/archive',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({archived:z.boolean()})}},request=>options.service.setArchived(org(request),request.params.id,request.body.archived,request.authentication!.actorId!));

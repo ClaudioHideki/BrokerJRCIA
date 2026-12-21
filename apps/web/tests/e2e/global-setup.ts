@@ -17,6 +17,7 @@ import {
 import { initializePasswordVerifier } from '@jrc/security';
 
 import {createAutomationPackageService} from '../../../api/src/modules/automation-integrations/package-service.js';
+import {createMetaOnboardingService} from '../../../api/src/modules/meta-onboarding/service.js';
 import {createGuidedSetupService} from '../../../api/src/modules/guided-setup/service.js';
 import {createNativeSetupReader} from '../../../api/src/modules/guided-setup/native-reader.js';
 import {createChannelFacade} from '../../../api/src/modules/channels/facade.js';
@@ -312,6 +313,7 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
     const guidedPackages=createAutomationPackageService({transact,automations:guidedAutomations});
     app = buildApp({
       automationPackages:{...routeAuth,service:guidedPackages},
+      metaOnboarding:{...routeAuth,service:createMetaOnboardingService({transact,environment:{}})},
       guidedSetup:{...routeAuth,service:createGuidedSetupService({transact,isEnabled:()=>true,resolveCurrentRole:routeAuth.resolveCurrentRole,ports:createNativeSetupReader({transact,channels:guidedChannels,automations:guidedAutomations,packages:guidedPackages})})},
       attendanceResume:{...routeAuth,service:resumeFixture.service},
       support:{...routeAuth,service:createSupportService({transact})},

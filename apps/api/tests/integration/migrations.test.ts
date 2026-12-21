@@ -508,6 +508,8 @@ describe('migrations PostgreSQL', () => {
       { policyname:'meta_connections_tenant',roles:['jrc_app'],cmd:'ALL' },
       { policyname:'meta_connections_lookup',roles:['jrc_migrator'],cmd:'SELECT' },
       { policyname:'meta_waba_owner_read',roles:['jrc_app'],cmd:'SELECT' },
+      { policyname:'meta_flow_tenant',roles:['jrc_app'],cmd:'ALL' },
+      { policyname:'meta_inboxes_tenant',roles:['jrc_app'],cmd:'ALL' },
       { policyname:'meta_management_tenant',roles:['jrc_app'],cmd:'ALL' },
       {policyname:'messaging_channels_ingress_resolution',roles:['jrc_migrator'],cmd:'SELECT'},
       {policyname:'chatwoot_ingress_resolution',roles:['jrc_migrator'],cmd:'SELECT'},
@@ -588,7 +590,8 @@ describe('migrations PostgreSQL', () => {
     const groupEventTables=['whatsapp_group_events','whatsapp_group_participation','whatsapp_group_participants','whatsapp_group_webhook_operations'];
     const groupRuntimeTables=["whatsapp_group_automation_controls","whatsapp_group_automation_sessions","whatsapp_group_transport_facts"];
     const flowDelegationTables=["flow_delegation_credentials","flow_delegation_sessions","flow_delegation_session_grants","automation_definition_scopes","flow_executor_cutovers","flow_member_grants","flow_executor_profiles"];
-    const tables = [...groupIngressTables,...groupRuntimeTables,...flowDelegationTables,...attendanceTables, ...centralTables, ...qrTables, ...groupTables,...groupEventTables, ...commercialTables, ...removalTables];
+    const metaTables = ['meta_inboxes', 'meta_flow_waits'];
+    const tables = [...metaTables,...groupIngressTables,...groupRuntimeTables,...flowDelegationTables,...attendanceTables, ...centralTables, ...qrTables, ...groupTables,...groupEventTables, ...commercialTables, ...removalTables];
     type ReviewedPolicy = { tablename: string; policyname: string; roles: string[]; cmd: string;
       permissive: string; qual: string | null; with_check: string | null };
     const connection = await database.pool.connect();
@@ -607,6 +610,9 @@ describe('migrations PostgreSQL', () => {
         qual: string | null = 'true', withCheck: string | null = 'true'): ReviewedPolicy =>
         ({ tablename, policyname, roles: [role], cmd, permissive: 'PERMISSIVE', qual, with_check: withCheck });
       const expected: ReviewedPolicy[] = [
+        policy('meta_inboxes', 'meta_inboxes_tenant', 'jrc_app', 'ALL', reference.qual, reference.with_check),
+        policy('meta_flow_waits', 'meta_flow_tenant', 'jrc_app', 'ALL', reference.qual, reference.with_check),
+        ...metaTables.map(table => policy(table, 'lifecycle_migrator', 'jrc_migrator')),
         ...groupRuntimeTables.flatMap(table=>[policy(table,'group_runtime_tenant','jrc_app','ALL',reference.qual,reference.with_check),policy(table,'lifecycle_migrator','jrc_migrator')]),
         ...flowDelegationTables.flatMap(table=>[policy(table,'tenant_scope','jrc_app','ALL',reference.qual,reference.with_check),policy(table,'lifecycle_migrator','jrc_migrator')]),
         ...attendanceTables.flatMap(table => [
@@ -661,13 +667,24 @@ describe('migrations PostgreSQL', () => {
       // Policies and SQL privileges are separate gates. A broad administrative
       // policy must not accidentally grant the tenant/authentication roles access.
       for (const table of tables) {
-        if (groupIngressTables.includes(table)) {
+        if (metaTables.includes(table)) {
+          // 0101 and 0103 permit updates to a single column, never the full row.
+          const columns = await connection.query(`
+            SELECT a.attname, acl.grantee::regrole::text AS grantee, acl.privilege_type, acl.is_grantable
+            FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) acl
+            WHERE a.attrelid=$1::regclass AND a.attnum>0 AND NOT a.attisdropped`, [`public.${table}`]);
+          expect(columns.rows, table).toEqual([{
+            attname: table === 'meta_inboxes' ? 'connection_id' : 'receipt_hash',
+            grantee: 'jrc_app', privilege_type: 'UPDATE', is_grantable: false,
+          }]);
+        }
+        if (groupIngressTables.includes(table) || metaTables.includes(table)) {
           const grants = await connection.query(`
             SELECT acl.grantee::regrole::text AS grantee, acl.privilege_type, acl.is_grantable
             FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
             WHERE c.oid=$1::regclass AND acl.grantee<>c.relowner
             ORDER BY acl.privilege_type`, [`public.${table}`]);
-          const privileges = table === 'whatsapp_group_ingress_exclusions' ? ['DELETE', 'INSERT', 'SELECT'] : ['INSERT', 'SELECT'];
+          const privileges = ['whatsapp_group_ingress_exclusions','meta_flow_waits'].includes(table) ? ['DELETE', 'INSERT', 'SELECT'] : ['INSERT', 'SELECT'];
           expect(grants.rows, table).toEqual(privileges.map(privilege_type => ({ grantee: 'jrc_app', privilege_type, is_grantable: false })));
           continue;
         }

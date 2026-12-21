@@ -129,9 +129,13 @@ it("loads inbox agents after the StrictMode mount cycle", async () => {
     account: { accountId: 1, status: "READY", hasCredential: true, lastError: null },
     connections: [{ id, channelId: id, name: "Comercial", inboxId: 31, status: "READY", webhookUrl: "https://broker.test/events", lastError: null }],
   } : path.endsWith("/agents") ? { data: [{ id: 5, name: "Atendente", email: "atendente@example.test", assigned: false }] } : { data: [] });
-  render(<StrictMode><ChatwootPanel request={request} canManage platform={false} /></StrictMode>);
+  // Flush both StrictMode effect passes before dispatching the manual lookup.
+  await act(async () => {
+    render(<StrictMode><ChatwootPanel request={request} canManage platform={false} /></StrictMode>);
+  });
   fireEvent.click(await screen.findByText("Atendentes desta caixa"));
   fireEvent.click(screen.getByRole("button", { name: "Consultar atendentes" }));
+  expect(request).toHaveBeenCalledWith('/connections/' + id + '/agents');
   expect(await screen.findByLabelText(/Atendente · atendente/)).toBeVisible();
 });
 it.each(['loaded', 'in-flight'])('discards %s agent choices when the same connection is remapped to another inbox', async phase => {
@@ -260,14 +264,14 @@ it('requires an explicit destination choice after refresh removes the selected i
   // one select is not a readiness barrier for an option in the other select.
   expect(screen.queryByRole('option', { name: 'Comercial · QR Code' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Conectar caixa' })).toBeDisabled();
-  releaseSources();
+  await act(async () => { releaseSources(); await initialSources; });
   await screen.findByRole('option', { name: 'Comercial · QR Code' });
   fireEvent.change(screen.getByLabelText('Conexão WhatsApp'), { target: { value: id } });
   expect(screen.getByLabelText('Conexão WhatsApp')).toHaveValue(id);
   fireEvent.change(screen.getByLabelText('Destino'), { target: { value: '31' } });
   fireEvent.change(screen.getByLabelText('Nome da caixa'), { target: { value: 'Nova caixa deliberada' } });
   inboxes = [];
-  fireEvent.click(screen.getByRole('button', { name: 'Atualizar integração' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Atualizar integração' })); });
   await waitFor(() => expect(screen.queryByRole('option', { name: 'Destino original · Caixa 31' })).not.toBeInTheDocument());
   expect(screen.getByRole('button', { name: 'Conectar caixa' })).toBeDisabled();
   expect(screen.getByLabelText('Destino')).toHaveValue('UNAVAILABLE');

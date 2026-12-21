@@ -8,3 +8,5 @@
 - Validação: PNG RGBA (color type 6), 260 × 175 px, proporção 1,4857:1 e pixels transparentes presentes.
 
 O arquivo é servido localmente. Não há hotlink para o site de origem.
+
+O ícone compacto `favicon-jrc.svg` foi desenhado para as abas do Broker com as iniciais em branco sobre o azul #115fb9. O PNG oficial permanece intacto no login, na navegação e como alternativa para dispositivos sem suporte ao ícone vetorial.

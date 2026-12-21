@@ -9,7 +9,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  if (status === 'authenticated') return <Navigate replace to="/channels" />;
+  if (status === 'authenticated') return <Navigate replace to="/dashboard" />;
   if (status === 'selecting') return <Navigate replace to="/selecionar-organizacao" />;
 
   async function submit(event: FormEvent) {
@@ -25,13 +25,9 @@ export function LoginPage() {
 
   return (
     <main className="auth-page">
-      <section className="auth-card" aria-labelledby="login-title">
+      <section className="auth-card tenant-login" aria-labelledby="login-title">
         <img src="/brand/logo-jrc-2024.png" alt="JRC PABX" width="131" height="88" />
-        <div>
-          <p className="eyebrow">JRC WhatsApp Broker</p>
-          <h1 id="login-title">Acesse sua console</h1>
-          <p>Gerencie conexões e credenciais da sua organização.</p>
-        </div>
+        <h1 id="login-title">Entrar no Broker</h1>
         {notice ? (
           <div className="notice notice--error" role="alert">
             {notice.message}
@@ -63,7 +59,6 @@ export function LoginPage() {
             {submitting ? 'Entrando…' : 'Entrar'}
           </button>
         </form>
-        <p>Este acesso é para usuários das empresas clientes.</p>
         <Link to="/jrc">Acessar administração JRC</Link>
       </section>
     </main>

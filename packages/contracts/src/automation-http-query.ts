@@ -12,7 +12,8 @@ function target(value:string,originOnly:boolean):boolean{
 }
 export const HttpAllowedOriginSchema=z.string().max(2048).refine(value=>target(value,true),'Informe apenas o origin HTTPS permitido, por exemplo https://api.empresa.com.');
 export const HttpCredentialPolicySchema=z.strictObject({allowedOrigins:z.array(HttpAllowedOriginSchema).min(1).max(20).refine(values=>new Set(values).size===values.length,'Os destinos devem ser únicos.')});
-export const HttpQueryNodeConfigSchema=z.strictObject({
+const getQuery=z.strictObject({
+ responseMode:z.enum(['full','body']).optional(),
  httpConfigVersion:z.literal(1),method:z.literal('GET'),
  url:z.string().max(2048).refine(value=>target(value,false),'Use uma URL HTTPS fixa, sem credenciais, query, fragmento ou template.'),
  credentialId:z.uuid(),credentialRevision:z.number().int().positive(),
@@ -20,6 +21,31 @@ export const HttpQueryNodeConfigSchema=z.strictObject({
  target:DataVariableKeySchema,timeoutMs:z.number().int().min(100).max(30000),
  maxResponseBytes:z.number().int().min(1024).max(HTTP_QUERY_MAX_RESPONSE_BYTES),retryAttempts:z.number().int().min(0).max(2),
 });
+function validJsonBody(value:string){
+ if(byteLength(value)>32768)return false;
+ try{
+  const root:unknown=JSON.parse(value);
+  const check=(item:unknown,depth:number):boolean=>depth<=16&&(
+   typeof item==='number'?Number.isFinite(item):
+   !item||typeof item!=='object'||Object.entries(item).every(([key,child])=>
+    !/^(?:__proto__|constructor|prototype|password|api[_-]?key|authorization|token|secret)$/i.test(key)&&!key.includes('{{')&&check(child,depth+1)));
+  return !!root&&typeof root==='object'&&!Array.isArray(root)&&check(root,0);
+ }catch{return false;}
+}
+const writeQuery=getQuery.extend({
+ forwardService:z.enum(['A','B']).optional(),contextVariable:DataVariableKeySchema.optional(),
+ requestProfile:z.enum(['RECENT','OPEN','BY_ORDER','DOCUMENT','FORWARD_CONTACT']).optional(),
+ httpConfigVersion:z.literal(2),method:z.enum(['POST','PUT','PATCH']),
+ retryAttempts:z.literal(0),
+ headers:z.strictObject({
+  'accept-language':z.string().regex(/^[a-zA-Z-]{2,35}$/).optional(),
+  'x-request-id':z.string().max(128).regex(/^[a-zA-Z0-9_.:{}-]+$/).optional(),
+ }),
+ bodyJson:z.string().max(32768).refine(validJsonBody,'Informe um objeto JSON de até 32 KiB, sem credenciais ou chaves dinâmicas.'),
+}).refine(v=>v.requestProfile==='FORWARD_CONTACT'?!!v.forwardService===!!v.contextVariable:
+ v.forwardService===undefined&&v.contextVariable===undefined,{path:['bodyJson'],message:'Verifique o modelo de encaminhamento.'})
+ .refine(v=>!v.requestProfile||v.method==='POST',{path:['method'],message:'O perfil de consulta exige POST.'});
+export const HttpQueryNodeConfigSchema=z.discriminatedUnion('httpConfigVersion',[getQuery,writeQuery]);
 export type HttpQueryNodeConfig=z.infer<typeof HttpQueryNodeConfigSchema>;
 export function compatibleHttpQuerySchema(legacy:z.ZodType):z.ZodType{
  return z.unknown().superRefine((value,context)=>{

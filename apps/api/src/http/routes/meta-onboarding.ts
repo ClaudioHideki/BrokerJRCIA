@@ -25,7 +25,9 @@ export async function registerMetaOnboardingRoutes(app:FastifyInstance,options:M
   if(role!=='OWNER'&&role!=='ADMIN') return reply.code(403).send({status:403,code:'FORBIDDEN'});
  });
  const api=app.withTypeProvider<ZodTypeProvider>();const empty=z.strictObject({});
- api.get('/v1/meta-onboarding',{schema:{querystring:empty}},request=>options.service.list(request.authentication!.organizationId));
+ api.post('/v1/meta-onboarding/inboxes',{schema:{querystring:empty,body:z.strictObject({names:z.array(z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/)).min(1).max(20)})}},request=>options.service.createInboxes(request.authentication!.organizationId,request.body.names));
+ api.put('/v1/meta-onboarding/inboxes/:id/connection',{schema:{querystring:empty,params:z.strictObject({id:z.uuid()}),body:z.strictObject({connectionId:z.uuid()})}},request=>options.service.bindInbox(request.authentication!.organizationId,request.params.id,request.body.connectionId));
+ api.get('/v1/meta-onboarding',{schema:{querystring:empty}},async request=>{const org=request.authentication!.organizationId;return {...await options.service.list(org),inboxes:await options.service.inboxes(org)}});
  api.post('/v1/meta-onboarding/start',{schema:{body:empty,querystring:empty}},request=>options.service.start(request.authentication!.organizationId,request.authentication!.actorId!));
  api.post('/v1/meta-onboarding/complete',{schema:{querystring:empty,body:z.strictObject({state:z.string().regex(/^[A-Za-z0-9_-]{43}$/),code:z.string().min(1).max(4096),wabaId:z.string().regex(/^\d{5,64}$/),phoneNumberId:z.string().regex(/^\d{5,64}$/)})}},request=>options.service.complete(request.authentication!.organizationId,request.authentication!.actorId!,request.body));
  api.post('/v1/meta-onboarding/:id/revoke',{schema:{body:empty,querystring:empty,params:z.strictObject({id:z.uuid()})}},request=>options.service.revoke(request.authentication!.organizationId,request.params.id));

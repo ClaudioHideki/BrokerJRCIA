@@ -1,0 +1,105 @@
+import {getNodeDefinition} from '@jrc/contracts';
+import {references} from './ligo-palette.js';
+
+export function normalizeBlockSearch(value: string) {
+  return value
+    .trim()
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLocaleLowerCase("pt-BR");
+}
+// Only offer empty native blocks. No copying settings or enabling integrations.
+export const native: Readonly<Record<string, string>> = {
+  "JRC-001": "message",
+  "JRC-002": "menu",
+  "JRC-004": "input",
+  "JRC-007": "delay",
+  "JRC-011": "media",
+  "JRC-012": "media",
+  "JRC-013": "media",
+  "JRC-014": "media",
+  "JRC-031": "redirect",
+  "JRC-035": "annotation",
+  "JRC-016": "ai-generate",
+  "JRC-027": "http",
+  "JRC-021": "handoff",
+  "JRC-028": "http",
+  "JRC-029": "variable",
+  "JRC-033": "subflow",
+  "JRC-034": "condition",
+};
+
+export type CatalogBlock = {type:string;label:string;description:string;category?:string;version?:number;availability?:string};
+export type LibraryBlock = {
+  id:string; name:string; category:string; type?:string|undefined;
+  hint:string; aliases:string; preview?:boolean;
+};
+
+const variants:Record<string,string> = {
+  ...native, 'JRC-010':'input',
+};
+const help:Record<string,string>={
+  'JRC-001':'Escreva a mensagem. Use {{variavel}} para incluir informações da conversa.',
+  'JRC-002':'Defina as opções e ligue uma saída para cada resposta.',
+  'JRC-004':'Defina a pergunta, o tipo de resposta e a variável. Use Adicionar pergunta para coletar mais campos.',
+  'JRC-006':'Requer pesquisa cadastrada. Para uma nota local, use Avaliação de 1 a 5 em Mais blocos JRC.',
+  'JRC-007':'Informe a duração em segundos e conecte a próxima ação.',
+  'JRC-010':'Receba um arquivo ou uma imagem e guarde a referência na conversa.',
+  'JRC-015':'Requer regras de intenção da empresa. Para gerar texto, use IA: gerar em Mais blocos JRC.',
+  'JRC-016':'Geração de texto pelo modelo configurado na empresa. Requer uma credencial compatível.',
+  'JRC-021':'Configure o destino do atendimento humano.',
+  'JRC-024':'Prévia no Playground. A publicação depende de homologação Meta.',
+  'JRC-027':'Configure o endereço HTTPS autorizado, o método e o tratamento da resposta.',
+  'JRC-028':'Escolha GET, POST, PUT ou PATCH. Configure os dados, a credencial e as saídas.',
+  'JRC-029':'Transforme dados e salve o resultado em uma variável com o editor de scripts do Flow.',
+  'JRC-031':'Selecione o destino pelo nome no painel. A ligação fica oculta no mapa.',
+  'JRC-035':'Escreva um lembrete visual. Ele não envia mensagens ao cliente.',
+  'JRC-033':'Selecione o subfluxo de destino e a versão publicada.',
+  'JRC-034':'Compare uma variável e ligue as saídas Sim e Não.',
+};
+const aliases:Record<string,string> = {
+  http:'webhook https', condition:'condição', variable:'variável variáveis', handoff:'atendente atendimento',
+  input:'pergunta resposta', message:'mensagem enviar texto', subflow:'subfluxo', switch:'decidir',
+};
+export function available(item:CatalogBlock) {
+  return (item.version??1)===1 && (!item.availability||item.availability==='AVAILABLE')
+    && getNodeDefinition(item.type,1)?.availability==='AVAILABLE';
+}
+
+export function libraryBlocks(catalog:readonly CatalogBlock[],canPreview:boolean):LibraryBlock[] {
+  const allowed=catalog.filter(available);
+  const rows:LibraryBlock[]=references.filter(r=>r[1]==='Chatbot').map(([id,,category,name])=>{
+    const preview=id==='JRC-024'&&canPreview;
+    const item=allowed.find(c=>c.type===variants[id]);
+    const type=preview?'whatsapp-flow':item?.type;
+    return {id,name,category,type,preview,
+      aliases:type?[aliases[type],getNodeDefinition(type,1)?.label,type].join(' '):'',
+      hint:type?(help[id]??(type==='media'?'Selecione uma caixa e o arquivo de mídia autorizado.':name)):
+        variants[id]?'Indisponível no catálogo atual.':help[id]??'Somente consulta. Este bloco ainda não tem execução no Flow.'};
+  });
+  // Only metadata from the Broker contract is used as a label. Never suggest an existing bot or node.
+  const represented=new Set(rows.map(r=>r.type));
+  for(const item of allowed){
+    if(represented.has(item.type)&&!['variable','media','ai-generate'].includes(item.type))continue;
+    const definition=getNodeDefinition(item.type,1)!;
+    rows.push({id:'native-'+item.type,name:definition.label,type:item.type,category:'MAIS BLOCOS JRC',
+      aliases:[item.type,aliases[item.type]].join(' '),hint:definition.description});
+    represented.add(item.type);
+  }
+  if(allowed.some(item=>item.type==='menu'))rows.push({
+    id:'native-rating',name:'Avaliação de 1 a 5',type:'menu',category:'MAIS BLOCOS JRC',
+    aliases:'nota pesquisa local',hint:'Menu de avaliação local. Configure os cinco destinos.',
+  });
+  return rows;
+}
+
+export const voiceBlocks:LibraryBlock[]=references.filter(item=>item[1]==='URA').map(([id,,category,name])=>({
+  id,category,name,aliases:'',hint:'Referência de voz. O fluxo de chatbot não recebe blocos de telefonia.',
+}));
+
+export function matchesBlock(block:LibraryBlock,term:string) {
+  if(block.id.startsWith('native-')&&term.length<3)return normalizeBlockSearch(block.name).startsWith(term);
+  const primary=[block.name,block.id,block.category];
+  if(term.length>=3)primary.push(block.aliases);
+  return normalizeBlockSearch(primary.join(' ')).includes(term);
+}

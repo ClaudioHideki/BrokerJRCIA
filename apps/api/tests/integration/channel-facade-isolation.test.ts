@@ -1,3 +1,6 @@
+import {createAutomationService,createEventRouter,createExecutionService,createOutboxDispatcher} from '../../src/modules/automations/service.js';
+import {welcomeFlow} from '@jrc/contracts';
+import {seedMetaConnection} from './helpers/meta-fixture.js';
 import { randomUUID } from 'node:crypto';
 
 import { Pool } from 'pg';
@@ -96,6 +99,66 @@ describe('isolamento PostgreSQL da fachada canônica de canais', () => {
     });
     return { channelId, automationId };
   }
+
+  it('binds the same bot to a QR and a META inbox, isolates pauses, versions, tenant and replacement',async()=>{
+    const org=tenantA.organizationId;
+    const opts={enabled:true,transact:<T>(tenant:string,work:Parameters<typeof withOrganizationTransaction<T>>[2])=>withOrganizationTransaction(appPool,tenant,work)};
+    const svc=createAutomationService(opts), router=createEventRouter(opts), engine=createExecutionService(opts);
+    const delivered:string[]=[];
+    const dispatch=createOutboxDispatcher(opts,{dispatch:async item=>{delivered.push(String(item.payload.text));return {kind:'SENT',remoteReference:item.id};}});
+    const graph=(text:string)=>{const g=welcomeFlow();g.nodes.find(n=>n.type==='message')!.data.text=text;return g};
+    const bot=await svc.create(org,{name:'Triagem',graph:graph('Versão 1')});
+    const qr=(await instances.createInstance(context(tenantA),{name:'Caixa QR',provider:'BAILEYS',providerAccountId:tenantA.accountId,idempotencyKey:'qa-qr'})).instance.id;
+    const meta=randomUUID(),qrId=randomUUID(),metaId=randomUUID(),pid=randomUUID(),contact=randomUUID(),cq=randomUUID(),cm=randomUUID();
+    await opts.transact(org,async tx=>{
+      await tx.query("update instances set status='CONNECTED' where id=$1 and organization_id=$2",[qr,org]);
+      await tx.query("insert into messaging_channels(id,organization_id,provider_account_id,provider,instance_id,credential_reference) values($1,$2,$3,'BAILEYS',$4,'qr-engine')",[qrId,org,tenantA.accountId,qr]);
+      await tx.query("insert into provider_accounts(id,organization_id,provider,name,credential_reference) values($1,$2,'META','Meta de testes','vault://test')",[pid,org]);
+      await tx.query("insert into messaging_channels(id,organization_id,provider_account_id,provider,phone_number_id,waba_id,credential_reference) values($1,$2,$3,'META',$4,$5,'vault://test')",[metaId,org,pid,BigInt('0x'+meta.replaceAll('-','')).toString(),BigInt('0x'+org.replaceAll('-','')).toString()]);
+      await tx.query("insert into messaging_contacts(id,organization_id,external_id) values($1,$2,'mesmo-contato-sintetico')",[contact,org]);
+      await tx.query("insert into messaging_conversations(id,organization_id,channel_id,contact_id,mode) values($1,$2,$3,$4,'BOT'),($5,$2,$6,$4,'BOT')",[cq,org,qrId,contact,cm,metaId]);
+    });
+    await seedMetaConnection(database.pool,{id:meta,org,channel:metaId});
+    const bind=(box:string,id:string,rev:number,version?:number)=>facade.bindAutomation(org,box,{automationId:id,expectedOwnerRevision:rev,...(version ? {version} : {})});
+    await expect(bind(qr,bot.id,0)).rejects.toMatchObject({code:'AUTOMATION_NOT_PUBLISHED'});
+    await svc.publish(org,bot.id,1);
+    expect((await facade.getAutomation(org,qr)).binding).toBeNull();
+    expect((await facade.getAutomation(org,meta)).binding).toBeNull();
+    const qr1=await bind(qr,bot.id,0,1), meta1=await bind(meta,bot.id,0,1);
+    expect(qr1.binding).toMatchObject({channelId:qrId,automationId:bot.id,version:1,status:'ACTIVE'});
+    expect(meta1.binding).toMatchObject({channelId:metaId,automationId:bot.id,version:1,status:'ACTIVE'});
+    expect((await svc.bindings(org,bot.id)).data.filter(b=>b.status==='ACTIVE')).toHaveLength(2);
+    await expect(facade.bindAutomation(tenantB.organizationId,meta,{automationId:bot.id,expectedOwnerRevision:0})).rejects.toMatchObject({code:'CHANNEL_NOT_FOUND'});
+    const receive=async(box:string,conversationId:string,version:number,expected:string)=>{
+      const event={channelId:box,conversationId,eventKey:randomUUID(),text:'Olá'};
+      const r=await router.route(org,event);
+      expect(r.execution).toMatchObject({channelId:box,version,automationId:bot.id});
+      expect(await router.route(org,event)).toEqual({duplicate:true,execution:null});
+      expect(await engine.runOnce(org)).toMatchObject({status:'COMPLETED'});
+      const prior=delivered.length;
+      expect((await dispatch.runOnce(org)).processed).toBe(true);
+      expect(delivered.slice(prior)).toEqual([expected]);
+    };
+    await receive(qrId,cq,1,'Versão 1');
+    await receive(metaId,cm,1,'Versão 1');
+    await svc.save(org,bot.id,{name:bot.name,revision:1,graph:graph('Versão 2')});
+    await svc.publish(org,bot.id,2);
+    for(const box of [qr,meta])expect((await facade.getAutomation(org,box)).binding?.version).toBe(1);
+    await svc.setBindingStatus(org,qr1.binding!.id,{status:'PAUSED',revision:qr1.binding!.revision,expectedOwnerRevision:qr1.ownerRevision},bot.id);
+    expect((await router.route(org,{channelId:qrId,conversationId:cq,eventKey:randomUUID(),text:'Oi'})).execution).toBeNull();
+    await receive(metaId,cm,1,'Versão 1');
+    const meta2=await bind(meta,bot.id,meta1.ownerRevision,2);
+    expect(meta2.binding?.version).toBe(2);
+    await receive(metaId,cm,2,'Versão 2');
+    expect((await facade.getAutomation(org,qr)).binding).toMatchObject({version:1,status:'PAUSED'});
+    const second=await svc.create(org,{name:'Outro',graph:graph('Outro bot')});
+    await svc.publish(org,second.id,1);
+    await expect(bind(meta,second.id,meta1.ownerRevision)).rejects.toMatchObject({code:'ATTENDANCE_OWNER_CHANGED'});
+    await bind(meta,second.id,meta2.ownerRevision);
+    expect((await facade.getAutomation(org,meta)).binding).toMatchObject({automationId:second.id,status:'ACTIVE'});
+    expect((await svc.bindings(org,bot.id)).data.filter(b=>b.channelId===metaId&&b.status!=='DISABLED')).toHaveLength(0);
+    expect(delivered).toEqual(['Versão 1','Versão 1','Versão 1','Versão 2']);
+  },60000);
 
   it('rejects an invalid stored published graph without changing the channel owner', async () => {
     const created = await instances.createInstance(context(tenantA), {

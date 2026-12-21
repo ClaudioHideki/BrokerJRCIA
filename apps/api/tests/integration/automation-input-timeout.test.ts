@@ -1,3 +1,4 @@
+import {idleReceptionFlow,type AutomationGraphV1} from '@jrc/contracts';
 import {randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -17,11 +18,11 @@ describe('persisted capture deadline and server admission',()=>{
  let lab:Awaited<ReturnType<typeof attendanceDatabase>>;
  beforeAll(async()=>{lab=await attendanceDatabase();},60000);
  afterAll(async()=>{await lab?.dispose();});
- async function setup(){
+ async function setup(fixture:AutomationGraphV1=graph){
   const tenant=await seedAttendanceTenant(lab.database,false);
   await lab.database.pool.query('insert into flow_features(organization_id,enabled) values($1,true)',[tenant.org]);
   const service=createAutomationService({transact:lab.transact,enabled:true});
-  const draft=await service.create(tenant.org,{name:'Input timeout fixture',graph});
+  const draft=await service.create(tenant.org,{name:'Input timeout fixture',graph:fixture});
   await service.publish(tenant.org,draft.id,draft.draft.revision);
   await service.bind(tenant.org,draft.id,{channelId:tenant.channel});
   await lab.database.pool.query("update messaging_conversations set mode='BOT' where organization_id=$1 and id=$2",[tenant.org,tenant.conversation]);
@@ -41,6 +42,33 @@ describe('persisted capture deadline and server admission',()=>{
   return deadline;
  }
  async function emitted(t:Fixture){return(await lab.database.pool.query('select payload->>\'text\' as text from automation_outbox where organization_id=$1 and execution_id=$2 order by ordinal',[t.org,t.executionId])).rows.map(row=>row.text);}
+ it('restarts the native idle template across workers, ignores replay and invalidates the old deadline on MENU',async()=>{
+  // Calendar boundaries have separate deterministic simulation tests.
+  const flow=idleReceptionFlow();
+  flow.nodes=flow.nodes.filter(n=>!['closed','hours'].includes(n.id));
+  flow.edges=flow.edges.filter(e=>!['start','hours','closed'].includes(e.source));
+  flow.edges.push(edge('start','ask0'));
+  const t=await setup(flow);
+  const first=await waiting(t);
+  expect(first.node_id).toBe('ask0');
+  await expire(t);
+  expect(await t.worker().releaseDueWaits(t.org)).toBe(1);
+  await t.worker().runOnce(t.org);
+  const reminder=await waiting(t);
+  expect(reminder.node_id).toBe('ask1');
+  expect(reminder.id).not.toBe(first.id);
+  const event=randomUUID();
+  await t.route(' MENU ',event);await t.worker().runOnce(t.org);
+  const restarted=await waiting(t);
+  expect(restarted.node_id).toBe('ask0');
+  expect(restarted.id).not.toBe(first.id);
+  expect((await t.route(' MENU ',event)).duplicate).toBe(true);
+  expect(await t.worker().releaseDueWaits(t.org)).toBe(0);
+  expect((await waiting(t)).id).toBe(restarted.id);
+  await t.route('SAIR');await t.worker().runOnce(t.org);
+  expect(await waiting(t)).toBeUndefined();
+  expect((await state(t)).status).toBe('COMPLETED');
+ });
  it('persists the current input wait identity and absolute deadline together',async()=>{
   const t=await setup(),saved=await state(t),row=await waiting(t);
   expect(row.id).toBe(saved.state.waiting.waitId);

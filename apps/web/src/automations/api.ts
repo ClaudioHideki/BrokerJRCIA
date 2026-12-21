@@ -12,8 +12,12 @@ export async function validateAutomation(client: ApiClient, id: string) {
 }
 export interface AutomationExecution {attendanceDiagnostic?:AttendanceDiagnostic;id:string;automationId:string;version:number;bindingId:string;channelId:string;conversationRef?:string|null;contactRef?:string|null;status:string;currentNodeId:string|null;correlationId:string;startedAt:string;updatedAt:string;completedAt:string|null;durationMs?:number;errorCode?:string|null;input?:unknown;state?:unknown;nodes?:Array<{id:string;nodeId:string;ordinal:number;attempt:number;durationMs:number|null;status:string;input:unknown;output:unknown;errorCode:string|null;startedAt:string;completedAt:string|null}>;outbox?:Array<{boundedAi?:boolean;aiUsage?:import('./AiEffectDetails.js').AiUsageInspection|null;id:string;nodeId:string;ordinal:number;kind:string;handoffDestination?:'LOCAL'|'CENTRAL'|null;status:string;attempts:number;remoteReference:string|null;lastError:string|null;createdAt:string;updatedAt:string}>}
 const parsed=<T>(schema:{safeParse(value:unknown):{success:true;data:T}|{success:false}},value:unknown,message:string):T=>{const result=schema.safeParse(value);if(!result.success)throw new ApiClientError(message,502);return result.data;};
-export async function listAutomationsPage(client:ApiClient,cursor?:string){
-  const value=await client.request<{data:unknown[];nextCursor?:string|null}>(`/v1/automations${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`);
+export async function listAutomationsPage(client:ApiClient,cursor?:string,filter?:{q:string;status:string}){
+  const query=new URLSearchParams();
+  if(cursor)query.set('cursor',cursor);
+  if(filter?.q.trim())query.set('q',filter.q.trim());
+  if(filter?.status)query.set('status',filter.status);
+  const value=await client.request<{data:unknown[];nextCursor?:string|null}>('/v1/automations'+(query.size?'?'+query:''));
   if(value.nextCursor!=null&&(typeof value.nextCursor!=='string'||!value.nextCursor))throw new ApiClientError('Página inválida retornada pelo serviço.',502);
   return {data:value.data.map(item=>parsed(AutomationDefinitionV1Schema,item,'Automação inválida retornada pelo serviço.')),nextCursor:value.nextCursor??null};
 }
@@ -25,8 +29,8 @@ export async function listAutomations(client:ApiClient){
   return all;
 }
 export async function getAutomation(client:ApiClient,id:string){return parsed(AutomationDefinitionV1Schema,await client.request<unknown>(`/v1/automations/${encodeURIComponent(id)}`),'Automação inválida retornada pelo serviço.');}
-export async function createAutomation(client:ApiClient,name:string,graph:AutomationGraphV1,idempotencyKey:string=crypto.randomUUID()){return parsed(AutomationDefinitionV1Schema,await client.request('/v1/automations',{method:'POST',headers:{'Idempotency-Key':idempotencyKey},body:JSON.stringify({name,graph})}),'Automação inválida retornada pelo serviço.');}
-export async function saveAutomation(client:ApiClient,value:AutomationDefinitionV1){return parsed(AutomationDefinitionV1Schema,await client.request(`/v1/automations/${value.id}`,{method:'PUT',body:JSON.stringify({name:value.name,graph:value.draft.graph,revision:value.draft.revision})}),'Automação inválida retornada pelo serviço.');}
+export async function createAutomation(client:ApiClient,name:string,graph:AutomationGraphV1,idempotencyKey:string=crypto.randomUUID(),ligo?:import('@jrc/contracts').LigoOrigin,description?:string){return parsed(AutomationDefinitionV1Schema,await client.request('/v1/automations',{method:'POST',headers:{'Idempotency-Key':idempotencyKey},body:JSON.stringify({name,graph,ligo,description})}),'Automação inválida retornada pelo serviço.');}
+export async function saveAutomation(client:ApiClient,value:AutomationDefinitionV1){return parsed(AutomationDefinitionV1Schema,await client.request(`/v1/automations/${value.id}`,{method:'PUT',body:JSON.stringify({name:value.name,description:value.description,graph:value.draft.graph,revision:value.draft.revision})}),'Automação inválida retornada pelo serviço.');}
 export async function listAutomationNodes(client:ApiClient){return (await client.request<{data:AutomationNodeCatalogItem[]}>('/v1/automation-nodes')).data;}
 export async function listVersions(client:ApiClient,id:string){const value=await client.request<{data:unknown[]}>(`/v1/automations/${id}/versions`);return value.data.map(item=>parsed(AutomationPublishedVersionV1Schema,item,'Versão inválida retornada pelo serviço.'));}
 export async function getSubflowCatalogPage(client:ApiClient,organizationId:string,rootAutomationId:string,cursor?:string,signal?:AbortSignal){

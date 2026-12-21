@@ -1,0 +1,192 @@
+{
+  "format": "jrc-broker-flows/1",
+  "flow": {
+    "name": "Visita · exemplo de data",
+    "graph": {
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "label": "Início",
+          "position": {
+            "x": 40,
+            "y": 280
+          },
+          "data": {}
+        },
+        {
+          "id": "date",
+          "type": "input",
+          "label": "Data da visita",
+          "position": {
+            "x": 350,
+            "y": 280
+          },
+          "data": {
+            "captureOrigin": "text",
+            "inputConfigVersion": 2,
+            "variable": "data",
+            "inputType": "date-br",
+            "text": "Qual a data da visita? Use DD/MM/AAAA.",
+            "errorMessage": "Essa data é inválida. Tente novamente.",
+            "timeoutSeconds": 90,
+            "maxAttempts": 2
+          }
+        },
+        {
+          "id": "go",
+          "type": "redirect",
+          "label": "Ir para conferência",
+          "position": {
+            "x": 680,
+            "y": 80
+          },
+          "data": {}
+        },
+        {
+          "id": "wait",
+          "type": "delay",
+          "label": "Conferência",
+          "position": {
+            "x": 990,
+            "y": 80
+          },
+          "data": {
+            "seconds": 8,
+            "timerMessagesV1": {
+              "enter": "Conferindo {{data}}.",
+              "waiting": "Só mais um instante.",
+              "finish": "Conferência concluída."
+            }
+          }
+        },
+        {
+          "id": "answer",
+          "type": "message",
+          "label": "Resultado",
+          "position": {
+            "x": 1300,
+            "y": 80
+          },
+          "data": {
+            "text": "Data informada para a visita: {{data}}."
+          }
+        },
+        {
+          "id": "end",
+          "type": "end",
+          "label": "Encerrar",
+          "position": {
+            "x": 1610,
+            "y": 80
+          },
+          "data": {}
+        },
+        {
+          "id": "error",
+          "type": "message",
+          "label": "Data inválida",
+          "position": {
+            "x": 680,
+            "y": 330
+          },
+          "data": {
+            "text": "Não consegui validar a data. Vamos encerrar por aqui."
+          }
+        },
+        {
+          "id": "idle",
+          "type": "message",
+          "label": "Ociosidade",
+          "position": {
+            "x": 680,
+            "y": 560
+          },
+          "data": {
+            "text": "Tempo esgotado. Envie uma mensagem para recomeçar."
+          }
+        },
+        {
+          "id": "closed",
+          "type": "end",
+          "label": "Encerrar sem data",
+          "position": {
+            "x": 1010,
+            "y": 420
+          },
+          "data": {}
+        },
+        {
+          "id": "note",
+          "type": "annotation",
+          "label": "Nota para edição",
+          "position": {
+            "x": 350,
+            "y": 40
+          },
+          "data": {
+            "text": "Exercício de validação. Nenhuma visita será agendada.",
+            "color": "#DDECFF",
+            "linkedNodeId": "date"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "start-next",
+          "source": "start",
+          "target": "date",
+          "port": "next"
+        },
+        {
+          "id": "date-next",
+          "source": "date",
+          "target": "go",
+          "port": "next"
+        },
+        {
+          "id": "date-exhausted",
+          "source": "date",
+          "target": "error",
+          "port": "exhausted"
+        },
+        {
+          "id": "date-timeout",
+          "source": "date",
+          "target": "idle",
+          "port": "timeout"
+        },
+        {
+          "id": "go-next",
+          "source": "go",
+          "target": "wait",
+          "port": "next"
+        },
+        {
+          "id": "wait-next",
+          "source": "wait",
+          "target": "answer",
+          "port": "next"
+        },
+        {
+          "id": "answer-next",
+          "source": "answer",
+          "target": "end",
+          "port": "next"
+        },
+        {
+          "id": "idle-next",
+          "source": "idle",
+          "target": "closed",
+          "port": "next"
+        },
+        {
+          "id": "error-next",
+          "source": "error",
+          "target": "closed",
+          "port": "next"
+        }
+      ]
+    }
+  }
+}

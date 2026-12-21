@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AUTOMATION_NODE_CATALOG_V1, welcomeFlow } from '@jrc/contracts';
+import { AUTOMATION_NODE_CATALOG_V1, AutomationDefinitionV1Schema, welcomeFlow } from '@jrc/contracts';
 import { ApiClientError, type ApiClient } from '../api/client.js';
 import { SessionProvider } from '../auth/SessionProvider.js';
 import { AutomationEditorPage, AutomationsPage, NewAutomationPage, AutomationExecutionDetailPage } from './AutomationStudio.js';
@@ -158,7 +158,7 @@ describe('Automation Studio',()=>{
     render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
     expect(await screen.findByRole('heading',{name:'Atendimento principal'})).toBeVisible();
     expect(screen.getByRole('status')).toHaveTextContent('A execução de bots está pausada pela administração JRC');
-    expect(screen.getByRole('link',{name:'Nova automação'})).toBeVisible();
+    expect(screen.getByRole('link',{name:'Criar bot'})).toBeVisible();
   });
   it('creates drafts while publication is paused and explains the capability separately',async()=>{
     const request=vi.fn(async(path:string)=>path==='/v1/automations/status'?{enabled:false,canRead:true,canEdit:true,canSimulate:true,canPublish:false,reasons:['AUTOMATION_RUNTIME_DISABLED']}:Promise.reject(new Error(path))) as ApiClient['request'];
@@ -234,10 +234,18 @@ describe('Automation Studio',()=>{
       throw new Error(path);
     }) as ApiClient['request'];
     render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
+    const toggle=await screen.findByRole('button',{name:'Opções'});
+    expect(toggle).toHaveAttribute('aria-expanded','false');
+    expect(screen.queryByRole('button',{name:'Arquivar'})).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.keyDown(screen.getByRole('button',{name:'Arquivar'}),{key:'Escape'});
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded','false');
+    fireEvent.click(toggle);
     fireEvent.click(await screen.findByRole('button',{name:'Arquivar'}));
     await waitFor(()=>expect(request).toHaveBeenCalledWith(`/v1/automations/${automationId}/archive`,expect.objectContaining({method:'POST',body:'{"archived":true}'})));
     fireEvent.click(screen.getByLabelText('Mostrar arquivadas'));
-    expect(await screen.findByRole('button',{name:'Restaurar'})).toBeVisible();confirm.mockRestore();
+    fireEvent.click(await screen.findByRole('button',{name:'Opções'}));expect(await screen.findByRole('button',{name:'Restaurar'})).toBeVisible();confirm.mockRestore();
   });
   it('cancels unsaved edits and clears the local recovery copy',async()=>{
     const request=vi.fn(async(path:string)=>path===`/v1/automations/${automationId}`?definition:{data:AUTOMATION_NODE_CATALOG_V1}) as ApiClient['request'];
@@ -250,6 +258,9 @@ describe('Automation Studio',()=>{
     render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
     expect(await screen.findByRole('heading',{name:'Atendimento principal'})).toBeInTheDocument();
     expect(screen.getByRole('link',{name:'Editar'})).toHaveAttribute('href',`/automations/${automationId}/edit`);
+    fireEvent.change(screen.getByLabelText('Buscar bots'),{target:{value:'outra consulta'}});
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Buscando bots');
   });
 
   it('loads later automation pages without duplicating a definition seen in an earlier page',async()=>{
@@ -419,3 +430,142 @@ it.each(['LOCAL_AGENT_UNAVAILABLE','LOCAL_TEAM_EMPTY'])('shows the safe local ta
  render(<SessionProvider client={client(request)}><MemoryRouter initialEntries={['/execution/'+automationId]}><Routes><Route path="/execution/:id" element={<AutomationExecutionDetailPage/>}/></Routes></MemoryRouter></SessionProvider>);
  expect(await screen.findByText(code)).toBeVisible();
 });
+
+it('reopens imported drafts from history within the current organization',async()=>{
+ const request=vi.fn(async(path:string)=>path.endsWith('/status')?{enabled:true,canEdit:true}:path.endsWith('/ligo/history')?{data:[{id:automationId,bot:'a'.repeat(24),group:'b'.repeat(24),name:'Grupo piloto',revision:'r3'}]}:{data:[]}) as ApiClient['request']
+ render(<SessionProvider client={client(request)}><MemoryRouter initialEntries={['/automations/new']}><Routes><Route path="/automations/new" element={<NewAutomationPage/>}/><Route path="/automations/:id/edit" element={<div>Editor aberto</div>}/></Routes></MemoryRouter></SessionProvider>)
+ const review=await screen.findByText('Revisar mapa da Ligo (R2)');
+ await waitFor(()=>expect(review).toBeEnabled());
+ fireEvent.click(review)
+ fireEvent.click(screen.getByRole('button',{name:'Histórico de importações'}))
+ fireEvent.click(await screen.findByRole('link',{name:'Grupo piloto · r3'}))
+ expect(await screen.findByText('Editor aberto')).toBeVisible()
+})
+
+it('abre os atalhos certos no cartão e não mistura empresas',async()=>{
+ const request=vi.fn(async(path:string)=>path.endsWith('/status')?{enabled:true,canEdit:true,canSimulate:true}:{data:[definition,{...definition,id:'bc3d1ea3-65c8-43da-b132-6924db490c15',organizationId:'a99a1043-71a9-435b-bca7-1c2b714b8cc0',name:'Fora da empresa'}]}) as ApiClient['request'];
+ render(<SessionProvider client={client(request)}><MemoryRouter><AutomationsPage/></MemoryRouter></SessionProvider>);
+ const options=await screen.findByRole('button',{name:'Opções'});
+ expect(screen.getByRole('heading',{name:'Bots'})).toBeVisible();
+ expect(screen.getByLabelText('Empresa dos bots')).toHaveDisplayValue('Empresa');
+ expect(screen.queryByText('Fora da empresa')).toBeNull();
+ fireEvent.click(options);
+ expect(screen.getByRole('link',{name:'Testar fluxo'})).toHaveAttribute('href','/automations/'+automationId+'/edit?area=teste');
+ fireEvent.click(screen.getByRole('button',{name:'Scripts e variáveis'}));
+ expect(screen.getByRole('button',{name:'Scripts e variáveis'})).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(screen.getByRole('button',{name:'Voltar aos bots'}));
+ fireEvent.click(screen.getByRole('button',{name:'Opções'}));
+ fireEvent.click(screen.getByRole('button',{name:'APIs e webhooks'}));
+ expect(screen.getByRole('button',{name:'Integrações'})).toHaveAttribute('aria-pressed','true');
+});
+
+it('abre o teste do rascunho sem executar até o usuário pedir',async()=>{
+ const request=vi.fn(async(path:string)=>path.endsWith(automationId)?definition:{data:AUTOMATION_NODE_CATALOG_V1});
+ mountEditor(request as ApiClient['request'],'?area=teste');
+ expect(await screen.findByRole('tab',{name:'Playground',selected:true})).toBeVisible();
+ expect(request.mock.calls.some(([path])=>path.endsWith('/simulate'))).toBe(false);
+});
+
+it('creates and reconnects a script, then reopens two revisions without keeping preview samples', async () => {
+  const endpoint = '/v1/automations/' + automationId;
+  const writes: string[] = [];
+  let draft = AutomationDefinitionV1Schema.parse(definition);
+  const request = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/v1/automations/status') return {enabled:true, canEdit:true, canPublish:false, reasons:[]};
+    if (path === '/v1/automation-nodes') return {data:AUTOMATION_NODE_CATALOG_V1};
+    const method = init?.method ?? 'GET';
+    if (method !== 'GET') writes.push(method + ' ' + path);
+    if ((path === '/v1/automations' && method === 'POST') || (path === endpoint && method === 'PUT')) {
+      const {name, description, graph, revision} = JSON.parse(String(init?.body));
+      if (method === 'PUT') expect(revision).toBe(draft.draft.revision);
+      draft = AutomationDefinitionV1Schema.parse({
+        ...definition, name, description, draft:{graph, revision:method === 'POST' ? 1 : revision + 1},
+      });
+      return structuredClone(draft);
+    }
+    if (path === endpoint && method === 'GET') return structuredClone(draft);
+    if (path.startsWith('/v1/automations?')) return {data:[structuredClone(draft)]};
+    throw Error(path);
+  }) as ApiClient['request'];
+
+  const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}));
+  const fill = (label:string, value:string) => fireEvent.change(screen.getByLabelText(label), {target:{value}});
+  const openScript = () => {
+    const dialog = screen.getByLabelText('Editor de script') as HTMLDialogElement;
+    // Only shim the mounted dialog on jsdom versions without a modal implementation.
+    dialog.showModal ??= () => { dialog.open = true; };
+    dialog.close ??= () => { dialog.open = false; };
+    click('Editar script');
+  };
+  const create = render(<SessionProvider client={client(request)}>
+    <MemoryRouter initialEntries={['/automations/new']}><Routes>
+      <Route path="/automations/new" element={<NewAutomationPage/>}/>
+      <Route path="/automations/:id/edit" element={<AutomationEditorPage/>}/>
+    </Routes></MemoryRouter>
+  </SessionProvider>);
+  await waitFor(() => expect(screen.getByLabelText('Nome da automação')).toBeEnabled());
+  fill('Modelo inicial','WELCOME');
+  fill('Nome da automação','Oficina de testes');
+  fill('Descrição do bot','Sem canal');
+  await waitFor(() => expect(screen.getByRole('button',{name:'Criar e abrir editor'})).toBeEnabled());
+  click('Criar e abrir editor');
+  fireEvent.click(await screen.findByText('Referência Ligo · 142 blocos'));
+  expect(draft).toMatchObject({name:'Oficina de testes',description:'Sem canal',draft:{revision:1}});
+  const start = draft.draft.graph.nodes.find(n => n.type === 'start')!;
+  const first = draft.draft.graph.edges.find(e => e.source === start.id)!.target;
+  fill('Pesquisar referência','JRC-029');
+  const row = screen.getByText('Script').closest('li')!;
+  fireEvent.click(within(row).getByRole('button'));
+  fill('Nome do bloco','Gerar saudação');
+  openScript();
+  fill('Salvar resultado em','2 invalida');
+  expect(screen.getByRole('button',{name:'Aplicar ao bloco'})).toBeDisabled();
+  fill('Salvar resultado em','saudacao_lab');
+  fill('Modelo de texto','Olá, {{message}}!');
+  fill('Transformar resultado','upper');
+  fill('Teste · message','Pessoa Sintética');
+  expect(screen.getByText('OLÁ, PESSOA SINTÉTICA!')).toBeVisible();
+  click('Aplicar ao bloco');
+  fill('Destino Continuar',first);
+  click('Configurar ' + start.label);
+  const destination = screen.getByLabelText('Destino Continuar');
+  const script = within(destination).getByRole('option',{name:'Gerar saudação'}) as HTMLOptionElement;
+  fill('Destino Continuar',script.value);
+  click('Salvar');
+  await screen.findByText('Rascunho salvo.');
+  expect(draft.draft.revision).toBe(2);
+  expect(draft.draft.graph.edges).toEqual(expect.arrayContaining([
+    expect.objectContaining({source:start.id,target:script.value}),
+    expect.objectContaining({source:script.value,target:first}),
+  ]));
+  expect(JSON.stringify(draft)).not.toContain('Sintética');
+  create.unmount();
+  sessionStorage.clear();
+
+  const edit = mountEditor(request);
+  fireEvent.click(await screen.findByRole('button',{name:'Configurar Gerar saudação'}));
+  openScript();
+  expect(screen.getByLabelText('Salvar resultado em')).toHaveValue('saudacao_lab');
+  expect(screen.getByLabelText('Modelo de texto')).toHaveValue('Olá, {{message}}!');
+  expect(screen.getByLabelText('Teste · message')).toHaveValue('');
+  fill('Salvar resultado em','resposta_lab');
+  fill('Modelo de texto','{{message}} | JRC');
+  fill('Transformar resultado','trim');
+  click('Aplicar ao bloco');
+  fill('Nome da automação','Oficina editada');
+  click('Salvar');
+  await screen.findByText('Rascunho salvo.');
+  edit.unmount();
+  sessionStorage.clear();
+
+  mountEditor(request);
+  fireEvent.click(await screen.findByRole('button',{name:'Configurar Gerar saudação'}));
+  expect(screen.getByLabelText('Nome da automação')).toHaveValue('Oficina editada');
+  openScript();
+  expect(screen.getByLabelText('Salvar resultado em')).toHaveValue('resposta_lab');
+  expect(screen.getByLabelText('Modelo de texto')).toHaveValue('{{message}} | JRC');
+  expect(screen.getByLabelText('Transformar resultado')).toHaveValue('trim');
+  expect(draft).toMatchObject({lifecycleStatus:'DRAFT',activeVersion:null,draft:{revision:3}});
+  expect(draft.draft.graph.nodes.find(n => n.id === script.value)?.data.variable).toBe('resposta_lab');
+  expect(writes).toEqual(['POST /v1/automations','PUT ' + endpoint,'PUT ' + endpoint]);
+}, 30_000);

@@ -1,3 +1,4 @@
+import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
 import { FlowGraphSchema, AutomationHandoffConfigSchema, hasNativeHandoffConfig, automationNodePorts, menuOptions,InputCaptureConfigSchema,parseInputCapture,parseMediaInputCapture,
   ConversationEffectConfigSchema, MediaEffectConfigSchema, ConversationEffectWaitSchema,MenuAttemptConfigSchema,IntakeHandoffCaptureSchema,
@@ -36,6 +37,25 @@ const schemaMatches=(schema:unknown,value:unknown):boolean=>{
 
 export { validateAutomationGraph } from '@jrc/contracts';
 
+function compareAnswer(operator:string, actual:string, expected:string) {
+  if(operator==='present')return Boolean(actual.trim());
+  if(operator==='not_equals')return actual!==expected;
+  if(operator==='contains'||operator==='not_contains')
+    return actual.toLowerCase().includes(expected.toLowerCase())===(operator==='contains');
+  if(operator==='starts_with')return actual.toLowerCase().startsWith(expected.toLowerCase());
+  if(operator==='in'||operator==='not_in'){
+    const choices=expected.split(',').map(v=>v.trim()).filter(Boolean);
+    return choices.includes(actual)===(operator==='in');
+  }
+  if(['lt','lte','gt','gte'].includes(operator)){
+    const parse=(s:string)=>/^[+-]?\d+(?:[.,]\d+)?$/.test(s.trim())?Number(s.trim().replace(',','.')):NaN;
+    const a=parse(actual),b=parse(expected);
+    if(!Number.isFinite(a)||!Number.isFinite(b))return false;
+    return operator==='lt'?a<b:operator==='lte'?a<=b:operator==='gt'?a>b:a>=b;
+  }
+  return actual===expected;
+}
+
 export async function executeAutomation(
   root:PublishedAutomation,input:RuntimeInput,resolve:(automationId:string,version:number)=>Promise<PublishedAutomation>,previous?:RuntimeState,
 ):Promise<RuntimeResult>{
@@ -61,6 +81,12 @@ export async function executeAutomation(
   // Ordinals are the emission order within this turn, including nested subflows.
   // Persistence adds the durable turn offset; node IDs are not sequence numbers.
   const effects:RuntimeResult['effects']=[],trace:RuntimeResult['trace']=[];
+  const announceTimer=(node:FlowNode,when:'enter'|'waiting'|'finish')=>{
+    const messages=node.data.timerMessagesV1 as Partial<Record<typeof when,string>>|undefined;
+    if(node.type!=='delay'||!messages?.[when])return;
+    const text=renderFlowText(messages[when],variables);
+    if(text.trim())effects.push({nodeId:node.id,ordinal:effects.length,kind:'SEND_TEXT',payload:{text}});
+  };
   const cache=new Map<string,PublishedAutomation>([[`${root.automationId}:${root.version}`,root]]);
   const getPublished=async(automationId:string,version:number)=>{const key=`${automationId}:${version}`,known=cache.get(key);if(known)return known;
     const loaded=await resolve(automationId,version);cache.set(key,loaded);return loaded;};
@@ -88,7 +114,9 @@ export async function executeAutomation(
     }else if(state.waiting.kind==='DELAY'){
       const wakeAt=state.waiting.wakeAt===undefined?undefined:new Date(state.waiting.wakeAt);
       if(wakeAt&&!Number.isFinite(wakeAt.getTime()))throw new Error('AUTOMATION_DELAY_STATE_INVALID');
+      if(input.eventType==='MESSAGE'&&wakeAt&&input.now<wakeAt)announceTimer(waiting,'waiting');
       if(input.eventType!=='TIMER'||(wakeAt&&input.now.getTime()<wakeAt.getTime()))return finish({status:'WAITING',state,effects,trace,wait:{kind:'DELAY',nodeId:waiting.id,...(wakeAt?{wakeAt}:{})}});
+      announceTimer(waiting,'finish');
       current=next(published.graph,waiting.id)??null;
     }else if(state.waiting.kind==='IO'){
       if(waiting.data.conversationEffectVersion===2||waiting.data.mediaEffectVersion===2){
@@ -108,10 +136,29 @@ export async function executeAutomation(
         }
       }
       if(input.eventType!=='RESUME')return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:waiting.id}});
-      const target=string(waiting.data.target),output=input.payload?.output;
+      const target=string(waiting.data.target),rawOutput=input.payload?.output;
+      const output=waiting.type==='http'&&waiting.data.httpConfigVersion!==undefined&&waiting.data.responseMode==='body'&&input.payload?.outcome==='success'
+        ?(rawOutput&&typeof rawOutput==='object'&&'body' in rawOutput?rawOutput.body:null):rawOutput;
       if(safeKey(target))variables[target]=stateVersion===1?runtimeJson(runtimeText(runtimeJson(output??null))):runtimeJson(output);
       const outcome=string(input.payload?.outcome)||'unknown',allowed=automationNodePorts(waiting);
       current=next(published.graph,waiting.id,allowed.includes(outcome)?outcome:allowed.at(-1))??null;
+    }else if(waiting.type==='whatsapp-flow'){
+      if(!input.flowSimulation)throw Error('AUTOMATION_FLOW_TRANSPORT_DISABLED');
+      const config=WhatsAppFlowConfig.parse(waiting.data);
+      const {waitId,deadlineAt}=state.waiting;
+      if(!waitId||deadlineAt===undefined||input.inputWait?.waitId!==waitId)throw Error('AUTOMATION_SIMULATION_FLOW_WAIT_MISMATCH');
+      let port='timeout';
+      if(input.now.getTime()<deadlineAt){
+        const event=input.flowResponse;
+        if(!event||event.nodeId!==waiting.id||event.waitId!==waitId)throw Error('AUTOMATION_SIMULATION_FLOW_WAIT_MISMATCH');
+        const answer=event.type==='FLOW_REPLY'?readFlowReply({type:'nfm_reply',nfm_reply:{name:'flow',response_json:JSON.stringify({...event.fields,flow_token:waitId})}},waitId,config.responseField):null;
+        if(answer!==null&&safeKey(config.variable)){
+          variables[config.variable]=runtimeJson(answer);
+          port='completed';
+        }else port='error';
+      }
+      trace.push({nodeId:waiting.id,type:waiting.type,label:waiting.label,input:{},output:{port}});
+      current=next(published.graph,waiting.id,port)??null;
     }else if(waiting.type==='directory-menu'){
       const saved=state.waiting,{config,route,text,errorText,backValue}=directoryMenu(waiting,state);
       if(!route.agents.length)throw Error('AUTOMATION_MENU_WAIT_INVALID');
@@ -180,7 +227,7 @@ export async function executeAutomation(
         else{
           const selected=input.text.trim(),option=menuOptions(waiting).find(item=>item.value===selected);
           if(option){
-            const variable=string(waiting.data.variable)||'menu.choice';if(safeKey(variable))variables[variable]=selected;
+            const variable=string(waiting.data.variable)||'menu.choice';if(config.choiceStorage!=='NONE'&&safeKey(variable))variables[variable]=config.choiceStorage==='LABEL'?option.label:selected;
             current=next(published.graph,waiting.id,`option-${option.value}`)??null;
           }else{
             const invalidAttempts=saved.invalidAttempts!+1;
@@ -249,7 +296,24 @@ export async function executeAutomation(
       published=await getPublished(frame.automationId,frame.version);state.automationId=frame.automationId;state.version=frame.version;current=frame.returnNodeId;continue;
     }
     const node=published.graph.nodes.find(candidate=>candidate.id===current);if(!node)throw new Error('AUTOMATION_NODE_MISSING');
+    if(node.type==='annotation')throw Error('AUTOMATION_ANNOTATION_NOT_EXECUTABLE');
     const record={nodeId:node.id,type:node.type,label:node.label,input:{message:variables.message??''},output:{} as Record<string,unknown>};trace.push(record);
+    if(node.type==='whatsapp-flow'){
+      if(!input.flowSimulation||!input.effectWaitId)throw Error('AUTOMATION_FLOW_TRANSPORT_DISABLED');
+      const config=WhatsAppFlowConfig.parse(node.data);
+      const waitId=input.effectWaitId({automationId:state.automationId,version:state.version,nodeId:node.id,step:state.steps});
+      const deadlineAt=input.now.getTime()+config.timeoutSeconds*1000;
+      state.nodeId=node.id;
+      state.waiting={kind:'EVENT',nodeId:node.id,waitId,deadlineAt};
+      record.output={simulated:true,field:config.responseField};
+      return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:node.id,waitId,deadlineAt:new Date(deadlineAt)},
+        flowWait:{nodeId:node.id,waitId,field:config.responseField,body:config.body,cta:config.cta}});
+    }
+    if(node.type==='redirect'){
+      const destination=next(published.graph,node.id);
+      if(!destination)throw Error('AUTOMATION_REDIRECT_MISSING');
+      current=destination;state.nodeId=current;continue;
+    }
     if(node.type==='end') {current=null;continue;}
     if(node.type==='handoff'){
       if(node.data.handoffVersion===3){
@@ -330,6 +394,7 @@ export async function executeAutomation(
       state.nodeId=node.id;state.waiting={kind:'EVENT',nodeId:node.id,...(boundedMenu?{invalidAttempts:0}:{})};return finish({status:'WAITING',state,effects,trace,wait:{kind:'EVENT',nodeId:node.id}});
     }
     if(node.type==='delay'){
+      announceTimer(node,'enter');
       const seconds=Number(node.data.seconds);const wakeAt=new Date(input.now.getTime()+seconds*1000);
       state.nodeId=node.id;state.waiting={kind:'DELAY',nodeId:node.id,...(stateVersion===2?{wakeAt:wakeAt.getTime()}:{})};return finish({status:'WAITING',state,effects,trace,wait:{kind:'DELAY',nodeId:node.id,wakeAt}});
     }
@@ -353,7 +418,7 @@ export async function executeAutomation(
     if(dataTypes.has(node.type)){
       if(node.data.configVersion===2){
         if(!isDataNodeType(node.type)||!getDataNodeV2Schema(node.type).safeParse(node.data).success)throw new Error('AUTOMATION_DATA_CONFIG_INVALID');
-        try{record.output=executeDataNode(node.type,node.data,variables,stateVersion===2?'json':'legacy');
+        try{record.output=executeDataNode(node.type,node.data,variables,stateVersion===2?'json':'legacy',input.now);
           current=next(published.graph,node.id,'success')??null;
         }catch(error){
           const code=error instanceof Error?error.message:'';
@@ -382,7 +447,17 @@ export async function executeAutomation(
       const payload={...node.data,nodeType:node.type,runtimeStateVersion:stateVersion,variables};record.output={queued:true,kind};effects.push({nodeId:node.id,ordinal:effects.length,kind,payload});
       state.nodeId=node.id;state.waiting={kind:'IO',nodeId:node.id};return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:node.id}});
     }
-    if(node.type==='variable'){const key=string(node.data.variable);if(safeKey(key))variables[key]=stateVersion===2?renderRuntimeValue(node.data.value,variables):renderFlowText(node.data.value,variables);}
+    if(node.type==='variable'){
+      const key=string(node.data.variable);
+      if(node.data.scriptV1!==undefined){
+        const script=FlowScriptSchema.parse(node.data.scriptV1);
+        if(script.variable!==key||!safeKey(key))throw Error('AUTOMATION_SCRIPT_TARGET_INVALID');
+        const value=runFlowScript(script,runtimeText(variables.message),runtimeText(variables.destino),runtimeText(variables.contact),
+          field=>Object.hasOwn(variables,field)?runtimeText(variables[field]):undefined);
+        if(value===undefined)throw Error('AUTOMATION_SCRIPT_INPUT_REQUIRED');
+        variables[key]=value;
+      }else if(safeKey(key))variables[key]=stateVersion===2?renderRuntimeValue(node.data.value,variables):renderFlowText(node.data.value,variables);
+    }
     let port='next';
     if(node.type==='switch'){
       port=selectSwitchPort(SwitchNodeConfigSchema.parse(node.data),variables);
@@ -396,8 +471,7 @@ export async function executeAutomation(
     if(node.type==='condition'){
       const normalize=(value:string)=>node.data.comparisonMode==='JRC_NORMALIZED'?value.toLowerCase().trim():value;
       const actual=normalize(runtimeText(variables[string(node.data.field)])),expected=normalize(renderFlowText(node.data.value,variables)),operator=string(node.data.operator);
-      const ok=operator==='present'?Boolean(actual.trim()):operator==='not_equals'?actual!==expected:operator==='contains'?actual.toLowerCase().includes(expected.toLowerCase())
-        :operator==='starts_with'?actual.toLowerCase().startsWith(expected.toLowerCase()):actual===expected;port=ok?'yes':'no';
+      port=compareAnswer(operator,actual,expected)?'yes':'no';
     }
     current=next(published.graph,node.id,port)??null;state.nodeId=current;
   }

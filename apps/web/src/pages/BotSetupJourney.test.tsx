@@ -56,7 +56,7 @@ it('requires a selection and keeps the current owner revision in the binding req
  const request=mount();await openFlow();await screen.findByRole('option',{name:'Fluxo sintético · v2'});
  expect(screen.getByRole('button',{name:'Vincular automação'})).toBeDisabled();
  fireEvent.change(screen.getByLabelText('Automação publicada'),{target:{value:automationId}});fireEvent.click(screen.getByRole('button',{name:'Vincular automação'}));
- await waitFor(()=>expect(request).toHaveBeenCalledWith(`/v1/channels/${id}/automation`,expect.objectContaining({method:'PUT',body:JSON.stringify({automationId,expectedOwnerRevision:7})})));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(`/v1/channels/${id}/automation`,expect.objectContaining({method:'PUT',body:JSON.stringify({automationId,version:2,expectedOwnerRevision:7})})));
  expect(await screen.findByRole('status')).toHaveTextContent('Automação vinculada. Novas mensagens usarão esta versão.');
  expect(screen.getByText(/Vincular permite novas entradas/i)).toHaveTextContent(/Conversas em atendimento humano continuam/);
  expect((request as ReturnType<typeof vi.fn>).mock.calls.some(call=>call[0].includes('/resume')||call[0].endsWith('/mode'))).toBe(false);

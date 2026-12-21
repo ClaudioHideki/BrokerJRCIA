@@ -36,3 +36,16 @@ Veja [TASKS.md](TASKS.md). Roadmaps e planos anteriores continuam válidos no se
 - [x] Publicar admissão restrita da resposta humana comprovada e PATCH de recibos multipart após TDD/CI/E2E.
 - [x] Confirmar entrega real de texto, imagem e PDF; manter UNKNOWN antigo protegido.
 - [ ] Concluir diagnóstico de MIME do áudio, segundo contato e inspeção final de runtime. [Recibo parcial](docs/implementation/outbound-repair-20261117-result.md).
+
+## 15/12/2026 · Prioridades da consolidação
+
+1. P0 em validação sintética. Admissão, filas e PostgreSQL, Evolution e JRConversa. Completar medição e homologação operacional.
+2. P1 em desenvolvimento. Consolidar o Flow R05, completar o editor e o motor e validar a Construtora como jornada de referência.
+3. P2 após estabilização. Meta, JRC Institucional, Agência, ensaios segregados HOYA e Samaritano e relatórios.
+4. P3 posterior. Sytel e voz. Sem frente de substituição da Evolution.
+
+[Checkpoint técnico e próximos critérios](docs/CONTINUIDADE-CODEX.md)
+
+## 17/12/2026 · Validação do Flow R05
+
+Os testes de regressão cobrem criação pelo editor e reabertura no PostgreSQL. A próxima etapa é o aceite com edição no LAB e, separadamente, a conferência dos canais, workers e números oficiais por empresa. Ver [checkpoint da candidata](docs/ligo/CONTINUIDADE.md).

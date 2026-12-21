@@ -5,10 +5,18 @@ let db:Awaited<ReturnType<typeof attendanceDatabase>>;
 beforeAll(async()=>{db=await attendanceDatabase();},60000);
 afterAll(async()=>{await db?.dispose();});
 it('requires central persistence as the runtime baseline',async()=>{
- expect(RUNTIME_SCHEMA_BASELINE).toBe('0099_qr_media_20_mib');
+ expect(RUNTIME_SCHEMA_BASELINE).toBe('0103_meta_flow_waits');
  expect(await probeRequiredRuntimeSchema(sql=>db.database.pool.query(sql))).toBe(true);
 });
 it.each([
+ 'ALTER TABLE meta_flow_waits NO FORCE ROW LEVEL SECURITY',
+ 'DROP POLICY meta_inboxes_tenant ON meta_inboxes',
+ 'ALTER POLICY meta_flow_tenant ON meta_flow_waits USING (true)',
+ 'CREATE POLICY open_inboxes ON meta_inboxes FOR SELECT TO PUBLIC USING (true)',
+ 'GRANT UPDATE ON meta_inboxes TO jrc_app',
+ 'REVOKE UPDATE(receipt_hash) ON meta_flow_waits FROM jrc_app',
+ 'DROP INDEX meta_flow_pending',
+ 'DROP INDEX meta_inboxes_name',
  'ALTER TABLE central_runtime_events NO FORCE ROW LEVEL SECURITY',
  'DROP POLICY central_tenant ON central_transport_bindings',
  'REVOKE INSERT ON central_runtime_events FROM jrc_app',

@@ -65,3 +65,73 @@ describe('opt-in menu V2 localized retry and durable deadline',()=>{
     expect(result).toMatchObject({status:'COMPLETED',state:{variables:{choice:'2'}},effects:[{kind:'SEND_TEXT',payload:{text:'Accepted'}}]});
   });
 });
+
+it.each([['NUMBER','1'],['LABEL','Português'],['NONE',undefined]] as const)('preserves routing and stores the configured menu answer %s',async(mode,expected)=>{
+ const root=definition()
+ root.graph.nodes[1]!.data={...menu,choiceStorage:mode}
+ expect(validateAutomationGraph(root.graph)).toEqual([])
+ const first=await run(root,'Oi')
+ const retry=await run(root,'0',persisted(first.state))
+ expect(retry.state.variables.choice).toBeUndefined()
+ const accepted=await run(root,'1',persisted(retry.state))
+ expect(accepted.state.variables.choice).toBe(expected)
+ expect(accepted.effects.map(e=>e.payload.text)).toEqual(['Accepted'])
+})
+it('rejects unknown menu answer modes',()=>{
+ const root=definition()
+ root.graph.nodes[1]!.data={...menu,choiceStorage:'UNSUPPORTED'}
+ expect(validateAutomationGraph(root.graph).length).toBeGreaterThan(0)
+})
+
+it("does not erase a prior variable when the menu skips storage",async()=>{
+ const root=definition()
+ root.graph.nodes[1]!.data={...menu,choiceStorage:'NONE'}
+ const state=persisted((await run(root,'Oi')).state)
+ state.variables.choice='anterior'
+ const result=await run(root,'2',state)
+ expect(result.state.variables.choice).toBe('anterior')
+ expect(result.effects.map(e=>e.payload.text)).toEqual(['Accepted'])
+})
+import {prepareMenuRoute,makeSurvey,parseLigo} from '../../../web/src/automations/ligo.js'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+it('runs each local survey grade through the durable menu wait',async()=>{
+ const root=definition()
+ const survey=makeSurvey()
+ root.graph=prepareMenuRoute({id:'survey',position:{x:0,y:0},type:'Menu',fields:['','',...survey.options.map(o=>o.label)]})
+ root.graph.nodes[1]!.data=survey
+ expect(validateAutomationGraph(root.graph)).toEqual([])
+ const first=await run(root,'Oi')
+ for(const grade of ['1','2','3','4','5']){
+  const answer=await run(root,grade,persisted(first.state))
+  expect(answer.state.variables.nota).toBe(grade)
+  expect(answer.status).toBe('COMPLETED')
+ }
+})
+if(process.env.JRC_REVIEW_MAPS)it('replays each eligible sanitized menu option, retry exhaustion and deadline',async()=>{
+ let count=0,options=0,skipped=0
+ for(const key of ['lens','ativa','medical','financeiro','samaritano']){
+  for(const map of parseLigo(readFileSync(join(process.env.JRC_REVIEW_MAPS!,key,'mapa.json'),'utf8'))){
+   for(const source of map.nodes.filter(n=>n.type==='Menu')){
+    if(source.fields.length<4){expect(()=>prepareMenuRoute(source)).toThrow();skipped++;continue}
+    const root={...definition(),graph:prepareMenuRoute(source)}
+    expect(validateAutomationGraph(root.graph)).toEqual([])
+    count++
+    const first=await run(root,'Olá')
+    for(const i of source.fields.slice(2).keys()){
+     const selection=String(i+1),answer=await run(root,selection,persisted(first.state))
+     expect(answer.state.variables.escolha).toBe(selection)
+     expect(answer.status).toBe('COMPLETED')
+     expect(answer.effects.map(e=>e.payload.text)).toEqual(['Opção '+selection+' selecionada. Fim do ensaio.'])
+     options++
+    }
+    const expired=await run(root,'',persisted(first.state),new Date(now.getTime()+300000),'TIMER')
+    expect(expired.effects[0]!.payload.text).toContain('Tempo esgotado')
+    let result=first
+    for(let i=0;i<3;i++)result=await run(root,'inválida',persisted(result.state))
+    expect(result.effects[0]!.payload.text).toContain('Limite de tentativas')
+   }
+  }
+ }
+ expect([count,options,skipped]).toEqual([20,65,3])
+})

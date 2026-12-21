@@ -4,7 +4,7 @@ body:has(.jrc-embed) { margin: 0; background: #f5f8fc; }
 .embed-card { background: white; border: 1px solid #dbe5ed; border-radius: 14px; padding: 22px; }
 .jrc-embed h1 { font-size: 23px; margin: 0 0 10px; }
 .jrc-embed p { margin: 12px 0; }
-.embed-button { display: inline-block; background: #007392; color: white; padding: 11px 16px; border: 0; border-radius: 8px; text-decoration: none; font: inherit; cursor: pointer; }
+.embed-button { display: inline-block; background: #115fb9; color: white; padding: 11px 16px; border: 0; border-radius: 8px; text-decoration: none; font: inherit; cursor: pointer; }
 .embed-button:focus-visible, .jrc-embed a:focus-visible { outline: 3px solid #f5c400; outline-offset: 3px; }
 .embed-button:disabled { opacity: .55; cursor: wait; }
 .embed-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }

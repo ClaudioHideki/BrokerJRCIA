@@ -1,5 +1,5 @@
 import {AUTOMATION_SIMULATION_MAX_EVENTS,type AiSimulationResponse,type HttpSimulationResponse,type ActionSimulationResponse,type AutomationMediaSimulationEvent} from '@jrc/contracts';
-export type SimulatedEvent={type:'MESSAGE';text:string}|{type:'ELAPSE';seconds:number}|HttpSimulationResponse|AiSimulationResponse|ActionSimulationResponse|AutomationMediaSimulationEvent;
+export type SimulatedEvent=import('@jrc/contracts').WhatsAppFlowResponse|{type:'MESSAGE';text:string}|{type:'ELAPSE';seconds:number}|HttpSimulationResponse|AiSimulationResponse|ActionSimulationResponse|AutomationMediaSimulationEvent;
 
 export function SimulationWaitControl({wakeAt,clock,events,disabled,onAdvance}:{wakeAt:string|undefined;clock:string;events:SimulatedEvent[];disabled:boolean;onAdvance:(seconds:number)=>void}){
   const elapsed=events.reduce((total,event)=>total+(event.type==='ELAPSE'?event.seconds:0),0);

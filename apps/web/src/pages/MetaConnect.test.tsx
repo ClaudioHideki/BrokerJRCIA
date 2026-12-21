@@ -305,3 +305,20 @@ it("shows pending setup and sends refresh to the selected authorized connection"
     ),
   );
 });
+
+it("routes official numbers by public connection ID and filters without contacting Meta",async()=>{
+ const id="51ad0a82-8987-4d9c-a061-5468d57a3a86"
+ const base={id,channelId:"99ad0a82-8987-4d9c-a061-5468d57a3a86",wabaId:"54321",phoneNumberId:"12345",status:"READY",pending:[]}
+ fixture.request.mockResolvedValue({configured:true,connections:[base,{...base,id:"61ad0a82-8987-4d9c-a061-5468d57a3a86",phoneNumberId:"67890",status:"REVOKED"},{...base,id:"../unsafe",phoneNumberId:"22222",status:"PENDING"}]})
+ render(<MemoryRouter><MetaConnectPage/></MemoryRouter>)
+ expect(await screen.findByRole("link",{name:"Flow da caixa"})).toHaveAttribute("href","/channels/"+id+"?area=flow")
+ expect(screen.getByRole("link",{name:"Abrir chatbots"})).toHaveAttribute("href","/automations?channel="+id+"&area=flow")
+ fireEvent.change(screen.getByLabelText("Pesquisar por ID do número ou WABA"),{target:{value:"6789"}})
+ expect(screen.queryByRole("link",{name:"Flow da caixa"})).toBeNull()
+ expect(screen.getByText(/67890/)).toBeVisible()
+ fireEvent.change(screen.getByLabelText("Situação da conexão"),{target:{value:"READY"}})
+ expect(screen.getByText("Nenhuma conexão corresponde aos filtros.")).toBeVisible()
+ fireEvent.click(screen.getByRole("button",{name:"Limpar filtros"}))
+ expect(screen.getByRole("link",{name:"Flow da caixa"})).toBeVisible()
+ expect(fixture.request).toHaveBeenCalledTimes(1)
+})

@@ -1,0 +1,19 @@
+button.script-launch,.script-desk button{color:#00615c;border:1px solid #bddbd8;background:#f0faf9;border-radius:9px;padding:9px 14px;cursor:pointer;font-weight:600}
+button.script-launch{margin:8px 0;width:100%}
+dialog.script-desk{border:1px solid #d9e4ed;color:#12304a;background:white;border-radius:18px;padding:22px;width:min(770px,95vw);max-height:91dvh;overflow:auto;box-shadow:0 22px 90px #09283c36;font:14px/1.5 system-ui}
+.script-desk::backdrop{background:#0f29456b}
+.script-desk header,.script-desk footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.script-desk header small{letter-spacing:1.4px;color:#006f69;font-weight:700}
+.script-desk :is(h2,h3,h4){margin:4px 0;overflow-wrap:anywhere}
+.script-desk footer{justify-content:flex-end;border-top:1px solid #dce6ee;margin-top:16px;padding-top:14px}
+.script-desk footer button+button{background:#006f69;color:white}
+.script-desk button:disabled{opacity:.5}
+.script-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:22px}
+.script-grid section+section{background:#f2f7fa;border-radius:14px;padding:16px;min-width:0}
+.script-grid label{display:grid;gap:5px;margin:10px 0;font-weight:600;overflow-wrap:anywhere}
+.script-grid :is(input,textarea,select){padding:10px;border:1px solid #b7cad8;border-radius:8px;width:100%;min-width:0;box-sizing:border-box;font:14px system-ui;color:#0d314a;background:white}
+.script-grid textarea,.script-grid output{font:14px/1.55 ui-monospace,monospace;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere}
+.script-grid output{display:block;border-left:3px solid #00736e;padding:12px;background:white}
+.script-picker{padding:8px 0;max-height:175px;overflow:auto}
+.script-picker button{margin:5px 5px 0 0;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:680px){.script-grid{grid-template-columns:1fr}dialog.script-desk{padding:15px}}

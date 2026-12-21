@@ -2,6 +2,7 @@ import { AutomationHttpError, type AutomationHttpRequest, type AutomationHttpRes
 import type { CredentialType } from '../automation-integrations/credentials.js';
 import type { OutboxRow } from './repository.js';
 import type { ExternalEffectDispatcher } from './service.js';
+import {validateRequestProfile} from './http-request-profile.js';
 import { renderAutomationIoPayload } from './io-payload.js';
 import {HttpQueryNodeConfigSchema} from '@jrc/contracts';
 import {assertHttpCredentialPolicy} from './http-query-policy.js';
@@ -19,7 +20,14 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
     let phase: 'prepare' | 'request' | 'audit' = 'prepare';
     try {
       const queryConfig=item.payload.httpConfigVersion===undefined?null:HttpQueryNodeConfigSchema.parse(Object.fromEntries(Object.entries(item.payload).filter(([key])=>!['variables','runtimeStateVersion','nodeType'].includes(key))));
-      const payload = renderAutomationIoPayload(item.payload);
+      // Render values after parsing JSON so quotes in customer text cannot alter the document.
+      const writing=queryConfig?.httpConfigVersion===2;
+      const payload = renderAutomationIoPayload(writing?{...item.payload,bodyJson:undefined,body:JSON.parse(queryConfig.bodyJson)}:item.payload);
+      if(writing){
+        if(queryConfig.requestProfile)validateRequestProfile(queryConfig.requestProfile,payload.body);
+        payload.bodyJson=JSON.stringify(payload.body);
+        delete payload.body;
+      }
       method = text(payload.method) || 'GET';
       credentialId = text(payload.credentialId) || undefined;
       const resolved = credentialId ? await options.resolveCredential(item.organizationId, credentialId) : null;
@@ -30,6 +38,12 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         const destination=new URL(queryConfig.url);for(const [name,value]of Object.entries(rendered.queryParameters))destination.searchParams.set(name,value);url=destination.href;
       }
       const headers = { ...object(payload.headers) } as Record<string, string>;
+      if(writing){
+        headers['content-type']='application/json';
+        headers.accept='application/json';
+        if(resolved?.type==='HTTP_HEADER'&&Object.hasOwn(headers,text(resolved.secret.name).toLowerCase()))throw new Error('AUTOMATION_HTTP_HEADER_CONFLICT');
+        payload.body=payload.bodyJson;
+      }
       if (resolved) {
         const secret = resolved.secret;
         if(queryConfig){

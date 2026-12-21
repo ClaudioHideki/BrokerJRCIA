@@ -38,6 +38,11 @@ beforeAll(async()=>{
  const client=await db.database.pool.connect();
  try{await client.query('BEGIN');await client.query('SET LOCAL ROLE jrc_migrator');await client.query(await readFile(new URL('../../drizzle/migrations/0053_flow_delegation.sql',import.meta.url),'utf8'));await client.query('COMMIT');}
  catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ // Check 0053 on its own before enabling the current draft repository's nullable column.
+ expect(await historical()).toEqual(legacyBefore);
+ expect((await db.database.pool.query('SELECT id,hash,created_at FROM drizzle.__drizzle_migrations ORDER BY id')).rows).toEqual(journalBefore);
+ const descriptionSql=await readFile(new URL('../../drizzle/migrations/0100_bot_description.sql',import.meta.url),'utf8');
+ await db.database.pool.query(descriptionSql);
  platform=rolePool('jrc_platform');worker=rolePool('jrc_lifecycle');auth=rolePool('jrc_auth');
 });
 afterAll(async()=>{await platform?.end();await worker?.end();await auth?.end();await db?.dispose();});

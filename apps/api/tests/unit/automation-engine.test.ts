@@ -56,9 +56,9 @@ describe('automation runtime v2 engine',()=>{
       note:{...action,operation:'note',text:'Nota privada'},resolve:{...action,operation:'resolve',status:'RESOLVED'},
       domain:{...action,operation:'domain',command:'create_lead'},
       media:{mediaEffectVersion:2,channelId:action.channelId,mediaId:resource.resourceId,mediaRevision:1,target:'media.result',timeoutMs:10000,caption:''}});
-    const current=node('current',type,configs[type]??{});
+    const current=node('current',type,type==='annotation'?{text:'Somente visual',color:'#dff5ee',linkedNodeId:'end'}:configs[type]??{});
     const nodes=type==='start'?[current,node('end','end')]:['end','handoff','resolve'].includes(type)?[node('start','start'),current]:[node('start','start'),current,node('end','end')];
-    const edges=type==='start'?[]:[{id:'s',source:'start',target:'current',port:'next'}];
+    const edges=type==='start'?[]:[{id:'s',source:'start',target:type==='annotation'?'end':'current',port:'next'}];
     edges.push(...automationNodePorts(current).map(port=>({id:port,source:'current',target:'end',port})));
     const graph={nodes,edges};expect(validateAutomationGraph(graph)).toEqual([]);
     let resolved=0;
@@ -70,6 +70,10 @@ describe('automation runtime v2 engine',()=>{
     expect(result.effects.every(effect=>effect.kind==='SEND_TEXT'||effect.kind==='HANDOFF'||(type==='http'&&effect.kind==='IO_HTTP')||(aiTypes.includes(type)&&effect.kind==='IO_AI')||(['tag','attribute','note','resolve','domain'].includes(type)&&effect.kind==='IO_CONVERSATION')||(type==='media'&&effect.kind==='SEND_MEDIA'))).toBe(true);
     expect(['WAITING','COMPLETED','HANDOFF']).toContain(result.status);
     if(type==='handoff')expect(result.effects).toEqual([{nodeId:'current',ordinal:0,kind:'HANDOFF',payload:handoffConfig}]);
+    if(type==='annotation'){
+      expect(result.trace.map(item=>item.nodeId)).toEqual(['start','end']);
+      expect(result.effects).toEqual([]);
+    }
     if(type==='message')expect(result.effects[0]?.payload.text).toBe('Olá');
     if(type==='subflow')expect(result.effects).toEqual([expect.objectContaining({kind:'SEND_TEXT',payload:{text:'Filho publicado'}})]);
     if(type==='variable')expect(result.state.variables.name).toBe('Ana');

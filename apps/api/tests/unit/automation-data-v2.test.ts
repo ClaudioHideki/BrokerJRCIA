@@ -96,3 +96,47 @@ describe('P3 local data execution',()=>{
   expect(variables.result).toEqual({kept:true});expect(variables.source).toBe('ç'.repeat(32769));
  });
 });
+describe('Native review transforms',()=>{
+ it.each([
+   ['PHONE_BR','+55 (11) 91234-0000','11912340000'],
+   ['PHONE_BR','(55) 3123-0000','5531230000'],
+   ['CPF_FORMAT','00000000000','000.000.000-00'],
+   ['FIRST_RECORD',[{os:'A'},{os:'B'}],{os:'A'}],
+ ] as const)('handles %s without script execution',(operation,value,expected)=>{
+   const variables:Record<string,RuntimeJson>={value:JSON.parse(JSON.stringify(value))}
+   executeDataNode('expression',typed({source:'value',operation}),variables,'json')
+   expect(variables.result).toEqual(expected)
+ })
+ it.each([['PHONE_BR','+1 999 9999'],['PHONE_BR','00000000000'],['CPF_FORMAT','123'],['FIRST_RECORD',[]],['FIRST_RECORD',[null]],['FIRST_RECORD',{erros:[{}]}]])('rejects invalid %s without overwriting previous state',(operation,value)=>{
+   const variables:Record<string,RuntimeJson>={value:value as RuntimeJson,result:'kept'}
+   expect(()=>executeDataNode('expression',typed({source:'value',operation}),variables,'json')).toThrow(/AUTOMATION_DATA_/)
+   expect(variables.result).toBe('kept')
+ })
+ it('generates protocol timestamps from the supplied event time in Sao Paulo',async()=>{
+   const root=graph('expression',typed({operation:'PROTOCOL_SP'}))
+   expect(validateAutomationGraph(root.graph)).toEqual([])
+   const res=await executeAutomation(root,input,resolve)
+   expect(res.state.variables.result).toBe('20261008210000')
+ })
+})
+
+describe('Reviewed order summaries',()=>{
+ const order={numeroPedido:'099',os:'01',status:'Em análise',dataPrevistaExpedicao:null,extra:'private',linkDetalhePedido:'https://example.test/info?token=private'}
+ const run=(source:RuntimeJson)=>{
+  const v:Record<string,RuntimeJson>={source}
+  executeDataNode('expression',typed({operation:'ORDER_SUMMARY',source:'source'}),v,'json')
+  return v.result
+ }
+ it('normalizes the reviewed envelopes without reflecting extra fields, links or error text',()=>{
+  for(const source of [[order],{data:[order]},{pedidos:[order]},{data:{pedidos:[order]}}]){
+   expect(run(JSON.stringify(source))).toEqual({status:'OK',total:1,truncated:false,items:[{numeroPedido:'099',os:'01',status:'Em análise'}]})
+  }
+  expect(run({pedidos:[]})).toMatchObject({status:'EMPTY',total:0})
+  expect(run({erros:[{mensagem:'private'}],data:[order]})).toEqual({status:'BUSINESS_ERROR',items:[],total:0,truncated:false})
+  expect(run(Array(41).fill(order))).toMatchObject({total:41,truncated:true,items:Array(40).fill({os:'01'})})
+ })
+ it('rejects incomplete or ambiguous results',()=>{
+  for(const raw of [null,'{','null','undefined',{},[{}],[order,false],{pedidos:[],data:[order]},{erros:'bad',data:[]}] as RuntimeJson[])
+   expect(()=>run(raw)).toThrow('AUTOMATION_DATA_ORDER_INVALID')
+ })
+})

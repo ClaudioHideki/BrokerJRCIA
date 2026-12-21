@@ -26,7 +26,9 @@ Disponibilidade significa criação no Studio. A definição é versionada e dis
 | ai-classify | AVAILABLE | Campos v1 e categorias unicas | IO_AI canonico; classificacao; simulacao sintetica limitada |
 | ai-extract | AVAILABLE | Campos v1 e campos de extracao tipados | IO_AI canonico; extracao; simulacao sintetica limitada |
 | ai-summarize | AVAILABLE | Campos v1: credencial/revisao, modelo, conteudo e limites | IO_AI canonico; resumo; simulacao sintetica limitada |
-| delay | AVAILABLE | FlowCanvas: segundos | engine: prazo persistido; scheduler; simulação por tempo virtual |
+| redirect | AVAILABLE | FlowCanvas com escolha do bloco por nome | Segue a saída next sem enviar mensagem. Ciclos sem espera são rejeitados. |
+| annotation | AVAILABLE | FlowCanvas com cor, texto e referência visual | Somente visual. O validador impede conexões de execução e o motor ignora a referência. |
+| delay | AVAILABLE | FlowCanvas com segundos e mensagens opcionais | Prazo persistido, scheduler e simulação por tempo virtual. Um evento de mensagem admitido durante a espera mantém o vencimento. |
 | subflow | AVAILABLE | SubflowEditor: nome e versão publicada, com paginação | snapshot imutável comum a validação, simulação, publicação e worker; retorno next |
 | handoff | AVAILABLE | HandoffEditor: catálogo da caixa e time ou agente | engine: HANDOFF_PENDING simulado; worker: confirmação remota |
 | end | AVAILABLE | FlowCanvas: nome | engine: fim da execução do bot |

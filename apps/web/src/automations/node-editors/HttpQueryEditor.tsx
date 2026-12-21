@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {HttpQueryNodeConfigSchema,type FlowNode,type HttpCredentialCatalogPage} from '@jrc/contracts';
+import {HttpPayloadEditor} from './HttpPayloadEditor.js';
 import type {ApiClient} from '../../api/client.js';
 import {getHttpCredentialCatalogPage} from '../api.js';
 
@@ -31,18 +32,40 @@ export function HttpQueryEditor({node,editable,client,organizationId,rootAutomat
  const parsed=HttpQueryNodeConfigSchema.safeParse(node.data),validation=parsed.success?'':parsed.error.issues[0]?.message??'';
  const warning=error||localError||policyMessage||(!loading&&validation?'Revise os campos da consulta: '+validation:'');
  const replaceParameters=(values:Array<[string,unknown]>)=>patch({queryParameters:Object.fromEntries(values)});
- return <div><p>Consulta HTTPS GET. A URL é fixa; valores de variáveis entram somente nos parâmetros de consulta. O segredo permanece no cofre.</p>
+ const writing=node.data.httpConfigVersion===2;
+ const headers=(node.data.headers??{}) as Record<string,string>;
+ const header=(name:string,value:string)=>{const next={...headers};if(value)next[name]=value;else delete next[name];patch({headers:next});};
+ return <div><h4>API v2</h4><p>Use um endereço HTTPS autorizado. Configure a autenticação em Credenciais.</p>
+  <label>Método HTTP<select disabled={!editable} value={String(node.data.method)} onChange={e=>{
+    const method=e.target.value;
+    if(method==='GET'){
+     if(writing&&!window.confirm('Voltar a GET remove o corpo JSON e os cabeçalhos adicionais. Continuar?'))return;
+     const next={...node.data};delete next.bodyJson;delete next.headers;delete next.requestProfile;delete next.forwardService;delete next.contextVariable;onChange({...next,httpConfigVersion:1,method});
+    }else patch({httpConfigVersion:2,method,headers,bodyJson:node.data.bodyJson??'{}',retryAttempts:0});
+  }}>{['GET','POST','PUT','PATCH'].map(method=><option key={method}>{method}</option>)}</select></label>
+  {writing&&<fieldset disabled={!editable}><legend>Requisição JSON</legend>
+  {node.data.method==='POST'&&<button type="button" onClick={()=>{
+   if(node.data.bodyJson&&node.data.bodyJson!=='{}'&&!window.confirm('Substituir o corpo pelo modelo de encaminhamento?'))return;
+   patch({requestProfile:'FORWARD_CONTACT',bodyJson:JSON.stringify({destination:'{{destino}}',contact:'{{contact}}'}),retryAttempts:0});
+  }}>Usar destino e contato</button>}
+  <p>Content-Type e Accept usam application/json. Use variáveis nos valores, como {"{{message}}"}. Não inclua senhas ou tokens.</p>
+  <label>Accept-Language<input maxLength={35} value={headers['accept-language']??''} onChange={e=>header('accept-language',e.target.value)} placeholder="pt-BR"/></label>
+  <label>X-Request-ID<input maxLength={128} value={headers['x-request-id']??''} onChange={e=>header('x-request-id',e.target.value)}/></label>
+  {node.data.requestProfile!=null&&<p>Perfil de consulta via POST · {String(node.data.requestProfile)}. {node.data.requestProfile==='FORWARD_CONTACT'?'Informe o destino e o contato. Em caso de entrega incerta, confira o recibo antes de repetir.':node.data.requestProfile==='DOCUMENT'?'Revise CPF e defina usuario e TenantId por empresa antes de usar. Não informe segredos no corpo.':'O código do cliente deve ser numérico. Informe o telefone nacional como texto e a OS somente na consulta por ordem.'}</p>}
+  <HttpPayloadEditor key={key} body={String(node.data.bodyJson??'')} editable={editable} onChange={bodyJson=>patch({bodyJson})}/>
+  <p>Sem repetição automática. Se o retorno for incerto, confira a execução antes de tentar de novo.</p></fieldset>}
   <label>Credencial da consulta<select disabled={!editable||loading||!rows.length} value={String(node.data.credentialId??'')} onChange={event=>{const row=rows.find(value=>value.id===event.target.value);if(row)patch({credentialId:row.id,credentialRevision:row.revision});else{const next:Record<string,unknown>={...node.data,credentialId:''};delete next.credentialRevision;onChange(next);}}}><option value="">Selecione pelo nome</option>{rows.map(row=><option key={row.id} value={row.id}>{row.name} · {row.type}</option>)}</select></label>
   <button type="button" disabled={!editable||loading} onClick={()=>void load()}>Atualizar credenciais</button>{cursor&&<button type="button" disabled={!editable||loading} onClick={()=>void load(cursor)}>Carregar mais credenciais</button>}
   {!loading&&!rows.length&&!error&&<p>Nenhuma credencial HTTP ativa. Cadastre uma credencial e seus destinos permitidos em Credenciais.</p>}
   {selected&&<p>Destinos permitidos: {selected.allowedOrigins.join(', ')||'configure em Credenciais'}</p>}
   {warning&&<p role="alert">{warning}</p>}
   <label>Endereço HTTPS da consulta<input disabled={!editable} maxLength={2048} value={String(node.data.url??'')} onChange={event=>patch({url:event.target.value})} placeholder="https://api.empresa.com/clientes"/></label>
+  <label>Conteúdo da resposta em caso de sucesso<select disabled={!editable} value={String(node.data.responseMode??'full')} onChange={e=>patch({responseMode:e.target.value})}><option value="full">Status, cabeçalhos e corpo</option><option value="body">Somente o corpo</option></select></label>
   <label>Guardar resposta na variável<input disabled={!editable} value={String(node.data.target??'')} onChange={event=>patch({target:event.target.value})}/></label>
   <h4>Parâmetros de consulta</h4>{parameters.map(([name,value],index)=><div key={index}><label>Nome do parâmetro {index+1}<input disabled={!editable} maxLength={64} value={name} onChange={event=>{const next=event.target.value;if(parameters.some(([other],i)=>i!==index&&other===next)){setLocalError('Use nomes diferentes para os parâmetros.');return;}setLocalError('');replaceParameters(parameters.map((entry,i)=>i===index?[next,entry[1]]:entry));}}/></label><label>Valor do parâmetro {index+1}<input disabled={!editable} maxLength={2048} value={String(value??'')} onChange={event=>replaceParameters(parameters.map((entry,i)=>i===index?[entry[0],event.target.value]:entry))}/></label><button type="button" disabled={!editable} onClick={()=>replaceParameters(parameters.filter((_entry,i)=>i!==index))}>Remover parâmetro {index+1}</button></div>)}
   <button type="button" disabled={!editable||loading||parameters.length>=20} onClick={()=>{let index=1;while(parameters.some(([name])=>name==='parametro'+index))index++;replaceParameters([...parameters,['parametro'+index,'']]);}}>Adicionar parâmetro de consulta</button>
   <label>Tempo limite da consulta (ms)<input disabled={!editable} type="number" min={100} max={30000} value={String(node.data.timeoutMs??'')} onChange={event=>patch({timeoutMs:Number(event.target.value)})}/></label>
   <label>Tamanho máximo da resposta (bytes)<input disabled={!editable} type="number" min={1024} max={32768} value={String(node.data.maxResponseBytes??'')} onChange={event=>patch({maxResponseBytes:Number(event.target.value)})}/></label>
-  <label>Novas tentativas de consulta<select disabled={!editable} value={String(node.data.retryAttempts??0)} onChange={event=>patch({retryAttempts:Number(event.target.value)})}>{[0,1,2].map(value=><option key={value}>{value}</option>)}</select></label>
+  <label>Novas tentativas de consulta<select disabled={!editable||writing} value={String(node.data.retryAttempts??0)} onChange={event=>patch({retryAttempts:Number(event.target.value)})}>{[0,1,2].map(value=><option key={value}>{value}</option>)}</select></label>
  </div>;
 }

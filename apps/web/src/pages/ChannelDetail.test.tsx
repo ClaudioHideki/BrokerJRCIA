@@ -17,7 +17,7 @@ const automationId = '11111111-2222-4333-8444-555555555555';
 const timestamp = '2030-01-01T12:00:00.000Z';
 const initialSettings = { rejectCall: false, msgCall: 'Ligue para nossa central', groupsIgnore: true, alwaysOnline: false, readMessages: false, readStatus: false, syncFullHistory: false };
 
-function setup(provider: ChannelV1['provider'] = 'QR', role: BrowserSession['activeOrganization']['role'] = 'OWNER') {
+function setup(provider: ChannelV1['provider'] = 'QR', role: BrowserSession['activeOrganization']['role'] = 'OWNER', search='') {
   const organization = { id: organizationId, name: 'Empresa', slug: 'empresa', role };
   const common = { schemaVersion: 1 as const, id, organizationId, identity: { displayName: 'Conexão da empresa', maskedAddress: '****0100' },
     transportStatus: 'CONNECTED' as const, providerStatus: 'READY' as const, automationStatus: 'UNBOUND' as const, humanStatus: 'UNBOUND' as const,
@@ -44,7 +44,7 @@ function setup(provider: ChannelV1['provider'] = 'QR', role: BrowserSession['act
   }) as unknown as ApiClient['request'] & ReturnType<typeof vi.fn>;
   const client = { request, restore: vi.fn(async () => ({ user: { id: account, email: 'owner@example.test' }, activeOrganization: organization, organizations: [organization] })),
     registerTenantPurge: vi.fn(() => () => undefined), subscribeToSessionExpiration: vi.fn(() => () => undefined) } as unknown as ApiClient;
-  render(<SessionProvider client={client}><MemoryRouter initialEntries={[`/channels/${id}`]}><Routes>
+  render(<SessionProvider client={client}><MemoryRouter initialEntries={[`/channels/${id}${search}`]}><Routes>
     <Route path="/channels/:id" element={<ProtectedRoute><ChannelDetailPage /></ProtectedRoute>} />
   </Routes></MemoryRouter></SessionProvider>);
   return { request };
@@ -129,10 +129,14 @@ describe('canonical connection workspace areas', () => {
     expect(screen.getByLabelText('Automação publicada')).toHaveValue(automationId);
     fireEvent.click(screen.getByRole('button', { name: 'Vincular automação' }));
     expect(await screen.findByText('Automação vinculada. Novas mensagens usarão esta versão.')).toBeVisible();
-    expect(request).toHaveBeenCalledWith(`/v1/channels/${id}/automation`, expect.objectContaining({ method: 'PUT', body: JSON.stringify({ automationId, expectedOwnerRevision: 7 }) }));
+    expect(request).toHaveBeenCalledWith(`/v1/channels/${id}/automation`, expect.objectContaining({ method: 'PUT', body: JSON.stringify({ automationId, version: 1, expectedOwnerRevision: 7 }) }));
   });
 });
 
+it('abre o atendimento pelo link de correção dos destinos',async()=>{
+  setup('META','OWNER','?area=attendance');
+  await waitFor(()=>expect(screen.getByRole('tab',{name:'Atendimento'})).toHaveAttribute('aria-selected','true'),{timeout:2100});
+});
 describe('canonical pairing status recovery', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
   function lifecycle(initial: ChannelV1['transportStatus'], status: () => Promise<unknown>, pairStatus: ChannelV1['transportStatus'] = 'PAIRING') {
@@ -247,3 +251,11 @@ describe('canonical pairing status recovery', () => {
     expect(fixture.request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 });
+
+it('opens Flow for an official channel without binding or sending',async()=>{
+ const {request}=setup('META','OWNER','?area=flow')
+ await waitFor(()=>expect(screen.getByRole('tab',{name:'Flow'})).toHaveAttribute('aria-selected','true'))
+ expect(await screen.findByRole('option',{name:/Triagem/})).toBeVisible()
+ expect(screen.getByRole('link',{name:'Criar ou publicar fluxo'})).toHaveAttribute('href','/automations?channel='+id+'&area=flow')
+ expect(request.mock.calls.some(([,options])=>options?.method && options.method!=='GET')).toBe(false)
+})

@@ -10,7 +10,7 @@ test('caixa QR, rascunho JSON, publicação, vínculo e arquivamento na jornada 
  await expect(page.getByRole('heading',{name})).toBeVisible();const boxUrl=page.url();
  await page.getByRole('button',{name:'Gerar QR Code'}).click();await expect(page.getByRole('img',{name:'QR Code para conectar o WhatsApp'})).toBeVisible();
  await expect(page.getByText('Conectado',{exact:true})).toBeVisible({timeout:30000});
- await page.goto('/legacy/flows');await expect(page).toHaveURL(new RegExp('/automations$'));await page.getByRole('link',{name:'Nova automação'}).click();
+ await page.goto('/legacy/flows');await expect(page).toHaveURL(new RegExp('/automations$'));await page.getByRole('link',{name:'Criar bot'}).click();
  const graph=welcomeFlow();graph.nodes.forEach(n=>{n.position.x-=5000;n.position.y-=3000;});graph.nodes.find(n=>n.type==='message')!.data.text='';
  await expect(page.getByLabel('Arquivo JSON')).toBeEnabled();
  await page.getByLabel('Arquivo JSON').setInputFiles({name:'qa.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'jrc-flows/1',flow:{name:'QA automação '+name,graph}}))});

@@ -8,6 +8,7 @@ const MenuAttemptConfigV1Schema=z.object({
 }).passthrough();
 export const MenuWaitConfigV2Schema=z.object({
   menuConfigVersion:z.literal(2),
+  choiceStorage:z.enum(['NUMBER','LABEL','NONE']).optional(),
   maxAttempts:z.number().int().min(1).max(100),
   errorMessage:z.string().trim().min(1).max(4096),
   timeoutSeconds:z.number().int().min(1).max(604800).optional(),

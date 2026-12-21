@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import {channelSetupNavigation} from "../channels/setup-navigation.js";
 import { Link } from "react-router";
 import { useApiClient, useSession } from "../auth/SessionProvider.js";
 
+import {MetaInboxes,type Inbox} from "./MetaInboxes.js";
 interface Connection {
   id: string;
   channelId: string;
@@ -80,8 +82,12 @@ export function MetaConnectPage() {
   const client = useApiClient();
   const { session, tenantRevision } = useSession();
   const organizationId = session?.activeOrganization.id;
+  const [boxes,setBoxes]=useState<Inbox[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [configured, setConfigured] = useState(false);
+  const [query,setQuery]=useState("");
+  const [status,setStatus]=useState("");
+  const filtered=connections.filter(c=>(!status||status===c.status)&&[c.phoneNumberId,c.wabaId].some(value=>value?.includes(query.trim())));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -96,18 +102,19 @@ export function MetaConnectPage() {
     if (current !== version.current) return;
     const data = await client.request<{
       configured: boolean;
-      connections: Connection[];
+      connections: Connection[];inboxes?:Inbox[];
     }>("/v1/meta-onboarding", signal ? { signal } : undefined);
     if (current === version.current) {
       setConfigured(data.configured);
-      setConnections(data.connections);
+      setConnections(data.connections);setBoxes(data.inboxes??[]);
     }
   }
   useLayoutEffect(() => {
     const controller = new AbortController();
     const current = ++version.current;
     setConfigured(false);
-    setConnections([]);
+    setConnections([]);setBoxes([]);
+    setQuery("");setStatus("");
     setSignup(null);
     setError("");
     setNotice("");
@@ -381,14 +388,30 @@ export function MetaConnectPage() {
               uma etapa adicional de integração.
             </p>
           </section>
+          {!loading&&<MetaInboxes key={JSON.stringify([organizationId,tenantRevision,boxes])} boxes={boxes} connections={connections} busy={busy} save={data=>void action(async current=>{
+            const result=await client.request<{created?:number}>('/v1/meta-onboarding/inboxes'+('id' in data?'/'+data.id+'/connection':''),{
+              method:'id' in data?'PUT':'POST',body:JSON.stringify('id' in data?{connectionId:data.connectionId}:data)
+            });
+            await load(current);
+            if(current===version.current)setNotice('id' in data?'Número vinculado à caixa.':result.created===0?'Caixas já cadastradas.':'Caixas salvas.');
+          })}/>}
           <h2>Contas autorizadas</h2>
           {!connections.length && !loading && (
             <p>Nenhuma conta oficial autorizada nesta empresa.</p>
           )}
-          <ul className="connection-grid">
-            {connections.map((connection) => (
+          {connections.length>0&&<section className="meta-flow-filter" aria-label="Filtros dos números oficiais">
+            <label>Pesquisar por ID do número ou WABA<input type="search" maxLength={64} value={query} onChange={e=>setQuery(e.target.value)} /></label>
+            <label>Situação da conexão<select value={status} onChange={e=>setStatus(e.target.value)}>
+              <option value="">Todas</option><option value="READY">Pronta</option><option value="PENDING">Pendente</option><option value="REVOKED">Desativada</option>
+            </select></label>
+            <button className="button button--secondary" type="button" onClick={()=>{setQuery("");setStatus("")}}>Limpar filtros</button>
+            <span role="status">{filtered.length?filtered.length+" de "+connections.length:"Nenhuma conexão corresponde aos filtros."}</span>
+          </section>}
+          <ul className="connection-grid meta-official-grid">
+            {filtered.map((connection) => (
               <li key={connection.id} className="panel">
                 <h3>Número Meta {connection.phoneNumberId}</h3>
+                <small>ID do número na API oficial · WABA {connection.wabaId}</small>
                 <span
                   className={`status status--${connection.status === "READY" ? "success" : connection.status === "REVOKED" ? "danger" : "pending"}`}
                 >
@@ -405,6 +428,7 @@ export function MetaConnectPage() {
                     </li>
                   ))}
                 </ul>
+                <MetaFlowLinks connection={connection}/>
                 {!!connection.managementEvents?.length && <details>
                   <summary>Últimos avisos da Meta</summary>
                   <ul>{connection.managementEvents.map(event=><li key={event.field}>
@@ -501,4 +525,16 @@ export function MetaConnectPage() {
       )}
     </section>
   );
+}
+
+function MetaFlowLinks({connection}:{connection:Connection}){
+  if(connection.status==="REVOKED")return null;
+  const nav=channelSetupNavigation("?channel="+encodeURIComponent(connection.id)+"&area=flow");
+  if(!nav.channelPath)return null;
+  return <section className="meta-flow-links">
+    <strong>Chatbot desta caixa</strong>
+    <p>{connection.status==="READY"?"Confira o vínculo e a versão na aba Flow.":"Prepare o rascunho enquanto resolve as pendências da Meta."} Abrir o editor não ativa o bot nem envia mensagens.</p>
+    <Link className="button button--secondary" to={nav.channelPath}>Flow da caixa</Link>
+    <Link className="button button--secondary" to={"/automations"+nav.suffix}>Abrir chatbots</Link>
+  </section>
 }

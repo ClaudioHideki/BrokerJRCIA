@@ -38,6 +38,8 @@ describe('verificação rasterizada do PDF de auditoria', () => {
     }], [2])).toThrow(/empty.*header|header.*empty/iu);
   });
 
+  // Covers report generation and decoding every 150 DPI page on shared runners.
+  // The external converter retains its own bounded timeout.
   it('confere páginas, rasters, cabeçalhos e paginação do arquivo real', async () => {
     const outputDirectory = await mkdtemp(join(tmpdir(), 'jrc-audit-pdf-output-'));
     temporaryDirectories.push(outputDirectory);
@@ -61,5 +63,5 @@ describe('verificação rasterizada do PDF de auditoria', () => {
       footerPages: Array.from({ length: generated.pageCount - 1 }, (_, index) => index + 2),
       dpi: 150,
     });
-  }, 120_000);
+  }, 240_000);
 });

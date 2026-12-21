@@ -89,8 +89,6 @@
   }
 }
 .console-shell {
-  --jrc-primary: #2466df;
-  --jrc-primary-hover: #1d54bb;
   --jrc-heading: #18263d;
   --jrc-text: #33435b;
   --jrc-text-muted: #596b83;
@@ -340,13 +338,13 @@
   font-weight: 600;
 }
 .console-shell .button--primary {
-  background: #2466df;
-  color: #fff;
-  border-color: #2466df;
+  background: var(--jrc-primary);
+  color: var(--jrc-on-primary);
+  border-color: var(--jrc-primary);
   box-shadow: 0 2px 3px rgb(27 82 173 / 10%);
 }
 .console-shell .button--primary:hover {
-  background: #1d54bb;
+  background: var(--jrc-primary-hover);
 }
 .console-shell .button--ghost {
   background: #fff;

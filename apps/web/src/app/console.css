@@ -23,6 +23,18 @@ button, a, input, select { outline-offset: 3px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .centered-state { display: grid; min-height: 100vh; place-items: center; color: var(--jrc-heading); }
 
+.jrc-app :is(.auth-page, .console-shell, .admin-auth) {
+  --jrc-primary: #115fb9;
+  --jrc-primary-hover: #0c478a;
+  --jrc-on-primary: #fff;
+  --jrc-focus: #115fb9;
+  --jrc-surface: #fff;
+  --jrc-border-brand: #cedff4;
+  --jrc-auth-accent: #dbeaff;
+  --jrc-auth-start: #f3f8ff;
+  --jrc-auth-middle: #fff;
+  --jrc-auth-end: #edf5ff;
+}
 .auth-page {
   min-height: 100vh;
   display: grid;
@@ -154,3 +166,78 @@ button, a, input, select { outline-offset: 3px; }
 .platform-overview .panel { display:flex; flex-direction:column; gap:10px; }
 .platform-overview strong { font-size:2rem; }
 @media(max-width:700px) { .platform-overview { grid-template-columns:1fr; } }
+
+.meta-flow-filter {display:flex;align-items:end;flex-wrap:wrap;gap:1rem;margin-block:1rem}
+.meta-flow-filter label {display:grid;gap:.4rem;min-width:0}
+.meta-flow-filter :is(input,select) {min-height:44px;max-width:100%;min-width:0;padding:.5rem;border:1px solid var(--jrc-border);border-radius:var(--jrc-radius-md);background:var(--jrc-surface);color:inherit}
+.meta-official-grid>li {min-width:0;overflow-wrap:anywhere}
+.meta-flow-links {margin-block:1rem;display:flex;gap:.5rem;flex-wrap:wrap;border-top:1px solid var(--jrc-border);padding-top:1rem}
+.meta-flow-links p {flex-basis:100%;margin:0 0 .5rem}
+.meta-official-grid .meta-flow-links a.button {display:inline-flex;padding:.65rem .8rem;min-height:44px}
+@media(max-width:600px){.meta-flow-filter label,.meta-flow-links a{flex:1 0 100%}.connection-grid.meta-official-grid{grid-template-columns:minmax(0,1fr)}}
+
+.jrc-inboxes {margin-block:1.5rem;overflow-wrap:anywhere}
+.jrc-inboxes>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem;margin-top:1rem}
+.jrc-inboxes article {padding:1rem;border:1px solid #d6e2ed;border-radius:1rem;background:white;color:#14334d;min-width:0}
+.jrc-inboxes form {display:flex;gap:.75rem;flex-wrap:wrap;align-items:end}
+.page-content .jrc-inboxes form label {display:grid;grid-template-columns:1fr;gap:.35rem;flex:1 1 16rem;min-width:0}
+.page-content .jrc-inboxes form :is(textarea,select) {font:inherit;padding:.65rem;border-radius:.5rem;border:1px solid #869fb4;max-width:100%;box-sizing:border-box;min-width:0}
+.jrc-inboxes button {background:#07599b;color:white;border:0;border-radius:.5rem;font-weight:600;padding:.75rem 1rem;cursor:pointer}
+.jrc-inboxes button:disabled {opacity:.6;cursor:default}
+
+.jrc-flow-summary {margin:1.25rem 0;color:#173552;min-width:0}
+.jrc-flow-summary header,.jrc-flow-summary header div {display:flex;flex-wrap:wrap;align-items:center;gap:.8rem;justify-content:space-between}
+.jrc-flow-summary header a {font-weight:600;font-size:.9rem;color:#07599b;text-underline-offset:.25rem}
+.jrc-flow-summary dl {display:grid;gap:.75rem;margin:.9rem 0 .5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))}
+.jrc-flow-summary dl div {background:white;border-radius:.75rem;padding:.9rem;border:1px solid #d6e2ed}
+.jrc-flow-summary dd {margin:.25rem 0 0;font-size:1.65rem;font-weight:700;color:#07599b}
+.jrc-flow-summary dt,.jrc-flow-summary small {font-size:.85rem;color:#425b73}
+
+/* Entrada de empresas e navegação do painel autenticado */
+.auth-card.tenant-login {
+  width: min(100%, 420px);
+  gap: 20px;
+  padding: clamp(20px, 5vw, 34px);
+}
+.tenant-login > img { justify-self: center; width: 108px; height: auto; }
+.tenant-login h1 { margin: 0; font-size: 1.55rem; text-align: center; }
+.tenant-login label { font-size: .93rem; font-weight: 600; }
+.tenant-login form :is(input,button) { width: 100%; min-height: 46px; }
+.tenant-login > a { text-align: center; font-size: .89rem; color: var(--jrc-primary); }
+.tenant-login form input:focus-visible { border-color: var(--jrc-primary); }
+.tenant-login form button { font-weight: 650; }
+.company-areas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 14px;
+  margin: 0 0 22px;
+}
+.company-areas > a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 13px;
+  align-items: center;
+  padding: 18px 16px;
+  border: 1px solid var(--jrc-border, #d3e0ea);
+  border-radius: 12px;
+  background: var(--jrc-surface, #fff);
+  color: var(--jrc-text, #14354c);
+  text-decoration: none;
+}
+.company-areas > a:is(:focus-visible,:hover) {
+  border-color: var(--jrc-primary);
+  box-shadow: 0 2px 10px #115fb918;
+}
+.company-areas .area-symbol {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: #edf5ff;
+  color: var(--jrc-primary);
+  border-radius: 12px;
+}
+.company-areas a:is(:focus-visible,:hover) .area-symbol { color: white; background: var(--jrc-primary); }
+.company-areas strong { display: block; font-size: 1.03rem; line-height: 1.25; }
+.company-areas small { display: block; margin-top: 4px; color: var(--jrc-text-muted, #496178); font-size: .85rem; }
+.company-areas > a > svg { color: var(--jrc-primary); }

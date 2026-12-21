@@ -1,0 +1,16 @@
+button.script-launch,
+.script-desk button {
+  color:#105ba8;
+  border-color:#c7daee;
+  background:#edf5ff;
+}
+.script-desk header small { color:#105ba8 }
+.script-desk footer button+button { background:#115fb9; color:#fff }
+.script-desk .script-actions { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 }
+.script-desk .script-actions button { width:auto }
+.script-desk .script-grid section { min-width:0; overflow-wrap:anywhere }
+.script-desk .script-grid section+section { background:#f1f6fc; align-self:start }
+.script-desk .script-grid output { border-left-color:#115fb9 }
+.script-desk .script-grid [role=alert] { color:#a12a2a }
+.script-desk .script-grid [aria-invalid=true] { border-color:#bc3838 }
+.script-desk :is(input,select,textarea,button):focus-visible { outline:3px solid #7baefa; outline-offset:2px }

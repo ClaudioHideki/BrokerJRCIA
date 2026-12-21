@@ -97,6 +97,12 @@ const ROUTE_POLICIES = Object.freeze({
     'READ_ONLY_BOUNDED_DIAGNOSTICS', 'NO_STORE_METADATA_ONLY',
     'RLS_AUTHENTICATED_TENANT_ACTIVE_ORGANIZATION_DELIVERY_STATUS_NEGOTIATED_ACK_MODE_CORRELATED_RECEIPT_METADATA_NO_PROCESSING_OR_CUSTODY_CLAIM_NO_REMOTE_RESPONSE_BODY_OR_SECRET',
   ),
+  'GET /v1/automations/ligo/history': policy('apps/api/src/http/routes/automations.ts',
+    'JWT_CURRENT_MEMBERSHIP','OWNER_ADMIN',true,'READ_ONLY','NO_STORE_METADATA_ONLY',
+    'RLS_CURRENT_ORGANIZATION_AUTOMATION_DRAFT_ACCESS'),
+  'POST /v1/automations/ligo/import': policy('apps/api/src/http/routes/automations.ts',
+    'JWT_CURRENT_MEMBERSHIP','OWNER_ADMIN',true,'UNIQUE_TENANT_BOT_GROUP_REVISION','NO_STORE_METADATA_ONLY',
+    'RLS_CURRENT_ORGANIZATION_AUTOMATION_DRAFT_ACCESS'),
   'GET /v1/automations/{id}/resource-channels': policy('apps/api/src/http/routes/automations.ts',
     'JWT_CURRENT_MEMBERSHIP', 'CURRENT_MEMBER', true, 'READ_ONLY_ROOT_BOUND_CURSOR', 'NO_STORE_METADATA_ONLY',
     'RLS_CURRENT_ORGANIZATION_AUTHORIZED_ROOT_CHANNEL_METADATA'),
@@ -349,6 +355,7 @@ const ROUTE_POLICIES = Object.freeze({
   'GET /v1/integrations/chatwoot/connections/{id}/attendance-catalog': policy('apps/api/src/http/routes/integrations.ts','JWT_CURRENT_MEMBERSHIP','OWNER_ADMIN',true,'READ_ONLY','NO_STORE_METADATA_ONLY','RLS_CURRENT_CHANNEL_ACCOUNT_INBOX_APPROVED_DESTINATION_CREDENTIAL_REVISION_RECHECK'),
   ...Object.fromEntries([
     'GET /v1/automations/status', 'GET /v1/automations', 'GET /v1/automations/{id}',
+    'POST /v1/automations/{id}/grouped-preview',
     'GET /v1/automations/migrations/legacy',
     'GET /v1/automations/{id}/versions', 'GET /v1/automations/{id}/bindings',
     'GET /v1/executions', 'GET /v1/executions/{id}',
@@ -748,6 +755,8 @@ const ROUTE_POLICIES = Object.freeze({
   ),
   ...Object.fromEntries(
     [
+      "POST /v1/meta-onboarding/inboxes",
+      "PUT /v1/meta-onboarding/inboxes/{id}/connection",
       "GET /v1/meta-onboarding",
       "POST /v1/meta-onboarding/start",
       "POST /v1/meta-onboarding/complete",
@@ -765,7 +774,7 @@ const ROUTE_POLICIES = Object.freeze({
           ? "ONE_TIME_TENANT_USER_STATE"
           : "NOT_APPLICABLE",
         "NONE",
-        "RLS_ORGANIZATION_ASSETS_VERIFIED_BY_META",
+        route.includes("/inboxes") ? "RLS_ORGANIZATION_INBOX" : "RLS_ORGANIZATION_ASSETS_VERIFIED_BY_META",
       ),
     ]),
   ),

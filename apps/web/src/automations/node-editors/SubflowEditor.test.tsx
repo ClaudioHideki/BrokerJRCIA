@@ -91,3 +91,12 @@ describe('published subflow selection with the real scoped DTO',()=>{
   expect(screen.getByLabelText('Destino Continuar')).toBeVisible();expect(screen.queryByLabelText('ID da automação')).not.toBeInTheDocument();
  });
 });
+
+it('converts a reviewed group in place without guessing its published target',()=>{
+ const change=vi.fn()
+ const group={id:'a'.repeat(24),type:'unsupported',label:'Grupo',position:{x:80,y:50},data:{sourceType:'Group'}}
+ render(<FlowCanvas graph={{nodes:[group],edges:[]}} editable onChange={change} subflowContext={{client:{request:vi.fn()} as unknown as ApiClient,organizationId:org,rootAutomationId:root}}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Configurar Grupo'}))
+ fireEvent.click(screen.getByRole('button',{name:'Configurar como subfluxo versionado'}))
+ expect(change.mock.lastCall?.[0].nodes).toEqual([{...group,type:'subflow',data:{}}])
+})
