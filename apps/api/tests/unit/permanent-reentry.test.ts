@@ -5,6 +5,17 @@ describe('permanent remote conversation', () => {
   const scope = {organizationId:'tenant',channelId:'channel',integrationId:'integration',accountId:11,inboxId:21};
   const remote = {id:42,account_id:11,inbox_id:21,status:'pending',meta:{sender:{id:7},assignee:null,team:null}};
   const config = 'tenant/channel/integration/11/21';
+  it('admits a retained assignment only for a resolved conversation verified by the central',()=>{
+    const closed={...remote,status:'resolved',branef_resolution:{enabled:true,menu_reentry:true},
+      meta:{...remote.meta,team:{id:4},assignee:{id:18,type:'user'}}};
+    expect(canReuse(config,scope,closed,42,7)).toBe(true);
+    expect(canReuse(config,scope,{...closed,branef_resolution:{enabled:true,menu_reentry:false}},42,7)).toBe(false);
+    expect(canReuse(config,scope,{...closed,status:'open'},42,7,'next/42','next')).toBe(false);
+    expect(canReuse(config,scope,{...closed,status:'pending'},42,7)).toBe(false);
+    expect(canReuse(config,scope,{...closed,meta:{...closed.meta,assignee_type:'AgentBot'}},42,7)).toBe(false);
+    expect(canReuse(config,scope,closed,42,8)).toBe(false);
+    expect(canReuse(undefined,scope,closed,42,7)).toBe(false);
+  });
   it('requires opt-in for the precise scope and checks the sender and conversation', () => {
     expect(canReuse(config,scope,remote,42,7)).toBe(true);
     for (const key of Object.keys(scope))

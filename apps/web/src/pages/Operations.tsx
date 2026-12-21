@@ -12,6 +12,8 @@ import {
 } from "../broker/components.js";
 import { downloadCsv } from "../broker/import.js";
 import { Icon } from "../broker/Icon.js";
+import { reportDays, type ReportFilter } from "./report-days.js";
+import "./report-days.css";
 export function HealthPage() {
   const [days, setDays] = useState(7);
   const state = useOverview(days);
@@ -143,22 +145,30 @@ export function HealthPage() {
 }
 export function ReportsPage() {
   const [days, setDays] = useState(30);
+  const initial: ReportFilter = {from:"",to:"",state:"all"};
+  const [filter, setFilter] = useState<ReportFilter>(initial);
   const state = useOverview(days);
-  const { data } = state;
+  const summary = state.data;
+  const invalid = Boolean(filter.from && filter.to && filter.from > filter.to);
+  const data = summary && !invalid ? {...summary, ...reportDays(summary.daily, filter)} : null;
+  const dates = summary?.daily.map(day => day.date).sort();
+  const first = dates?.[0];
+  const last = dates?.at(-1);
+  const updatePeriod = (n:number) => {setDays(n);setFilter(initial);};
   return (
     <section>
       <PageHeading
         title="Relatórios e BI"
         description="Entenda o volume e os resultados das mensagens armazenadas."
       >
-        <Period days={days} setDays={setDays} />
+        <Period days={days} setDays={updatePeriod} />
         <button
           className="button button--primary"
-          disabled={!data}
+          disabled={!data?.daily.length}
           onClick={() => {
             if (data)
               downloadCsv(
-                "jrc-mensagens-" + data.observedAt.slice(0, 10) + ".csv",
+                `jrc-mensagens-${filter.from || first}-${filter.to || last}-${filter.state}.csv`,
                 [
                   [
                     "Data UTC",
@@ -185,6 +195,21 @@ export function ReportsPage() {
         </button>
       </PageHeading>
       <DataState {...state} />
+      {summary && <section className="panel report-days" aria-label="Filtros do relatório">
+        <div className="report-days__controls">
+          <label>De (UTC)<input type="date" min={first} max={last} value={filter.from} onChange={e=>setFilter({...filter,from:e.target.value})}/></label>
+          <label>Até (UTC)<input type="date" min={first} max={last} value={filter.to} onChange={e=>setFilter({...filter,to:e.target.value})}/></label>
+          <label>Exibir dias<select value={filter.state} onChange={e=>setFilter({...filter,state:e.target.value as ReportFilter['state']})}>
+            <option value="all">Todos os dias</option>
+            <option value="issues">Com falhas ou incertezas</option>
+            <option value="failed">Com falhas</option>
+            <option value="uncertain">Com entregas incertas</option>
+          </select></label>
+          <button type="button" className="button button--secondary" onClick={()=>setFilter(initial)}>Limpar filtros</button>
+        </div>
+        {invalid ? <p role="alert">A data inicial deve ser anterior ou igual à final.</p> :
+          <p role="status">{data?.daily.length ? `${data.daily.length} de ${summary.daily.length} dias. Os indicadores e o CSV incluem todas as mensagens desses dias.` : "Nenhum dia encontrado. Revise o intervalo e os filtros."}</p>}
+      </section>}
       {data ? (
         <>
           <div className="metric-grid metric-grid--four">
@@ -224,10 +249,22 @@ export function ReportsPage() {
           <section className="panel">
             <div className="panel-heading">
               <h2>Evolução do volume</h2>
-              <span className="subtle-tag">{days} dias · UTC</span>
+              <span className="subtle-tag">{data.daily.length} dias · UTC</span>
             </div>
-            <Chart data={data} />
+            {data.daily.length>0 && <Chart data={data} />}
           </section>
+          {data.daily.length>0 && <section className="panel report-days">
+            <div className="panel-heading"><h2>Entregas por dia</h2><span className="subtle-tag">{number(data.messages.failed)} falhas</span></div>
+            <div className="report-days__grid" tabIndex={0} role="region" aria-label="Detalhamento diário">
+              <table aria-label="Entregas por dia em UTC">
+                <thead><tr><th scope="col">Dia (UTC)</th><th scope="col">Recebidas</th><th scope="col">Saídas</th><th scope="col">Confirmadas</th><th scope="col">Falhas</th><th scope="col">Incertas</th></tr></thead>
+                <tbody>{[...data.daily].reverse().map(d=><tr key={d.date}>
+                  <th scope="row">{d.date.split('-').reverse().join('/')}</th><td>{number(d.incoming)}</td><td>{number(d.outgoing)}</td><td>{number(d.delivered)}</td>
+                  <td><strong>{number(d.failed)}</strong></td><td>{number(d.unknown)}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </section>}
           <section className="panel report-method">
             <h2>Como interpretar este relatório</h2>
             <p>

@@ -21,7 +21,9 @@ function readinessRequirements(catalog:AttendanceCatalog,teamId:unknown):string[
   if(catalog.capabilities.agentBot!=='SUPPORTED')requirements.push('Não foi possível confirmar a ausência de outro Agent Bot. Verifique o acesso e a compatibilidade da central e atualize os destinos.');
   if(catalog.remoteBot!==null)requirements.push(`Remova o Agent Bot ${catalog.remoteBot.name} da caixa na central e atualize os destinos para evitar dois robôs respondendo.`);
   const team=catalog.teams.find(candidate=>candidate.id===teamId);
-  if(team)disabledPolicy(`atribuição automática do time ${team.name}`,team.autoAssignment);
+  // Distribution within a verified team is allowed. The inbox policy is independent.
+  if(team && typeof team.autoAssignment !== 'boolean')
+    requirements.push(`Não foi possível verificar a atribuição automática do time ${team.name}. Atualize os destinos.`);
   return requirements;
 }
 

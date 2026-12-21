@@ -1535,6 +1535,20 @@ export function createChatwootWorker(options: ChatwootOptions) {
         .then(() => undefined),
     );
     if(historical){await finish(job);return;}
+    // Check only after durable mirror evidence so a failed GET can be retried
+    // without sending the contact message twice.
+    if(brokerOwnsConversation && job.kind==='MIRROR_MESSAGE' && message.direction==='INCOMING' && message.source==='CONTACT'){
+      const remoteId=Number(map.remote_conversation_id);
+      const waiting=await tx(org,async t=>(await t.query(`SELECT 1 FROM chatwoot_attendance_controls
+        WHERE organization_id=$1 AND channel_id=$2 AND conversation_id=$3 AND integration_id=$4
+          AND destination_revision=$5 AND account_id=$6 AND inbox_id=$7 AND remote_conversation_id=$8 AND state='INITIALIZING'`,
+        [org,c.channel_id,message.conversation_id,c.id,attendanceScope.destinationRevision,accountId,inboxId,remoteId])).rowCount);
+      if(waiting){
+        const canonical=await client.attendanceConversation(accountId,remoteId);
+        if(canonical.meta.sender.id!==Number(map.contact_id))throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
+        await tx(org,t=>initializeChatwootAttendanceMap(t,attendanceScope,{conversationId:message.conversation_id,remoteConversationId:remoteId,canonical}));
+      }
+    }
     if (
       message.direction === "OUTGOING" &&
       ["SENT", "DELIVERED", "READ", "FAILED"].includes(message.state)

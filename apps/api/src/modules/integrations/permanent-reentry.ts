@@ -2,11 +2,22 @@ import type {TenantTransaction} from '../../db/tenant-transaction.js';
 
 type Scope = {organizationId:string;channelId:string;integrationId:string;accountId:number;inboxId:number};
 type Remote = {id:number;account_id:number;inbox_id:number;status:string;
-  meta:{sender:{id:number};assignee:unknown;team:unknown}};
+  branef_resolution?:{enabled?:boolean|undefined;menu_reentry?:boolean|undefined}|null|undefined;
+  meta:{sender:{id:number};assignee:unknown;team:unknown;assignee_type?:string|null|undefined}};
+
+// This is a hint from the authenticated conversation read, never from a webhook.
+// Only the central may release a retained assignment on the next live message.
+export function retainedClosure(r:Remote):boolean {
+  if(r.status!=='resolved'||r.branef_resolution?.enabled!==true||r.branef_resolution.menu_reentry!==true||
+     r.meta.assignee_type==='AgentBot'||(r.meta.assignee===null&&r.meta.team===null))return false;
+  const agent=r.meta.assignee;
+  return agent===null||typeof agent==='object'&&('type' in agent?agent.type==='user':r.meta.assignee_type==='User');
+}
 export function canReuse(config:string|undefined,s:Scope,r:Remote,id:number,contact:number,reviewed?:string,next?:string):boolean {
   return config === [s.organizationId,s.channelId,s.integrationId,s.accountId,s.inboxId].join('/') &&
     r.id === id && r.account_id === s.accountId && r.inbox_id === s.inboxId && r.meta.sender.id === contact &&
-    (r.status === 'pending' || r.status === 'resolved' || (r.status==='open' && !!next && reviewed===next+'/'+id)) && r.meta.team === null && r.meta.assignee === null;
+    (retainedClosure(r) || (r.status === 'pending' || r.status === 'resolved' || (r.status==='open' && !!next && reviewed===next+'/'+id)) &&
+      r.meta.team === null && r.meta.assignee === null && r.meta.assignee_type==null);
 }
 
 // Only inside the worker transaction under the existing channel lock.

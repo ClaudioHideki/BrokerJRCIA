@@ -12,6 +12,24 @@ describe('canonical attendance greeting with real tenant transactions',()=>{
  let db:Awaited<ReturnType<typeof attendanceDatabase>>;
  beforeAll(async()=>{db=await attendanceDatabase();},60000);
  afterAll(async()=>{await db?.dispose();});
+ it('holds a retained assignment until the live mirror reopens the same contact in the central',async()=>{
+  const t=await seedAttendanceTenant(db.database);
+  await db.database.pool.query("update chatwoot_destinations set approval_status='APPROVED' where organization_id=$1",[t.org]);
+  await db.database.pool.query("insert into chatwoot_conversations(organization_id,integration_id,conversation_id,contact_id,source_id,remote_conversation_id) values($1,$2,$3,41,'synthetic',51)",[t.org,t.integration,t.conversation]);
+  const scope={...t.scope,credentialRevision:1};
+  const canonical={id:51,account_id:7,inbox_id:9,status:'resolved',updated_at:100,meta:{sender:{id:41},assignee:{id:12,type:'user'},team:{id:4}},
+    branef_resolution:{enabled:true,menu_reentry:true}};
+  const state=async()=> (await db.database.pool.query('select state from chatwoot_attendance_controls where organization_id=$1 and conversation_id=$2',[t.org,t.conversation])).rows[0].state;
+  await db.transact(t.org,tx=>initializeChatwootAttendanceMap(tx,scope,{conversationId:t.conversation,remoteConversationId:51,canonical,rotated:true}));
+  expect(await state()).toBe('INITIALIZING');
+  const pending={...canonical,status:'pending',updated_at:105,meta:{sender:{id:41},team:null,assignee:null}};
+  await db.transact(t.org,tx=>initializeChatwootAttendanceMap(tx,scope,{conversationId:t.conversation,remoteConversationId:51,canonical:pending}));
+  expect(await state()).toBe('READY');
+  await db.transact(t.org,tx=>initializeChatwootAttendanceMap(tx,scope,{conversationId:t.conversation,remoteConversationId:51,canonical:{...canonical,status:'open',updated_at:106}}));
+  expect(await state()).toBe('HUMAN');
+  await db.transact(t.org,tx=>initializeChatwootAttendanceMap(tx,scope,{conversationId:t.conversation,remoteConversationId:51,canonical:pending}));
+  expect(await state()).toBe('HUMAN');
+ });
  it('queues once with the confirmed protocol and retains its exact text after remote reentry',async()=>{
   const t=await seedAttendanceTenant(db.database),execution=randomUUID(),outbox=randomUUID(),lease=randomUUID(),binding=randomUUID();
   await db.database.pool.query('insert into flow_features(organization_id,enabled) values($1,true)',[t.org]);

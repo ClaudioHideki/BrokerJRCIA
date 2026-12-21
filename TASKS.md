@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## BRANEF · Validação local de 21/12/2026
+
+- [x] Corrigir a leitura do destino no simulador de transferência com coleta e a validação da distribuição pelo time. Manter as restrições da caixa.
+- [x] Preservar o bloqueio da URA até a confirmação da central quando o ciclo anterior retém a atribuição. Manter a decisão humana diante de uma intervenção posterior.
+- [x] Filtrar dias, indicadores e CSV pelo intervalo em UTC e por resultados de entrega. Build e 211 testes direcionados aprovados, além de 70 testes de integração em banco isolado.
+- [ ] Homologar um ciclo completo com o JRC de teste, conferir a configuração de reentrada do canal e verificar o recebimento da saudação uma única vez. Nenhuma publicação efetuada.
+
 ## Protocolo canônico e reentrada Branef — 07/12/2026
 
 - [x] Main remota conferida: `029818594b846ed0314d54c79d38239ddf5ec65a`. A imagem ativa do executor tem proveniência `6a1f4178f767ce380f4c9e11c75aeb12a3a73757`, descendente dessa main e com proteções adicionais. Checkout novo baseado na revisão ativa, preservando esses incrementos e o patch local do catálogo central.

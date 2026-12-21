@@ -1,0 +1,10 @@
+.report-days__controls {display:grid; gap:1rem; align-items:end; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+.report-days__controls label {display:grid; gap:.4rem; font-weight:600; font-size:.85rem}
+.report-days__controls :is(input,select) {min-width:0; width:100%; min-height:2.65rem; border:1px solid #94a3b8; border-radius:.55rem; padding:.55rem; font:inherit; background:inherit; color:inherit}
+.report-days p {font-size:.86rem; margin:.9rem 0 0}
+.report-days__grid {max-height:24rem; overflow:auto; font-variant-numeric:tabular-nums}
+.report-days__grid table {width:100%; border-collapse:collapse; white-space:nowrap}
+.report-days__grid :is(th,td) {padding:.72rem .9rem; text-align:right; border-bottom:1px solid #94a3b840}
+.report-days__grid th:first-child {text-align:left}
+.report-days__grid thead th {position:sticky; top:0; background:#153652; color:white}
+.report-days__grid tbody tr:hover {background:#0c8bb411}

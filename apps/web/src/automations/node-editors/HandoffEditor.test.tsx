@@ -99,15 +99,22 @@ describe('native handoff destination editor',()=>{
   mounted.rerender(<HandoffEditor client={client} organizationId={organizationId} node={{...node,data:{}}} editable onChange={change}/>);
   expect(screen.getByLabelText('Caixa de atendimento')).toHaveValue('');expect(screen.queryByLabelText('Time de atendimento')).toBeNull();
  });
- it.each([true,null])('explains active or unverified greeting, inbox assignment and selected-team assignment (%s)',async policy=>{
+ it('allows a verified auto-assigning team without weakening inbox policy',async()=>{
+  const ready={...catalog,teams:catalog.teams.map(team=>({...team,autoAssignment:true}))};
+  const client=api(async path=>path==='/v1/integrations/chatwoot'?status:ready);
+  render(<Harness client={client} initial={{...node,data:config}}/>);
+  expect(await screen.findByLabelText('Time de atendimento')).toHaveValue('7');
+  expect(screen.queryByRole('alert')).toBeNull();
+ });
+ it.each([true,null])('explains unsafe inbox settings independently of team distribution (%s)',async policy=>{
   const unsafe={...catalog,inboxPolicy:{greetingEnabled:policy,autoAssignmentEnabled:policy},teams:catalog.teams.map(team=>({...team,autoAssignment:policy}))};
   const change=vi.fn(),client=api(async path=>path==='/v1/integrations/chatwoot'?status:unsafe);
   render(<Harness client={client} initial={{...node,data:config}} change={change}/>);
   await screen.findByLabelText('Time de atendimento');expect(screen.getByText('A publicação e a transferência ficam bloqueadas até revisar a central:')).toBeVisible();
   expect(screen.getByText(/saudação automática da caixa/)).toBeVisible();
   expect(screen.getByText(/atribuição automática da caixa/)).toBeVisible();
-  expect(screen.getByText(/atribuição automática do time Comercial/)).toBeVisible();
-  if(policy===null)expect(screen.getAllByText(/estado não foi confirmado/i)).toHaveLength(3);
+  if(policy===null)expect(screen.getByText(/atribuição automática do time Comercial/)).toBeVisible();
+  else expect(screen.queryByText(/atribuição automática do time Comercial/)).toBeNull();
   expect(screen.getByLabelText('Time de atendimento')).toHaveValue('7');expect(change).not.toHaveBeenCalled();
  });
  it.each(['UNSUPPORTED','UNVERIFIED'] as const)('never treats an unobserved Agent Bot as absent (%s)',async capability=>{

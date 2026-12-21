@@ -258,6 +258,12 @@ export async function initializeChatwootAttendanceMap(tx:TenantTransaction,s:Cha
     FROM chatwoot_attendance_controls WHERE organization_id=$1 AND conversation_id=$2`,[s.organizationId,input.conversationId])).rows[0]!;
   if(current.integration_id!==s.integrationId||current.destination_revision!==s.destinationRevision||current.remote_conversation_id!==null&&Number(current.remote_conversation_id)!==input.remoteConversationId)
     throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
+  // The old assignment belongs to a closed cycle. Only the central may release
+  // it, on processing the incoming message. Never authorize a bot reply here.
+  const closure=record(raw.branef_resolution);
+  if(input.rotated && current.state==='INITIALIZING' && canonical.status==='resolved' &&
+    (canonical.teamId!==null || canonical.assignee.kind!=='NONE') &&
+    closure.enabled===true && closure.menu_reentry===true) return;
   await tx.query(`UPDATE chatwoot_attendance_controls SET remote_conversation_id=$3,observed_remote_updated_at=$4,
     state=CASE WHEN state='INITIALIZING' THEN 'READY' ELSE state END,updated_at=now() WHERE organization_id=$1 AND conversation_id=$2`,
     [s.organizationId,input.conversationId,input.remoteConversationId,canonical.remoteUpdatedAt]);

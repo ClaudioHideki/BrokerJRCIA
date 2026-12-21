@@ -753,6 +753,7 @@ export class ChatwootClient {
   }
   async attendanceConversation(accountId:number,conversationId:number) {
     const result=parseCatalog(z.object({id:integer,account_id:integer,inbox_id:integer,status:z.enum(['pending','open','resolved','snoozed']),
+      branef_resolution:z.object({enabled:z.boolean().optional(),menu_reentry:z.boolean().optional()}).nullish(),
       updated_at:z.number().finite().nonnegative().optional(),
       // GET show omits assignee/team when no assignment exists. Normalize only
       // those documented omissions; retain the remote control clock unchanged.

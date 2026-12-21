@@ -1,6 +1,6 @@
 import { useEffect,useMemo,useRef,useState,type ReactNode,type FormEvent } from 'react';
 import { Link,Navigate,useLocation,useNavigate,useParams } from 'react-router';
-import { AUTOMATION_SIMULATION_MAX_EVENTS, AutomationHandoffConfigSchema, welcomeFlow, getNodeDefinition, type NodeDiagnostic, type AutomationDefinitionV1,type AutomationGraphV1 } from '@jrc/contracts';
+import { AUTOMATION_SIMULATION_MAX_EVENTS, AutomationHandoffConfigSchema, AutomationHandoffDispatchV1Schema, welcomeFlow, getNodeDefinition, type NodeDiagnostic, type AutomationDefinitionV1,type AutomationGraphV1 } from '@jrc/contracts';
 import { ApiClientError,type ApiClient } from '../api/client.js';
 import { useApiClient,useSession } from '../auth/SessionProvider.js';
 import {channelSetupNavigation} from '../channels/setup-navigation.js';
@@ -30,7 +30,7 @@ import '../flows/flows.css';import '../automations/studio.css';
 const errorMessage=(error:unknown)=>error instanceof ApiClientError?`${error.message}${error.requestId?` Solicitação: ${error.requestId}`:''}`:'Não foi possível concluir. Tente novamente.';
 const statusLabel=(status:string)=>({DRAFT:'Rascunho',PUBLISHED:'Publicada',ARCHIVED:'Arquivada',QUEUED:'Na fila',RUNNING:'Executando',WAITING:'Aguardando',HANDOFF:'Bot pausado para transferência',COMPLETED:'Concluída',FAILED:'Falhou',CANCELED:'Cancelada',UNKNOWN:'Requer reconciliação'}[status]??status);
 function simulatedHandoffLabel(payload:Record<string,unknown>) {
- const parsed=AutomationHandoffConfigSchema.safeParse(payload);
+ const parsed=('intakeRequest' in payload ? AutomationHandoffDispatchV1Schema : AutomationHandoffConfigSchema).safeParse(payload);
  if(!parsed.success)return 'Transferência legada sem destino configurado: requer configuração antes de uma execução real.';
  if(parsed.data.handoffVersion===2)return 'Fila humana do Broker simulada. Nenhuma transferência real foi executada.';
  return `Transferência simulada para ${parsed.data.target.teamId!==null?`time ${parsed.data.target.teamId}`:`agente ${parsed.data.target.agentId}`}. Nenhuma atribuição foi feita na central.`;

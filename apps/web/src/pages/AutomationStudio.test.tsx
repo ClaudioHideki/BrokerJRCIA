@@ -31,6 +31,21 @@ function mountEditor(request:ApiClient['request'],search='') {
 
 beforeEach(()=>sessionStorage.clear());
 afterEach(()=>vi.restoreAllMocks());
+it('recognizes a dispatched intake handoff without exposing the captured fields',async()=>{
+ const request=vi.fn(async (path:string)=>{
+  if(path===`/v1/automations/${automationId}`)return definition;
+  if(path==='/v1/automation-nodes')return {data:AUTOMATION_NODE_CATALOG_V1};
+  if(path.endsWith('/simulate'))return {status:'HANDOFF',state:{variables:{}},trace:[],effects:[{kind:'HANDOFF',payload:{
+   handoffVersion:1,destination:{integrationId:automationId,destinationRevision:2,accountId:3,inboxId:13,credentialRevision:4},
+   target:{teamId:1,agentId:null},intakeRequest:{configuration_id:1,configuration_revision:2,input:{email:'fixture@example.test'}}
+  }}]};
+  throw Error(path);
+ }) as ApiClient['request'];
+ mountEditor(request);
+ fireEvent.click(await screen.findByRole('button',{name:'Testar'}));
+ expect(await screen.findByText(/Transferência simulada para time 1\./)).toBeVisible();
+ expect(screen.queryByText(/fixture@example|legada sem destino/)).toBeNull();
+});
 it('advances a versioned capture deadline using only a virtual elapsed event',async()=>{
  vi.spyOn(Date,'now').mockReturnValue(Date.parse('2030-01-01T00:00:00.000Z'));
  const bodies:Record<string,unknown>[]=[];
