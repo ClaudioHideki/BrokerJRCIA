@@ -17,7 +17,14 @@ import { persistQrContactEvent } from '../../src/modules/messaging/qr-contact-pe
 import { loadWorkerConfig } from '../../src/commands/messaging-worker.js';
 
 let db: Awaited<ReturnType<typeof attendanceDatabase>>;
-beforeAll(async () => { db = await attendanceDatabase(); }, 90_000);
+beforeAll(async () => { db = await attendanceDatabase();
+  if (process.env.TEST_ONLINE_MIRROR_INDEXES !== "1") return;
+  const ddl = await readFile(new URL('../../../../scripts/operations/online-mirror-indexes.sql', import.meta.url),'utf8');
+  const client = await db.database.pool.connect();
+  try {
+    for (let i=0;i<2;i++) for(const stmt of ddl.split(';')) if(stmt.trim()) await client.query(stmt);
+    expect((await client.query("select count(*)::int as n from pg_index where indrelid='integration_jobs'::regclass and indisvalid and indexrelid::regclass::text in ('broker_jobs_due_v1','broker_jobs_fence_v1')")).rows[0].n).toBe(2);
+  } finally { client.release(); } }, 90_000);
 afterAll(async () => { await db?.dispose(); });
 
 async function fleet(inboxes: number, receiverOrigin?: string) {
@@ -260,7 +267,7 @@ it('uses two real individual mirror processes and never sends a second message P
     const heart=join(directory,'heart-'+children.length);heartbeats.push(heart);
     const binary=fileURLToPath(new URL('../../dist/commands/messaging-worker.js',import.meta.url));
     const child=spawn(process.execPath,[binary,'--watch'],{stdio:'ignore',env:{
-      DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),PUBLIC_ORIGIN:t.options.publicOrigin,
+      ...(process.env.TEST_ONLINE_MIRROR_INDEXES === '1' ? {PGPASSWORD:process.env.PGPASSWORD} : {}),DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),PUBLIC_ORIGIN:t.options.publicOrigin,
       CHATWOOT_BASE_URL:origin,INTEGRATION_ENCRYPTION_KEY:t.options.encryptionKey,
       MESSAGING_WORKER_MODE:'allowlist',MESSAGING_WORKER_ORGANIZATIONS:t.org,MESSAGING_WORKER_LANE:'individual-mirrors',
       MESSAGING_WORKER_MIRROR_TARGETS_JSON:JSON.stringify(t.targets),WORKER_HEARTBEAT_FILE:heart}});

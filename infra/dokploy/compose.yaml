@@ -544,7 +544,7 @@ services:
       - backend
 
     mem_limit: 2g
-    cpus: 2
+    cpus: 4
 
 
   redis:
