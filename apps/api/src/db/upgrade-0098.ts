@@ -42,12 +42,34 @@ export function sharedInventoryForMode(mode: string | undefined, env: NodeJS.Pro
   return { count, sha256 };
 }
 
-export async function upgrade0098(target: UpgradeTarget, options: { apply: false } | { apply: true; approved: string[] }) {
-  const migrations = await loadExpectedMigrations(folder);
-  const targetIndex = migrations.findIndex(migration => migration.name === '0098_human_group_ingress');
-  if (targetIndex < 0) throw new Error('UPGRADE_TARGET_MISMATCH');
-  const expected = migrations.slice(0, targetIndex + 1);
-  const hashes = expected.slice(-2).map(migration => migration.hash);
+export function plan0104(expected: ExpectedMigration[], applied: AppliedMigration[], approved:string[]) {
+  if(expected.length!==105 || expected[103]?.name!=='0103_meta_flow_waits' ||
+    expected[104]?.name!=='0104_login_organization_share' || approved.length!==1 || approved[0]!==expected[104].hash)
+    throw new Error('UPGRADE_MANIFEST_MISMATCH');
+  if(applied.some((row,i)=>row.hash!==expected[i]?.hash || row.createdAt!==expected[i]?.createdAt)) throw new Error('UPGRADE_BASELINE_MISMATCH');
+  const status=compareMigrationStatus(expected,applied);
+  if(status.state==='CURRENT') return 'CURRENT';
+  if(status.state!=='PENDING'||status.appliedCount!==104) throw new Error('UPGRADE_BASELINE_MISMATCH');
+  return 'PENDING';
+}
+
+type UpgradeOptions = { apply: false } | { apply: true; approved: string[] };
+
+export function upgrade0098(target:UpgradeTarget,options:UpgradeOptions) {
+  return boundedUpgrade(target,options,98);
+}
+
+export function upgrade0104(target:UpgradeTarget,options:UpgradeOptions) {
+  return boundedUpgrade(target,options,105);
+}
+
+async function boundedUpgrade(target:UpgradeTarget,options:UpgradeOptions,version:98|105) {
+  const manifest=await loadExpectedMigrations(folder);
+  // Keep the historical command pinned to its original two SQL files.
+  const expected=version===98?manifest.slice(0,98):manifest;
+  const plan=version===98?plan0098:plan0104;
+  const steps=expected.slice(version===98?96:104);
+  const hashes = steps.map(migration => migration.hash);
   const client = new Client({ connectionString: target.connectionString, connectionTimeoutMillis: 5000 });
   await client.connect();
   try {
@@ -79,9 +101,9 @@ export async function upgrade0098(target: UpgradeTarget, options: { apply: false
       : await client.query('SELECT count(*) = 1 AND bool_and(id = $1::uuid) AS matched FROM public.organizations', [target.organizationId]);
     if (scope.rows[0]?.matched !== true) throw new Error('UPGRADE_ORGANIZATION_MISMATCH');
     const journal = await client.query<{hash: string; created_at: string}>('SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at');
-    const state = plan0098(expected, journal.rows.map(row => ({hash: row.hash, createdAt: Number(row.created_at)})), options.apply ? options.approved : hashes);
+    const state = plan(expected, journal.rows.map(row => ({hash: row.hash, createdAt: Number(row.created_at)})), options.apply ? options.approved : hashes);
     if (options.apply && state === 'PENDING') {
-      for (const migration of expected.slice(-2)) {
+      for (const migration of steps) {
         const sql = await readFile(resolve(folder, migration.name + '.sql'), 'utf8');
         if (createHash('sha256').update(sql).digest('hex') !== migration.hash) throw new Error('UPGRADE_MANIFEST_MISMATCH');
         await client.query(sql);

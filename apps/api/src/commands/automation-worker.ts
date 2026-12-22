@@ -19,7 +19,7 @@ import type { OrganizationTransaction } from '../db/tenant-transaction.js';
 import { lockAttendanceChannel } from '../modules/attendance/repository.js';
 import { reserveCentralAutomationSend } from '../modules/messaging/central-dispatcher.js';
 import {createConversationEffectRuntime} from '../modules/automations/conversation-runtime.js';
-import {createProtocolGreeting,type ProtocolGreeting} from '../modules/automations/protocol-greeting.js';
+import {createProtocolGreeting,PendingProtocolRead,type ProtocolGreeting} from '../modules/automations/protocol-greeting.js';
 import {createResolvedHandoffReconciler} from '../modules/attendance/resolved-handoff.js';
 
 export function loadAutomationWorkerConfig(environment:NodeJS.ProcessEnv){const databaseUrl=z.string().url().parse(environment.DATABASE_URL);
@@ -79,7 +79,8 @@ export function createAutomationEffectDispatcher(options:{
       // or provider send has started. Back off again for persistent failures.
       const waiting=code==='ATTENDANCE_PROTOCOL_WAITING_MIRROR'&&item.payload.jrcAttendanceProtocolVersion===1
         &&process.env.BRANEF_PERMANENT_REENTRY_SCOPE?.startsWith(item.organizationId+'/'+item.channelId+'/');
-      const delay=waiting?Math.min(30000,2000*2**Math.max(0,item.attempts-1)):30000;
+      const base=waiting?2000:error instanceof PendingProtocolRead?1000:30000;
+      const delay=Math.min(30000,base*2**Math.max(0,item.attempts-1));
       return {kind:'NOT_SENT',error:code,retryAt:new Date(Date.now()+delay)};
     }
   }};

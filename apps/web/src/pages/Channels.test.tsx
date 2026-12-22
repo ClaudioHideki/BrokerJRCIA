@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://jrc-broker.jrcws.cloud/"}
 import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { welcomeFlow } from '@jrc/contracts';
@@ -216,4 +217,31 @@ it('renders a BASE64 pairing challenge as an image data URL',async()=>{
  const channel={schemaVersion:1,id,organizationId:org,provider:'QR',identity:{displayName:'Parear',maskedAddress:null},providerReference:{providerAccountId:account,instanceId:id},transportStatus:'DISCONNECTED',providerStatus:'READY',automationStatus:'UNBOUND',humanStatus:'UNBOUND',revision:1,createdAt:timestamp,updatedAt:timestamp};
  const request=vi.fn(async(path:string)=>{if(path.endsWith('/pair'))return {provider:'QR',channel,operationId:null,replayed:false,pending:false,reconciliationRequired:false,action:{type:'QR_CODE',encoding:'BASE64',value:png,expiresAt:new Date(Date.now()+60000).toISOString()}};if(path.endsWith('/automation'))return {binding:null};if(path==='/v1/automations')return {data:[]};return channel;}) as ApiClient['request'];
  render(<App client={client(request)} initialEntries={['/channels/'+id]}/>);fireEvent.click(await screen.findByRole('button',{name:'Gerar QR Code'}));expect(await screen.findByRole('img',{name:'QR Code para conectar o WhatsApp'})).toHaveAttribute('src','data:image/png;base64,'+png);
+});
+
+it.each(['/channels/new','/channels/new?provider=qr','/channels/new?provider=central'])('offers only official onboarding for Grupo JRC on %s',async path=>{
+  const api=client(vi.fn(async()=>({})) as ApiClient['request']);
+  const activeOrganization={...session.activeOrganization,slug:'grupo-jrc'};
+  api.restore=vi.fn(async()=>({...session,activeOrganization,organizations:[activeOrganization]}));
+  render(<App client={api} initialEntries={[path]}/>);
+  expect(await screen.findByRole('button',{name:/WhatsApp oficial Meta/})).toBeVisible();
+  expect(screen.queryByText(/QR Code|Caixa já conectada na central/i)).toBeNull();
+  expect(document.querySelectorAll('.provider-card')).toHaveLength(1);
+});
+
+it.each(['/dashboard','/channels'])('shows only real Meta data across pages for Grupo JRC on %s',async path=>{
+  const base={schemaVersion:1,organizationId:org,transportStatus:'CONNECTED',providerStatus:'READY',automationStatus:'UNBOUND',humanStatus:'UNBOUND',revision:1,createdAt:timestamp,updatedAt:timestamp};
+  const request=vi.fn(async (url:string)=>{
+    if(url==='/v1/channels?pageSize=100')return {data:[{...base,id:account,provider:'QR',identity:{displayName:'Outra caixa',maskedAddress:null},providerReference:{providerAccountId:account,instanceId:account}}],nextCursor:'next'};
+    if(url==='/v1/channels?pageSize=100&cursor=next')return {data:[{...base,id,provider:'META',messagingChannelId:account,identity:{displayName:'Operadora',maskedAddress:null},providerReference:{providerAccountId:account,connectionId:id}}],nextCursor:null};
+    return {};
+  }) as ApiClient['request'];
+  const api=client(request);
+  const activeOrganization={...session.activeOrganization,slug:'grupo-jrc'};
+  api.restore=vi.fn(async()=>({...session,activeOrganization,organizations:[activeOrganization]}));
+  render(<App client={api} initialEntries={[path]}/>);
+  expect(await screen.findByText('Operadora')).toBeVisible();
+  expect(screen.queryByText(/QR Code|Outra caixa/i)).toBeNull();
+  expect(screen.getByText('Canais oficiais').closest('article')).toHaveTextContent('1');
+  expect(screen.getByRole('link',{name:/Conversas e modelos/})).toHaveAttribute('href','/mensagens?meta='+account);
 });

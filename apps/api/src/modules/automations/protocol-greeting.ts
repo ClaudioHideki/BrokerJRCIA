@@ -4,7 +4,11 @@ import {lockAttendanceChannel,resolveAttendanceScope} from '../attendance/reposi
 import {runtimeAuthorityAllows} from '../attendance/runtime-authority.js';
 import {readChatwootAttendanceGate} from '../attendance/control-service.js';
 import {readChatwootAccount,type AccountRow} from '../integrations/chatwoot-context.js';
-import type {ChatwootClient} from '../integrations/chatwoot-client.js';
+import {ChatwootError,type ChatwootClient} from '../integrations/chatwoot-client.js';
+
+// Only a read before the enqueue transaction can carry this signal. Keep
+// the original diagnostic and go through the full lease and authority gates again.
+export class PendingProtocolRead extends Error {}
 
 export interface ProtocolGreeting {prepare(item:OutboxRow):Promise<{text:string;validate(tx:TenantTransaction):Promise<void>}>}
 // The graph opts in on its first greeting only. The canonical JRC response must
@@ -40,7 +44,14 @@ export function createProtocolGreeting(options:{transact<T>(org:string,work:Orga
   if(saved?.text)return {text:saved.text,validate:async()=>{}};
   const initial=await options.transact(item.organizationId,tx=>context(tx,item,true));
   const protocol=await options.client(initial.account).attendanceProtocol(initial.scope.accountId,initial.scope.inboxId,
-   Number(initial.mapping.remoteId),Number(initial.mapping.contactId));
+   Number(initial.mapping.remoteId),Number(initial.mapping.contactId)).catch((error:unknown)=>{
+    const {integrationId,accountId,inboxId}=initial.scope;
+    if(accountId===3&&inboxId===13&&process.env.BRANEF_PERMANENT_REENTRY_SCOPE===
+       [item.organizationId,item.channelId,integrationId,accountId,inboxId].join('/')&&
+       error instanceof ChatwootError&&error.code==='CHATWOOT_INVALID_RESPONSE'&&error.retrySafe&&!error.uncertain&&
+       (error.httpStatus===undefined||error.httpStatus===200))throw new PendingProtocolRead(error.code);
+    throw error;
+   });
   if(typeof item.payload.text!=='string'||!item.payload.text)throw Error('AUTOMATION_TEXT_REQUIRED');
   return {text:`Seu protocolo de atendimento é ${protocol}.\n\n${item.payload.text}`,async validate(tx){
    const current=await context(tx,item);

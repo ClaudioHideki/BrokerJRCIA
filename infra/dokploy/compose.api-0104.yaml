@@ -1,0 +1,3 @@
+services:
+  api:
+    image: ${JRC_REVIEWED_API_IMAGE:?required}

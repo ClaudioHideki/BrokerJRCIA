@@ -60,6 +60,12 @@ it('isolates authorization, consumes state once, encrypts tokens and revokes acc
  const encrypted=(await db.pool.query('SELECT encrypted_token FROM meta_connections')).rows[0].encrypted_token;
  expect(encrypted).not.toContain('private-test-token');
  expect((await service.refresh(a,connection.id)).status).toBe('READY');
+ const previous=graph.register.mock.calls.length;
+ await service.refresh(a,connection.id,'123456');
+ expect(graph.register).toHaveBeenCalledTimes(previous);
+ graph.checkReadiness.mockResolvedValueOnce(['PHONE_REGISTRATION_REQUIRED']);
+ await service.refresh(a,connection.id,'123456');
+ expect(graph.register).toHaveBeenCalledTimes(previous+1);
  await expect(service.bindInbox(b,(await service.inboxes(b))[0]!.id,connection.id)).rejects.toMatchObject({status:409});
  await expect(service.bindInbox(a,(await service.inboxes(b))[0]!.id,connection.id)).rejects.toMatchObject({status:409});
  await service.bindInbox(a,first!.id,connection.id);

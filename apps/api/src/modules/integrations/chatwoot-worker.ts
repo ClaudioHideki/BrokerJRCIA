@@ -509,9 +509,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
   async function claim(org: string, target?:ScopedMirrorTarget, liveIntegration?:string): Promise<Job | undefined> {
     const laneText=target?.individualOnly?admittedIndividual:liveText;
     const mirrorIntegration=target?.integrationId,mirrorsOnly=target!==undefined;
+    const pinned=mirrorIntegration??(liveIntegration?z.uuid().parse(liveIntegration):undefined);
     return reserveQueueWork(org, 'claim', async (t) => {
-      if(liveIntegration)await t.query("SELECT set_config('broker.live_integration',$1,true)",[z.uuid().parse(liveIntegration)]);
-      const liveFilter=liveIntegration?" AND j.integration_id=current_setting('broker.live_integration')::uuid AND j.status='PENDING' AND j.payload->>'historical' IS DISTINCT FROM 'true' ":"";
+      const liveFilter=liveIntegration?" AND j.status='PENDING' AND j.payload->>'historical' IS DISTINCT FROM 'true' ":"";
+      // Empty individual inboxes should not lock the channel/account needed
+      // by ingress. Keep expired leases in the normal recovery path below.
+      if(target&&!(await t.query(`SELECT 1 FROM integration_jobs WHERE organization_id=$1 AND integration_id=$2
+        AND ((status IN ('PENDING','HISTORY_PENDING') AND available_at<=now() AND payload->>'historySyncVersion' IS DISTINCT FROM '2')
+          OR (status='RUNNING' AND lease_expires_at<now())) LIMIT 1`,[org,pinned])).rowCount)return;
       const pilotActive=target?await isOrganizationActive(t,org):undefined;
       if(target&&!await tryLockPilotBinding(t,target))return;
       // An expired POST might have succeeded remotely. Replies are local, idempotent transactions.
@@ -534,10 +539,10 @@ export function createChatwootWorker(options: ChatwootOptions) {
         AND r.payload->>'historySyncVersion' IS DISTINCT FROM '2')`;
       const ready = await t.query<{ready:boolean;only_mirrors:boolean}>(
         `SELECT ${mirrorsOnly?'':'tenant_is_active($1::uuid) AND '}EXISTS(
-          SELECT 1 FROM integration_jobs WHERE organization_id=$1 ${mirrorsOnly?'AND integration_id=$2':''}
-          AND status IN ('PENDING','HISTORY_PENDING') AND available_at<=now()
+          SELECT 1 FROM integration_jobs j WHERE organization_id=$1 ${pinned?'AND integration_id=$2':''}
+          AND status IN ('PENDING','HISTORY_PENDING') AND available_at<=now() ${liveFilter}
           AND payload->>'historySyncVersion' IS DISTINCT FROM '2'
-        ) AS ready,${scoped?noReplies:'false'} AS only_mirrors`, mirrorsOnly?[org,mirrorIntegration]:[org],
+        ) AS ready,${scoped?noReplies:'false'} AS only_mirrors`, pinned?[org,pinned]:[org],
       );
       if (!ready.rows[0]?.ready) return;
       await configureNativeCsatPlan(t,org);
@@ -550,21 +555,24 @@ export function createChatwootWorker(options: ChatwootOptions) {
         : eligibleJob(org,parameter);
       const scopeParams=justMirrors?[]:surveyScope(org);
       const began=mirrorsOnly?performance.now():0;
+      // A pinned turn has no other connection to choose. Do the full proof
+      // once, on the ordered job below, while holding the connection lock.
+      // The general worker still chooses among all eligible connections.
+      const connectionFilter=pinned?'c.id=$2':`EXISTS(SELECT 1 FROM integration_jobs j
+            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND ${eligibility('$4')} AND ${outsidePausedGroups(org,'j')}
+            AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($2::uuid[]))) AND ${outsideFrozenCohort('$3')})`;
       const connection = (
         await t.query<{ id: string }>(
           `SELECT c.id FROM chatwoot_connections c
         JOIN chatwoot_accounts a ON a.organization_id=c.organization_id
         JOIN chatwoot_destinations d ON d.organization_id=a.organization_id AND d.base_url=a.base_url
-        WHERE c.organization_id=$1 ${mirrorsOnly?'AND c.id=$4':''} AND c.status='READY' AND a.status='READY'
+        WHERE c.organization_id=$1 AND c.status='READY' AND a.status='READY'
           AND d.approval_status='APPROVED'
           AND chatwoot_channel_identity_ready(c.organization_id,c.channel_id)
-          AND ${mirrorsOnly?`(SELECT (${laneText})`:'EXISTS(SELECT 1'} FROM integration_jobs j
-            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id ${liveFilter} AND ${eligibility(mirrorsOnly?'$5':'$4')} AND ${outsidePausedGroups(org,'j')}
-            AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($2::uuid[]))) AND ${outsideFrozenCohort('$3')}
-            ${mirrorsOnly?`ORDER BY ${claimOrder} LIMIT 1`:''})
+          AND ${connectionFilter}
           AND NOT EXISTS(SELECT 1 FROM integration_jobs j WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND j.status='RUNNING' AND (j.lease_expires_at>now() OR ${outsidePausedGroups(org,'j')}))
         ORDER BY c.updated_at,c.id FOR NO KEY UPDATE OF c SKIP LOCKED LIMIT 1`,
-          [org,heldIntegrations,guardedIntegrations,...(mirrorsOnly?[mirrorIntegration]:[]),...scopeParams],
+          pinned?[org,pinned]:[org,heldIntegrations,guardedIntegrations,...scopeParams],
         )
       ).rows[0];
       if (!connection) return;
@@ -1720,6 +1728,9 @@ export function createChatwootWorker(options: ChatwootOptions) {
     const mirrorIntegration=target?.integrationId;
     const candidate=await reserveQueueWork(org,'native-receipt',async t=>{
       if(!(await isOrganizationActive(t,org)))return undefined;
+      if(target&&!(await t.query(`SELECT 1 FROM integration_jobs WHERE organization_id=$1 AND integration_id=$2
+        AND status='UNKNOWN' AND kind='MIRROR_MESSAGE' AND payload->>'mirrorProtocol'=$3 AND payload ? 'liveIngressProof'
+        AND available_at<=now() LIMIT 1`,[org,mirrorIntegration,LIVE_INGRESS_PROTOCOL])).rowCount)return undefined;
       if(target&&!await tryLockPilotBinding(t,target))return undefined;
       return(await t.query<{id:string}>(`UPDATE integration_jobs SET available_at=now()+interval '15 seconds'
         WHERE organization_id=$1 AND id=(SELECT j.id FROM integration_jobs j WHERE organization_id=$1 AND status='UNKNOWN'

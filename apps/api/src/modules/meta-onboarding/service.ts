@@ -115,9 +115,14 @@ export function createMetaOnboardingService(options:Options) {
     `SELECT encrypted_token,waba_id,phone_number_id,readiness_revision FROM meta_connections WHERE organization_id=$1 AND id=$2 AND status<>'REVOKED' AND (token_expires_at IS NULL OR token_expires_at>now())`,[organizationId,id])).rows[0]);
    if(!record) throw fail(404);
    const token=openToken(record.encrypted_token,key,`${organizationId}:${id}`);
-   if(pin) await graph.register(record.phone_number_id,token,pin);
    let pending:string[];
-   try {pending=await graph.checkReadiness(record.waba_id,record.phone_number_id,token);} catch(error) {
+   try {
+     pending=await graph.checkReadiness(record.waba_id,record.phone_number_id,token);
+     if(pin && pending.includes('PHONE_REGISTRATION_REQUIRED')) {
+       await graph.register(record.phone_number_id,token,pin);
+       pending=await graph.checkReadiness(record.waba_id,record.phone_number_id,token);
+     }
+   } catch(error) {
     if(error instanceof Error && error.message==='META_TOKEN_REVOKED') return service.revoke(organizationId,id,{token:record.encrypted_token,revision:record.readiness_revision});
     throw error;
    }

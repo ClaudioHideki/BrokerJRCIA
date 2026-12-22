@@ -7,7 +7,7 @@ beforeAll(async () => { db = await attendanceDatabase(); }, 60_000);
 afterAll(async () => { await db?.dispose(); });
 
 it('accepts the fully migrated partner API under the actual app role', async () => {
-  expect(RUNTIME_SCHEMA_BASELINE).toBe('0103_meta_flow_waits');
+  expect(RUNTIME_SCHEMA_BASELINE).toBe('0104_login_organization_share');
   const client = await db.database.pool.connect();
   try {
     await client.query('BEGIN');

@@ -11,7 +11,7 @@ const composeSource = readFileSync(composeFile, 'utf8');
 const isolatedDockerConfig = join(root, 'node_modules', '.cache', 'compose-test-docker');
 mkdirSync(isolatedDockerConfig, { recursive: true });
 
-function renderCompose(overrides = {}) {
+function renderCompose(overrides = {}, extraFiles = []) {
   const requiredNames = [...composeSource.matchAll(/\$\{([A-Z0-9_]+):\?[^}]*\}/g)].map((match) => match[1]);
   const synthetic = Object.fromEntries(requiredNames.map((name) => [name, 'synthetic-test-value']));
   Object.assign(synthetic, {
@@ -27,7 +27,7 @@ function renderCompose(overrides = {}) {
     ...overrides,
   });
 
-  const result = spawnSync('docker', ['compose', '--file', composeFile, 'config', '--format', 'json'], {
+  const result = spawnSync('docker', ['compose', '--file', composeFile, ...extraFiles.flatMap(file=>['--file',file]), 'config', '--format', 'json'], {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,
@@ -63,6 +63,24 @@ describe('Dokploy Compose interpolation', () => {
     for(const name of ['api','web','automation-io-worker','postgres','redis','evolution']){
       expect(selected[name]).toEqual(original[name]);
     }
+  });
+  it('keeps the real-time wake opt-in confined to the sending worker on a unified API release', () => {
+    const image = 'example.invalid/combined:tested';
+    const before = renderCompose().services;
+    const after = renderCompose({JRC_API_IMAGE:image, BRANEF_REALTIME:'1'}).services;
+    expect(before.worker.environment.BRANEF_REALTIME).toBe('0');
+    for (const service of ['api','worker','automation-worker','automation-io-worker']) {
+      expect(after[service].image).toBe(image);
+      expect(after[service].environment.BRANEF_REALTIME).toBe(service==='worker'?'1':undefined);
+    }
+    expect(after.web.image).toBe(before.web.image);
+  });
+  it('limits the 0104 override to the reviewed API image', () => {
+    const image = 'example.invalid/jrc-api@sha256:' + 'a'.repeat(64);
+    const before = renderCompose();
+    const after = renderCompose({JRC_REVIEWED_API_IMAGE:image}, [join(dirname(composeFile),'compose.api-0104.yaml')]);
+    before.services.api.image = image;
+    expect(after).toEqual(before);
   });
   it('forwards the catalog opt-in to API and worker with an empty default', () => {
     const key = 'EVOLUTION_GROUP_CATALOG_METADATA_ONLY_ORGANIZATION_ID';

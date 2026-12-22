@@ -17,7 +17,14 @@ import { persistQrContactEvent } from '../../src/modules/messaging/qr-contact-pe
 import { loadWorkerConfig } from '../../src/commands/messaging-worker.js';
 
 let db: Awaited<ReturnType<typeof attendanceDatabase>>;
-beforeAll(async () => { db = await attendanceDatabase(); }, 90_000);
+beforeAll(async () => { db = await attendanceDatabase();
+  if (process.env.TEST_ONLINE_MIRROR_INDEXES !== "1") return;
+  const ddl = await readFile(new URL('../../../../scripts/operations/online-mirror-indexes.sql', import.meta.url),'utf8');
+  const client = await db.database.pool.connect();
+  try {
+    for (let i=0;i<2;i++) for(const stmt of ddl.split(';')) if(stmt.trim()) await client.query(stmt);
+    expect((await client.query("select count(*)::int as n from pg_index where indrelid='integration_jobs'::regclass and indisvalid and indexrelid::regclass::text in ('broker_jobs_due_v1','broker_jobs_fence_v1')")).rows[0].n).toBe(2);
+  } finally { client.release(); } }, 90_000);
 afterAll(async () => { await db?.dispose(); });
 
 async function fleet(inboxes: number, receiverOrigin?: string) {
@@ -260,7 +267,8 @@ it('uses two real individual mirror processes and never sends a second message P
     const heart=join(directory,'heart-'+children.length);heartbeats.push(heart);
     const binary=fileURLToPath(new URL('../../dist/commands/messaging-worker.js',import.meta.url));
     const child=spawn(process.execPath,[binary,'--watch'],{stdio:'ignore',env:{
-      ...(process.env.TEST_REALTIME_LOCAL==='1'?{PGPASSWORD:process.env.PGPASSWORD}:{}),DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),PUBLIC_ORIGIN:t.options.publicOrigin,
+      ...(process.env.TEST_REALTIME_LOCAL==='1'||process.env.TEST_ONLINE_MIRROR_INDEXES==='1'?{PGPASSWORD:process.env.PGPASSWORD}:{}),
+      DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),PUBLIC_ORIGIN:t.options.publicOrigin,
       CHATWOOT_BASE_URL:origin,INTEGRATION_ENCRYPTION_KEY:t.options.encryptionKey,
       MESSAGING_WORKER_MODE:'allowlist',MESSAGING_WORKER_ORGANIZATIONS:t.org,MESSAGING_WORKER_LANE:'individual-mirrors',
       MESSAGING_WORKER_MIRROR_TARGETS_JSON:JSON.stringify(t.targets),WORKER_HEARTBEAT_FILE:heart}});
@@ -302,6 +310,36 @@ it('uses two real individual mirror processes and never sends a second message P
     for(const heart of heartbeats)await unlink(heart).catch(()=>undefined);await rmdir(directory);
   }
 },125_000);
+
+it('checks the expensive job proofs once under the connection lock on a pinned wake',async()=>{
+ const t=await fleet(2);
+ const live=await t.queue(0);
+ const statements:string[]=[];
+ const worker=createChatwootWorker({...t.options,transact:(org,work)=>db.transact(org,async tx=>{
+   const observed=new Proxy(tx,{get(target,key){
+     if(key!=='query')return Reflect.get(target,key);
+     return (...args:unknown[])=>{
+       if(typeof args[0]==='string')statements.push(args[0]);
+       return Reflect.apply(target.query,target,args);
+     };
+   }});
+   return work(observed);
+ })});
+ await worker.runOnce(t.org,false,t.targets[0]!.integrationId);
+ expect(t.bodies.map(b=>b.broker_message_id)).toEqual([live]);
+ const locks=statements.filter(q=>q.includes('FOR NO KEY UPDATE OF c SKIP LOCKED'));
+ expect(locks).toHaveLength(1);
+ expect(locks[0]).not.toContain('reviewedStatusLeader');
+ expect(statements.filter(q=>q.includes('reviewedStatusLeader')&&q.includes('FOR UPDATE OF j'))).toHaveLength(1);
+ statements.length=0;
+ const lane=worker.individualMirrorLane(t.targets);
+ expect(await lane()).toBe(0);
+ expect(statements.filter(q=>q.includes('FOR NO KEY UPDATE OF pc'))).toEqual([]);
+ const second=await t.queue(1);
+ expect(await lane()).toBe(1);
+ expect(t.bodies.map(b=>b.broker_message_id)).toEqual([live,second]);
+ expect(statements.filter(q=>q.includes('FOR NO KEY UPDATE OF c SKIP LOCKED')&&q.includes('reviewedStatusLeader'))).toEqual([]);
+},60000);
 
 it('does not claim import history, other inboxes or a duplicate on an interactive wake',async()=>{
  const t=await fleet(2), sql=db.database.pool;

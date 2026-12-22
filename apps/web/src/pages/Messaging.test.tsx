@@ -601,3 +601,27 @@ describe('MessagingPage', () => {
     expect(screen.queryByText('Olá, preciso de ajuda')).not.toBeInTheDocument();
   });
 });
+
+describe('official WhatsApp conversation scope',()=>{
+  it('loads only the selected Meta channel even when QR is first',async()=>{
+    const fallback=loadedRequest();
+    const other='99999999-2222-4333-8444-555555555555';
+    const request=vi.fn(async(path:string,init?:RequestInit)=>path==='/v1/messaging/channels'?{data:[
+      {id:other,provider:'BAILEYS',botPublicId:null,ownerRevision:0},
+      {id:CONTACT_ID,provider:'META',botPublicId:null,ownerRevision:0},
+      {id:CHANNEL_ID,provider:'META',botPublicId:null,ownerRevision:0},
+    ]}:fallback(path,init)) as ApiClient['request'];
+    render(<SessionProvider client={clientFor(request)}><MessagingPage metaChannel={CHANNEL_ID}/></SessionProvider>);
+    expect(await screen.findByText('welcome_pt')).toBeVisible();
+    expect(within(screen.getByLabelText('Canal WhatsApp')).getAllByRole('option')).toHaveLength(1);
+    expect(screen.queryByText(/QR Code/i)).toBeNull();
+    expect(vi.mocked(request).mock.calls.some(([path])=>path.includes(other)||path.includes(CONTACT_ID))).toBe(false);
+  });
+  it.each(['all',CHANNEL_ID,'not-a-channel'])('never falls back to QR for %s',async metaChannel=>{
+    const request=loadedRequest({provider:'BAILEYS'});
+    render(<SessionProvider client={clientFor(request)}><MessagingPage metaChannel={metaChannel}/></SessionProvider>);
+    expect(await screen.findByText('Nenhum canal oficial disponível')).toBeVisible();
+    expect(screen.queryByText(/QR Code/i)).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});

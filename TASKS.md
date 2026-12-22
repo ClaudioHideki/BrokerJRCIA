@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 22/12 · Conciliação do Broker e da BRANEF
+
+- [x] Integrar o worker com notificações, a revisão de login e Meta e os scripts dos índices e do filtro, mantendo os dois testes de configuração Docker.
+- [x] Reproduzir a demora após uma leitura inválida do protocolo e a segunda avaliação completa da fila com a conexão travada. Conferir a seleção de caixa e classificação de respostas incertas.
+- [ ] Confirmar CI e digest comum, verificar cada consumidor no Zero, conferir duplicidade, tempo de espera e dados de homologação. Acompanhar a [decisão de publicação](docs/adr/0014-branef-workers.md).
+
 ## BRANEF · Espelhamento, aviso de fila e pesquisa única
 
 - [x] Conferir após a primeira publicação a passagem à equipe, uma pesquisa física, um novo ciclo sem nova pesquisa e a entrega das oito entradas do teste no JRC. O menu ainda levou 43,4 e 56 segundos.
@@ -291,3 +297,8 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 - [x] Incorporar o ensaio de criar, conectar, salvar e reabrir um script no editor, sem gravar os valores de teste.
 - [x] Exercitar o motor e a persistência real em PostgreSQL, incluindo conflito de revisão, leitura e edição cruzadas entre organizações.
 - [ ] Validar criação e reabertura em sessão com edição no LAB e concluir a homologação dos contratos externos por empresa.
+
+## Operadora em 22/12/2026
+
+- [x] Preparar correções locais e inventário do motor.
+- [ ] Revisar, publicar e verificar login, revalidação e gravações conforme [procedimento](docs/meta-review/PUBLICACAO.md).
