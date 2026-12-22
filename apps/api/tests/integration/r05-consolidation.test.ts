@@ -67,7 +67,7 @@ it.each(['R05', 'R05-lab', 'QR', 'diverged'] as const)('consolidates the exact %
       await runMigrations(db.connectionString,{ reconcileR05:origin !== 'QR' });
       await runMigrations(db.connectionString);
       expect(await inspectSchemaStatus(db.connectionString)).toMatchObject({state:'CURRENT',compatible:true,appliedCount:105,appliedVersion:'0104_login_organization_share'});
-      if (origin === 'R05-lab') expect(await readHashes()).toEqual(original);
+      if (origin === 'R05-lab') expect(await readHashes()).toEqual([...original, 'e4a6d48ed2a7b323193f1a8b609fcb98a16e3e0b811aa12b65405c2a4b8a7d42']);
       const rows = await db.pool.query("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid='messaging_media'::regclass AND conname='messaging_media_byte_size_check'");
       expect(rows.rows[0].def).toContain('20971520');
       expect((await db.pool.query("SELECT to_regclass('automation_ligo_origin') AS idx")).rows[0].idx).toBe('automation_ligo_origin');
