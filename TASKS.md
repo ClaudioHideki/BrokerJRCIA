@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 22/12 · Decisões do n8n no Flow
+
+- [x] Testar resposta, supressão, fila, perfil, correlação e repetição no [adaptador local](docs/operations/n8n-flow-imbridge.md). Quatro arquivos de testes com 49 casos aprovados.
+- [ ] Validar contexto, contrato de retorno e expiração no IMBridge. Implementar persistência e reconciliação antes de ativar no runtime.
+
 ## 22/12 · Conciliação do Broker e da BRANEF
 
 - [x] Integrar o worker com notificações, a revisão de login e Meta e os scripts dos índices e do filtro, mantendo os dois testes de configuração Docker.
