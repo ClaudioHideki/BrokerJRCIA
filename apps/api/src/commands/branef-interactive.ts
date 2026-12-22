@@ -93,12 +93,12 @@ export async function mirrorReady(tx:TenantTransaction,...scope:Scope):Promise<b
 
 // The ordinary scan and the interactive timer must never start two engines
 // or two mirror polls for the same tenant in this process.
-export function singleTurn(run:(org:string)=>Promise<void>){
+export function singleTurn(run:(org:string,scope?:string)=>Promise<void>){
  const active=new Map<string,Promise<void>>();
- return (org:string)=>{
+ return (org:string,scope?:string)=>{
    const current=active.get(org);
    if(current)return current;
-   const turn=run(org).finally(()=>{active.delete(org);});
+   const turn=(scope?run(org,scope):run(org)).finally(()=>{active.delete(org);});
    active.set(org,turn);
    return turn;
  };
@@ -112,18 +112,28 @@ export function createInteractiveTurns(options:{
 }){
  const parsed=scopeSchema.safeParse(options.scope?.split('/'));
  let pending:Promise<void>|undefined,timer:ReturnType<typeof setTimeout>|undefined,stopped=false;
+ let admitted=false,dirty=false;
  const schedule=(scope:Scope)=>{
    if(stopped||options.signal.aborted)return;
    timer=setTimeout(()=>{
-     timer=undefined;
+     timer=undefined; dirty=false;
      pending=(async()=>{
        if(await options.ready(...scope)&&!stopped&&!options.signal.aborted)await options.run(scope[0],scope[1]);
      })().catch(()=>{process.stderr.write('BRANEF_INTERACTIVE_TURN_FAILED\n');})
        .finally(()=>{pending=undefined;schedule(scope);});
-   },options.intervalMs??1500);
+   },dirty?30:(options.intervalMs??1500));
  };
  return {
-   observe(org:string){if(parsed.success&&org===parsed.data[0]&&!timer&&!pending)schedule(parsed.data);},
+   observe(org:string){
+     if(!parsed.success||org!==parsed.data[0])return;
+     admitted=true;
+     if(!timer&&!pending)schedule(parsed.data);
+   },
+   wake(){
+     if(!parsed.success||!admitted||stopped||options.signal.aborted||dirty)return;
+     dirty=true;
+     if(!pending){clearTimeout(timer);schedule(parsed.data);}
+   },
    async finish(){stopped=true;clearTimeout(timer);await pending;},
  };
 }

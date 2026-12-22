@@ -8,7 +8,7 @@ import { createIntegrationRuntime, loadIntegrationConfig, mirrorTransportReviewR
 import {createChatwootWorker,individualMirrorTargetsSchema,liveMirrorTargetSchema} from '../modules/integrations/chatwoot-worker.js';
 import { recoverPrivateMedia } from "../modules/messaging/private-media-worker.js";
 import { setTimeout } from "node:timers/promises";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import { loadDatabasePoolBudget } from '../db/pool-budget.js';
 import { z } from "zod";
 import { withOrganizationTransaction } from "../db/tenant-transaction.js";
@@ -187,6 +187,7 @@ export async function runMessagingWorker(
     control,
   );
   const shutdown = new AbortController();
+  let stopListening:(()=>Promise<void>)|undefined;
   let interactive:ReturnType<typeof createInteractiveTurns>|undefined;
   let mirrorTurns:ReturnType<typeof createInteractiveTurns>|undefined;
   const catalogMaintenance=createCentralCatalogMaintenance({
@@ -234,18 +235,45 @@ export async function runMessagingWorker(
         ? { resolveQrClient: integrations.qr.resolveClient,captureQrBinding:integrations.qr.captureBinding }
         : {}),
     });
-    const mirror=singleTurn(async org=>{await integrations.chatwootWorker?.runOnce(org,watch);});
+    const realtime=watch&&automationRuntimeEnabled(environment)&&environment.BRANEF_REALTIME==='1';
+    const mirror=singleTurn(async (org,integration)=>{await integrations.chatwootWorker?.runOnce(org,watch,integration);});
+    const deliver=singleTurn((org,channel)=>worker.runOnce(org,channel));
     if(watch&&automationRuntimeEnabled(environment)){
       interactive=createInteractiveTurns({
         scope:environment.BRANEF_PERMANENT_REENTRY_SCOPE,signal:shutdown.signal,intervalMs:600,
         ready:(...scope)=>withOrganizationTransaction(pool,scope[0],tx=>interactiveReady(tx,...scope)),
-        run:(org,channel)=>worker.runOnce(org,channel),
+        run:(org,channel)=>realtime?deliver(org,channel):worker.runOnce(org,channel),
       });
       if(integrations.chatwootWorker)mirrorTurns=createInteractiveTurns({
         scope:environment.BRANEF_PERMANENT_REENTRY_SCOPE,signal:shutdown.signal,intervalMs:900,
         ready:(...scope)=>withOrganizationTransaction(pool,scope[0],tx=>mirrorReady(tx,...scope)),
-        run:mirror,
+        run:org=>mirror(org,realtime?environment.BRANEF_PERMANENT_REENTRY_SCOPE?.split('/')[2]:undefined),
       });
+    }
+    if(realtime&&interactive&&mirrorTurns&&environment.BRANEF_PERMANENT_REENTRY_SCOPE?.endsWith('/13')){
+      // A wake carries no customer content. Admission and SQL leases remain mandatory.
+      let client:Client|undefined,retry:ReturnType<typeof globalThis.setTimeout>|undefined;
+      const listen=async()=>{
+        if(shutdown.signal.aborted)return;
+        const current=new Client({connectionString:config.databaseUrl,connectionTimeoutMillis:3000,application_name:'broker_branef_wake'});
+        client=current;
+        const disconnected=()=>{
+          if(client!==current)return;
+          client=undefined;
+          void current.end().catch(()=>{});
+          if(!shutdown.signal.aborted)retry=globalThis.setTimeout(()=>void listen(),10000);
+        };
+        current.on('error',disconnected).on('end',disconnected);
+        current.on('notification',event=>{
+          if(event.channel!=='broker_branef_rt1')return;
+          if(event.payload==='mirror')mirrorTurns?.wake();
+          if(event.payload==='delivery')interactive?.wake();
+        });
+        try{await current.connect();await current.query('LISTEN broker_branef_rt1');}
+        catch{disconnected();}
+      };
+      stopListening=async()=>{clearTimeout(retry);const c=client;client=undefined;await c?.end().catch(()=>{});};
+      void listen();
     }
     do {
       if(integrations.refreshCentralGroupCatalogs)catalogMaintenance.start();
@@ -290,7 +318,8 @@ export async function runMessagingWorker(
             await integrations.media?.runOnce(organizationId);
             await integrations.centralIngress?.runOnce(organizationId);
             await integrations.centralDispatcher?.runOnce(organizationId);
-            await worker.runOnce(organizationId);
+            if(realtime&&environment.BRANEF_PERMANENT_REENTRY_SCOPE?.startsWith(organizationId+'/'))await deliver(organizationId);
+            else await worker.runOnce(organizationId);
             await mirror(organizationId);
             await integrations.flowChatwoot?.runOnce(organizationId);
             await integrations.onboarding?.runOnce(organizationId);
@@ -317,6 +346,7 @@ export async function runMessagingWorker(
     } while (watch && !shutdown.signal.aborted);
   } finally {
     shutdown.abort();
+    await stopListening?.();
     await interactive?.finish();
     await mirrorTurns?.finish();
     await catalogMaintenance.finish();

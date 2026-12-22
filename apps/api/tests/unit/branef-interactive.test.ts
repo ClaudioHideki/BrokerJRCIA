@@ -60,3 +60,19 @@ it('stays idle on a bad scope or when no interactive message is due',async()=>{
    expect(ready).toHaveBeenCalledOnce();expect(run).not.toHaveBeenCalled();
  }finally{vi.useRealTimers();}
 });
+
+it('coalesces bursts, retains a wake during delivery and ignores notifications before admission and after shutdown',async()=>{
+ vi.useFakeTimers();
+ try {
+  const org=randomUUID(),ctl=new AbortController();
+  let release!:()=>void;
+  const run=vi.fn(async()=>{}).mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve;}));
+  const turns=createInteractiveTurns({scope:[org,randomUUID(),randomUUID(),7,13].join('/'),signal:ctl.signal,ready:async()=>true,run,intervalMs:3000});
+  turns.wake();await vi.advanceTimersByTimeAsync(100);expect(run).not.toHaveBeenCalled();
+  turns.observe(org);for(let n=0;n<10;n++)turns.wake();
+  await vi.advanceTimersByTimeAsync(100);expect(run).toHaveBeenCalledOnce();
+  turns.wake();turns.wake();await vi.advanceTimersByTimeAsync(500);expect(run).toHaveBeenCalledOnce();
+  release();await vi.advanceTimersByTimeAsync(100);expect(run).toHaveBeenCalledTimes(2);
+  ctl.abort();await turns.finish();turns.wake();await vi.advanceTimersByTimeAsync(4000);expect(run).toHaveBeenCalledTimes(2);
+ }finally{vi.useRealTimers();}
+});

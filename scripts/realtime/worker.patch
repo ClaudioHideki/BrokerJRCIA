@@ -1,0 +1,227 @@
+--- a/commands/messaging-worker.js
++++ b/commands/messaging-worker.js
+@@ -8,7 +8,7 @@
+ import { createChatwootWorker, individualMirrorTargetsSchema, liveMirrorTargetSchema } from '../modules/integrations/chatwoot-worker.js';
+ import { recoverPrivateMedia } from "../modules/messaging/private-media-worker.js";
+ import { setTimeout } from "node:timers/promises";
+-import { Pool } from "pg";
++import { Client, Pool } from "pg";
+ import { loadDatabasePoolBudget } from '../db/pool-budget.js';
+ import { z } from "zod";
+ import { withOrganizationTransaction } from "../db/tenant-transaction.js";
+@@ -168,6 +168,7 @@
+     })() : undefined;
+     const integrations = createIntegrationRuntime(environment, pool, resolveMetaClient, control);
+     const shutdown = new AbortController();
++    let stopListening;
+     let interactive;
+     let mirrorTurns;
+     const catalogMaintenance = createCentralCatalogMaintenance({
+@@ -215,19 +216,57 @@
+                 ? { resolveQrClient: integrations.qr.resolveClient, captureQrBinding: integrations.qr.captureBinding }
+                 : {}),
+         });
+-        const mirror = singleTurn(async (org) => { await integrations.chatwootWorker?.runOnce(org, watch); });
++        const realtime = watch && automationRuntimeEnabled(environment) && environment.BRANEF_REALTIME === '1';
++        const mirror = singleTurn(async (org, integration) => { await integrations.chatwootWorker?.runOnce(org, watch, integration); });
++        const deliver = singleTurn((org, channel) => worker.runOnce(org, channel));
+         if (watch && automationRuntimeEnabled(environment)) {
+             interactive = createInteractiveTurns({
+                 scope: environment.BRANEF_PERMANENT_REENTRY_SCOPE, signal: shutdown.signal, intervalMs: 600,
+                 ready: (...scope) => withOrganizationTransaction(pool, scope[0], tx => interactiveReady(tx, ...scope)),
+-                run: (org, channel) => worker.runOnce(org, channel),
++                run: (org, channel) => realtime ? deliver(org, channel) : worker.runOnce(org, channel),
+             });
+             if (integrations.chatwootWorker)
+                 mirrorTurns = createInteractiveTurns({
+                     scope: environment.BRANEF_PERMANENT_REENTRY_SCOPE, signal: shutdown.signal, intervalMs: 900,
+                     ready: (...scope) => withOrganizationTransaction(pool, scope[0], tx => mirrorReady(tx, ...scope)),
+-                    run: mirror,
++                    run: org => mirror(org, realtime ? environment.BRANEF_PERMANENT_REENTRY_SCOPE?.split('/')[2] : undefined),
+                 });
++        }
++        if (realtime && interactive && mirrorTurns && environment.BRANEF_PERMANENT_REENTRY_SCOPE?.endsWith('/13')) {
++            // A wake carries no customer content. Admission and SQL leases remain mandatory.
++            let client, retry;
++            const listen = async () => {
++                if (shutdown.signal.aborted)
++                    return;
++                const current = new Client({ connectionString: config.databaseUrl, connectionTimeoutMillis: 3000, application_name: 'broker_branef_wake' });
++                client = current;
++                const disconnected = () => {
++                    if (client !== current)
++                        return;
++                    client = undefined;
++                    void current.end().catch(() => { });
++                    if (!shutdown.signal.aborted)
++                        retry = globalThis.setTimeout(() => void listen(), 10000);
++                };
++                current.on('error', disconnected).on('end', disconnected);
++                current.on('notification', event => {
++                    if (event.channel !== 'broker_branef_rt1')
++                        return;
++                    if (event.payload === 'mirror')
++                        mirrorTurns?.wake();
++                    if (event.payload === 'delivery')
++                        interactive?.wake();
++                });
++                try {
++                    await current.connect();
++                    await current.query('LISTEN broker_branef_rt1');
++                }
++                catch {
++                    disconnected();
++                }
++            };
++            stopListening = async () => { clearTimeout(retry); const c = client; client = undefined; await c?.end().catch(() => { }); };
++            void listen();
+         }
+         do {
+             if (integrations.refreshCentralGroupCatalogs)
+@@ -266,7 +305,10 @@
+                         await integrations.media?.runOnce(organizationId);
+                         await integrations.centralIngress?.runOnce(organizationId);
+                         await integrations.centralDispatcher?.runOnce(organizationId);
+-                        await worker.runOnce(organizationId);
++                        if (realtime && environment.BRANEF_PERMANENT_REENTRY_SCOPE?.startsWith(organizationId + '/'))
++                            await deliver(organizationId);
++                        else
++                            await worker.runOnce(organizationId);
+                         await mirror(organizationId);
+                         await integrations.flowChatwoot?.runOnce(organizationId);
+                         await integrations.onboarding?.runOnce(organizationId);
+@@ -290,6 +332,7 @@
+     }
+     finally {
+         shutdown.abort();
++        await stopListening?.();
+         await interactive?.finish();
+         await mirrorTurns?.finish();
+         await catalogMaintenance.finish();
+--- a/commands/branef-interactive.js
++++ b/commands/branef-interactive.js
+@@ -87,11 +87,11 @@
+ // or two mirror polls for the same tenant in this process.
+ export function singleTurn(run) {
+     const active = new Map();
+-    return (org) => {
++    return (org, scope) => {
+         const current = active.get(org);
+         if (current)
+             return current;
+-        const turn = run(org).finally(() => { active.delete(org); });
++        const turn = (scope ? run(org, scope) : run(org)).finally(() => { active.delete(org); });
+         active.set(org, turn);
+         return turn;
+     };
+@@ -101,21 +101,37 @@
+ export function createInteractiveTurns(options) {
+     const parsed = scopeSchema.safeParse(options.scope?.split('/'));
+     let pending, timer, stopped = false;
++    let admitted = false, dirty = false;
+     const schedule = (scope) => {
+         if (stopped || options.signal.aborted)
+             return;
+         timer = setTimeout(() => {
+             timer = undefined;
++            dirty = false;
+             pending = (async () => {
+                 if (await options.ready(...scope) && !stopped && !options.signal.aborted)
+                     await options.run(scope[0], scope[1]);
+             })().catch(() => { process.stderr.write('BRANEF_INTERACTIVE_TURN_FAILED\n'); })
+                 .finally(() => { pending = undefined; schedule(scope); });
+-        }, options.intervalMs ?? 1500);
++        }, dirty ? 30 : (options.intervalMs ?? 1500));
+     };
+     return {
+-        observe(org) { if (parsed.success && org === parsed.data[0] && !timer && !pending)
+-            schedule(parsed.data); },
++        observe(org) {
++            if (!parsed.success || org !== parsed.data[0])
++                return;
++            admitted = true;
++            if (!timer && !pending)
++                schedule(parsed.data);
++        },
++        wake() {
++            if (!parsed.success || !admitted || stopped || options.signal.aborted || dirty)
++                return;
++            dirty = true;
++            if (!pending) {
++                clearTimeout(timer);
++                schedule(parsed.data);
++            }
++        },
+         async finish() { stopped = true; clearTimeout(timer); await pending; },
+     };
+ }
+--- a/modules/integrations/chatwoot-worker.js
++++ b/modules/integrations/chatwoot-worker.js
+@@ -471,15 +471,19 @@
+             return undefined;
+         }
+     }
+-    async function claim(org, target) {
++    async function claim(org, target, liveIntegration) {
+         const laneText = target?.individualOnly ? admittedIndividual : liveText;
+         const mirrorIntegration = target?.integrationId, mirrorsOnly = target !== undefined;
+         return reserveQueueWork(org, 'claim', async (t) => {
++            if (liveIntegration)
++                await t.query("SELECT set_config('broker.live_integration',$1,true)", [z.uuid().parse(liveIntegration)]);
++            const liveFilter = liveIntegration ? " AND j.integration_id=current_setting('broker.live_integration')::uuid AND j.status='PENDING' AND j.payload->>'historical' IS DISTINCT FROM 'true' " : "";
+             const pilotActive = target ? await isOrganizationActive(t, org) : undefined;
+             if (target && !await tryLockPilotBinding(t, target))
+                 return;
+             // An expired POST might have succeeded remotely. Replies are local, idempotent transactions.
+-            await t.query(`UPDATE integration_jobs j SET status=CASE WHEN payload->>'historical'='true' AND payload->>'operation'='IMPORT_HISTORY' THEN 'HISTORY_PENDING' WHEN kind='CHATWOOT_REPLY' THEN 'PENDING' ELSE 'UNKNOWN' END,
++            if (!liveIntegration)
++                await t.query(`UPDATE integration_jobs j SET status=CASE WHEN payload->>'historical'='true' AND payload->>'operation'='IMPORT_HISTORY' THEN 'HISTORY_PENDING' WHEN kind='CHATWOOT_REPLY' THEN 'PENDING' ELSE 'UNKNOWN' END,
+         lease_token=NULL,lease_expires_at=NULL,last_error='WORKER_LEASE_EXPIRED',updated_at=now()
+         WHERE organization_id=$1 AND status='RUNNING' AND lease_expires_at<now()
+           AND ${outsidePausedGroups(org, 'j')}
+@@ -518,7 +522,7 @@
+           AND d.approval_status='APPROVED'
+           AND chatwoot_channel_identity_ready(c.organization_id,c.channel_id)
+           AND ${mirrorsOnly ? `(SELECT (${laneText})` : 'EXISTS(SELECT 1'} FROM integration_jobs j
+-            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND ${eligibility(mirrorsOnly ? '$5' : '$4')} AND ${outsidePausedGroups(org, 'j')}
++            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id ${liveFilter} AND ${eligibility(mirrorsOnly ? '$5' : '$4')} AND ${outsidePausedGroups(org, 'j')}
+             AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($2::uuid[]))) AND ${outsideFrozenCohort('$3')}
+             ${mirrorsOnly ? `ORDER BY ${claimOrder} LIMIT 1` : ''})
+           AND NOT EXISTS(SELECT 1 FROM integration_jobs j WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND j.status='RUNNING' AND (j.lease_expires_at>now() OR ${outsidePausedGroups(org, 'j')}))
+@@ -538,7 +542,7 @@
+             JOIN messaging_messages candidate ON candidate.organization_id=j.organization_id AND candidate.id=j.message_id AND candidate.conversation_id=previous.conversation_id
+             WHERE blocked.organization_id=j.organization_id AND blocked.integration_id=j.integration_id AND blocked.status='UNKNOWN'
+           ) AS receipt_only FROM integration_jobs j JOIN chatwoot_connections c ON c.organization_id=j.organization_id AND c.id=j.integration_id
+-        WHERE j.organization_id=$1 AND j.integration_id=$2 AND ${eligibility('$5')} AND ${outsidePausedGroups(org, 'j')} AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($3::uuid[])))
++        WHERE j.organization_id=$1 AND j.integration_id=$2 ${liveFilter} AND ${eligibility('$5')} AND ${outsidePausedGroups(org, 'j')} AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($3::uuid[])))
+           AND ${outsideFrozenCohort('$4')}
+           AND NOT EXISTS(SELECT 1 FROM integration_jobs busy WHERE busy.organization_id=j.organization_id
+             AND busy.integration_id=j.integration_id AND busy.status='RUNNING' AND (busy.lease_expires_at>now() OR ${outsidePausedGroups(org, 'busy')}))
+@@ -1848,8 +1852,8 @@
+                 return completed;
+             };
+         },
+-        async runOnce(org, continuous = false) {
+-            if (options.statusReceiptRecoveryOrganizations?.has(org)) {
++        async runOnce(org, continuous = false, liveIntegration) {
++            if (!liveIntegration && options.statusReceiptRecoveryOrganizations?.has(org)) {
+                 try {
+                     await confirmExpiredStatus(options, org, env.client);
+                 }
+@@ -1858,13 +1862,14 @@
+                     console.warn('CHATWOOT_STATUS_RECEIPT_CHECK_FAILED');
+                 }
+             }
+-            await inspectNativeReceipt(org);
++            if (!liveIntegration)
++                await inspectNativeReceipt(org);
+             // Amortize the other provider polls, but yield to other tenants after
+             // a slow request. Every claim retains its original order and lease.
+             const deadline = performance.now() + 5000;
+             const limit = continuous ? 4 : 1;
+             for (let count = 0; count < limit; count++) {
+-                const job = await claim(org);
++                const job = await claim(org, undefined, liveIntegration);
+                 if (!job)
+                     break;
+                 await processJob(org, job);

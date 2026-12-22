@@ -506,14 +506,16 @@ export function createChatwootWorker(options: ChatwootOptions) {
     }
   }
 
-  async function claim(org: string, target?:ScopedMirrorTarget): Promise<Job | undefined> {
+  async function claim(org: string, target?:ScopedMirrorTarget, liveIntegration?:string): Promise<Job | undefined> {
     const laneText=target?.individualOnly?admittedIndividual:liveText;
     const mirrorIntegration=target?.integrationId,mirrorsOnly=target!==undefined;
     return reserveQueueWork(org, 'claim', async (t) => {
+      if(liveIntegration)await t.query("SELECT set_config('broker.live_integration',$1,true)",[z.uuid().parse(liveIntegration)]);
+      const liveFilter=liveIntegration?" AND j.integration_id=current_setting('broker.live_integration')::uuid AND j.status='PENDING' AND j.payload->>'historical' IS DISTINCT FROM 'true' ":"";
       const pilotActive=target?await isOrganizationActive(t,org):undefined;
       if(target&&!await tryLockPilotBinding(t,target))return;
       // An expired POST might have succeeded remotely. Replies are local, idempotent transactions.
-      await t.query(
+      if(!liveIntegration) await t.query(
         `UPDATE integration_jobs j SET status=CASE WHEN payload->>'historical'='true' AND payload->>'operation'='IMPORT_HISTORY' THEN 'HISTORY_PENDING' WHEN kind='CHATWOOT_REPLY' THEN 'PENDING' ELSE 'UNKNOWN' END,
         lease_token=NULL,lease_expires_at=NULL,last_error='WORKER_LEASE_EXPIRED',updated_at=now()
         WHERE organization_id=$1 AND status='RUNNING' AND lease_expires_at<now()
@@ -557,7 +559,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           AND d.approval_status='APPROVED'
           AND chatwoot_channel_identity_ready(c.organization_id,c.channel_id)
           AND ${mirrorsOnly?`(SELECT (${laneText})`:'EXISTS(SELECT 1'} FROM integration_jobs j
-            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND ${eligibility(mirrorsOnly?'$5':'$4')} AND ${outsidePausedGroups(org,'j')}
+            WHERE j.organization_id=c.organization_id AND j.integration_id=c.id ${liveFilter} AND ${eligibility(mirrorsOnly?'$5':'$4')} AND ${outsidePausedGroups(org,'j')}
             AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($2::uuid[]))) AND ${outsideFrozenCohort('$3')}
             ${mirrorsOnly?`ORDER BY ${claimOrder} LIMIT 1`:''})
           AND NOT EXISTS(SELECT 1 FROM integration_jobs j WHERE j.organization_id=c.organization_id AND j.integration_id=c.id AND j.status='RUNNING' AND (j.lease_expires_at>now() OR ${outsidePausedGroups(org,'j')}))
@@ -581,7 +583,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
             JOIN messaging_messages candidate ON candidate.organization_id=j.organization_id AND candidate.id=j.message_id AND candidate.conversation_id=previous.conversation_id
             WHERE blocked.organization_id=j.organization_id AND blocked.integration_id=j.integration_id AND blocked.status='UNKNOWN'
           ) AS receipt_only FROM integration_jobs j JOIN chatwoot_connections c ON c.organization_id=j.organization_id AND c.id=j.integration_id
-        WHERE j.organization_id=$1 AND j.integration_id=$2 AND ${eligibility('$5')} AND ${outsidePausedGroups(org,'j')} AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($3::uuid[])))
+        WHERE j.organization_id=$1 AND j.integration_id=$2 ${liveFilter} AND ${eligibility('$5')} AND ${outsidePausedGroups(org,'j')} AND (j.kind<>'CHATWOOT_REPLY' OR NOT (j.integration_id=ANY($3::uuid[])))
           AND ${outsideFrozenCohort('$4')}
           AND NOT EXISTS(SELECT 1 FROM integration_jobs busy WHERE busy.organization_id=j.organization_id
             AND busy.integration_id=j.integration_id AND busy.status='RUNNING' AND (busy.lease_expires_at>now() OR ${outsidePausedGroups(org,'busy')}))
@@ -1971,8 +1973,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
         return completed;
       };
     },
-    async runOnce(org: string, continuous = false): Promise<void> {
-      if(options.statusReceiptRecoveryOrganizations?.has(org)){
+    async runOnce(org: string, continuous = false,liveIntegration?:string): Promise<void> {
+      if(!liveIntegration&&options.statusReceiptRecoveryOrganizations?.has(org)){
         try{
           await confirmExpiredStatus(options,org,env.client);
         }catch{
@@ -1980,13 +1982,13 @@ export function createChatwootWorker(options: ChatwootOptions) {
           console.warn('CHATWOOT_STATUS_RECEIPT_CHECK_FAILED');
         }
       }
-      await inspectNativeReceipt(org);
+      if(!liveIntegration)await inspectNativeReceipt(org);
       // Amortize the other provider polls, but yield to other tenants after
       // a slow request. Every claim retains its original order and lease.
       const deadline = performance.now() + 5000;
       const limit = continuous ? 4 : 1;
       for (let count = 0; count < limit; count++) {
-        const job = await claim(org);
+        const job = await claim(org,undefined,liveIntegration);
         if (!job) break;
         await processJob(org, job);
         if (performance.now() >= deadline) break;

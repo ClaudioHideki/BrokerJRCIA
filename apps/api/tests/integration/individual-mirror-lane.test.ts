@@ -260,7 +260,7 @@ it('uses two real individual mirror processes and never sends a second message P
     const heart=join(directory,'heart-'+children.length);heartbeats.push(heart);
     const binary=fileURLToPath(new URL('../../dist/commands/messaging-worker.js',import.meta.url));
     const child=spawn(process.execPath,[binary,'--watch'],{stdio:'ignore',env:{
-      DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),PUBLIC_ORIGIN:t.options.publicOrigin,
+      ...(process.env.TEST_REALTIME_LOCAL==='1'?{PGPASSWORD:process.env.PGPASSWORD}:{}),DATABASE_URL:connectionStringForRole(db.database.connectionString,'jrc_app'),PUBLIC_ORIGIN:t.options.publicOrigin,
       CHATWOOT_BASE_URL:origin,INTEGRATION_ENCRYPTION_KEY:t.options.encryptionKey,
       MESSAGING_WORKER_MODE:'allowlist',MESSAGING_WORKER_ORGANIZATIONS:t.org,MESSAGING_WORKER_LANE:'individual-mirrors',
       MESSAGING_WORKER_MIRROR_TARGETS_JSON:JSON.stringify(t.targets),WORKER_HEARTBEAT_FILE:heart}});
@@ -302,3 +302,40 @@ it('uses two real individual mirror processes and never sends a second message P
     for(const heart of heartbeats)await unlink(heart).catch(()=>undefined);await rmdir(directory);
   }
 },125_000);
+
+it('does not claim import history, other inboxes or a duplicate on an interactive wake',async()=>{
+ const t=await fleet(2), sql=db.database.pool;
+ const old=await t.queue(0),other=await t.queue(1),live=await t.queue(0);
+ await sql.query("update integration_jobs set status='HISTORY_PENDING',payload=jsonb_build_object('historical',true),created_at=now()-interval '1 day' where message_id=$1",[old]);
+ const worker=createChatwootWorker(t.options);
+ const pinned=t.targets[0]!.integrationId;
+ await worker.runOnce(t.org,true,pinned);
+ await worker.runOnce(t.org,true,pinned);
+ expect(t.bodies.map(b=>b.broker_message_id)).toEqual([live]);
+ expect((await sql.query("select count(*)::int as n from integration_jobs where message_id=any($1::uuid[]) and attempts=0",[[old,other]])).rows[0].n).toBe(2);
+},60000);
+
+it('emits one post-commit hint for live work without customer data and rolls back cleanly',async()=>{
+ const t=await fleet(2),sql=db.database.pool;
+ await sql.query("update organizations set name='BRANEF' where id=$1",[t.org]);
+ await sql.query('update chatwoot_connections set inbox_id=13 where id=$1',[t.targets[0]!.integrationId]);
+ const listener=await sql.connect();
+ const events:string[]=[];
+ const file=(name:string)=>readFile(new URL('../../../../scripts/realtime/'+name+'.sql',import.meta.url),'utf8');
+ try {
+  await listener.query(await file('install'));
+  await listener.query('LISTEN broker_branef_rt1');
+  listener.on('notification',n=>events.push(n.payload??''));
+  await t.queue(1);
+  const id=await t.queue(0);
+  await vi.waitFor(()=>expect(events).toEqual(['mirror']));
+  await listener.query('BEGIN');
+  await listener.query('insert into messaging_outbox(organization_id,message_id) values($1,$2)',[t.org,id]);
+  await listener.query('ROLLBACK');
+  expect(events).toEqual(['mirror']);
+  await listener.query('insert into messaging_outbox(organization_id,message_id) values($1,$2)',[t.org,id]);
+  await vi.waitFor(()=>expect(events).toEqual(['mirror','delivery']));
+  await listener.query('UNLISTEN *');
+  await listener.query(await file('remove'));
+ }finally{listener.release(true);}
+},60000);
