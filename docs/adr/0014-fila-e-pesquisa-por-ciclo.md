@@ -20,6 +20,14 @@ No atendimento individual com coleta válida e destino de equipe da versão 1, g
 
 Para convites de pesquisa no chat, validar a origem e a autorização antes de verificar o envio já registrado sob bloqueio do canal. Conferir conversas local e remota, ciclo, destino e revisões. Reutilizar a mensagem anterior e manter o primeiro vínculo que receberá a nota. Uma nova conversa física pode receber outra pesquisa. Preservar o tratamento das pesquisas por link.
 
+## Resposta recebida durante o espelhamento
+
+Na segunda publicação, uma resposta foi admitida enquanto a cópia da entrada anterior aguardava confirmação. O controle suspendeu o consumo como previsto. Depois da confirmação, a espera de mensagem sem prazo interno continuou parada até chegar outra entrada.
+
+Na verificação periódica da URA, localizar o primeiro texto pendente da pergunta ainda aberta. Exigir conversa individual ativa, mesmo canal, versão, integração, conta, caixa e identificador de espera. Limitar o texto aos últimos dez minutos e à pergunta corrente. Preservar a ordem de bloqueio de canal, execução, espera e evento. Reutilizar a rotina normal de promoção com a conferência de autoridade. Não criar nova mensagem, não reproduzir a entrada e não contornar bloqueios de atendimento humano ou de entrega incerta.
+
+Na saudação, usar a espera curta existente quando a inicialização ou a confirmação da caixa ainda impedir a consulta do protocolo durante a verificação local. A autorização continua obrigatória antes da leitura remota e antes do envio. Preservar o tratamento normal de destino indisponível, mudança de autoridade, atendimento humano e falhas remotas.
+
 ## Verificação e reversão
 
 Reproduzir com banco descartável, duas mensagens do JRC e uma resposta sintética. Verificar isolamento, ordem do aviso, espera por entrega, reentrada e recuperação de recibos. Em homologação, medir do recebimento até a entrega e até o registro no JRC. Conferir o convite físico sem atribuir nota de teste ao atendente.

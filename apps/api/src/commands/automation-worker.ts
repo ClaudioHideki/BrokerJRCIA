@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {automationReady,createInteractiveTurns,singleTurn} from './branef-interactive.js';
+import {automationReady,createInteractiveTurns,resumeInteractiveInput,singleTurn} from './branef-interactive.js';
 import { pathToFileURL } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { Pool } from 'pg';
@@ -106,7 +106,7 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
   const dispatch=singleTurn(async org=>{await outbox.runOnce(org);});
   const turns=watch&&enabled?createInteractiveTurns({
     scope:environment.BRANEF_PERMANENT_REENTRY_SCOPE,signal:abort.signal,intervalMs:700,
-    ready:(...scope)=>transact(scope[0],tx=>automationReady(tx,...scope)),
+    ready:(...scope)=>transact(scope[0],async tx=>await resumeInteractiveInput(tx,...scope)||automationReady(tx,...scope)),
     run:async org=>{await execute(org);if(!abort.signal.aborted)await dispatch(org);},
   }):undefined;
   try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),

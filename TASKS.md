@@ -8,7 +8,9 @@
 - [x] Reproduzir duas saídas para dois convites distintos do JRC no mesmo ciclo físico. Reutilizar o envio original sob bloqueio do canal e preservar o vínculo da nota.
 - [x] Persistir o aviso público de encaminhamento antes da transferência para equipe com coleta válida. Manter a espera pelo envio e omitir os dados do cliente.
 - [x] Verificar a entrada, a execução da URA e o espelhamento recente entre as varreduras. Compartilhar a execução em andamento e preservar todas as barreiras de reserva.
-- [ ] Repetir a medição após o ajuste de planejamento. Manter os registros de operação e os identificadores do contato de homologação fora do repositório.
+- [x] Repetir a medição após o ajuste de planejamento. As perguntas seguintes chegaram mais cedo. A saudação ainda sofreu espera em uma nova tentativa e houve uma escolha admitida durante a cópia da mensagem anterior que exigiu outra entrada para avançar.
+- [x] Reavaliar a resposta de texto admitida durante um espelho em andamento. Respeitar o mesmo pedido de entrada, o horário, a autoridade, a fila e o ciclo. Usar espera curta para a checagem local de saudação em inicialização.
+- [ ] Verificar em homologação o avanço sem resposta adicional, o aviso, a pesquisa única e os tempos finais. Manter dados do contato e registros operacionais fora do repositório.
 
 ## BRANEF · CSAT, reentrada e tempo de resposta
 

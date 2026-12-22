@@ -11,7 +11,7 @@ import {readResolvedCycleCandidates} from '../../src/modules/attendance/resolved
 import {findChatCsatReplyConversation} from '../../src/modules/integrations/chatwoot-chat-csat.js';
 import {persistQrContactEvent} from '../../src/modules/messaging/qr-contact-persistence.js';
 import {chatwootEnvironment} from '../../src/modules/integrations/chatwoot-service.js';
-import {automationReady,interactiveReady,mirrorReady} from '../../src/commands/branef-interactive.js';
+import {automationReady,interactiveReady,mirrorReady,resumeInteractiveInput} from '../../src/commands/branef-interactive.js';
 import {createPostgresAutomationRepository} from '../../src/modules/automations/repository.js';
 import {configureNativeCsatPlan} from '../../src/modules/integrations/chatwoot-native-csat-proof.js';
 import {isDelayedContactMirror} from '../../src/modules/integrations/chatwoot-delayed-mirror.js';
@@ -170,6 +170,40 @@ describe('native CSAT durable transport without attendance control',()=>{
     expect(await send(randomUUID())).toHaveLength(0);
     expect(await send(t.channel)).toHaveLength(1);
     expect(await send(t.channel)).toHaveLength(0);
+  });
+  it('resumes a blocked admitted answer once after the gate clears without needing another customer message',async()=>{
+    const t=await fixture(),id=randomUUID(),waitId=randomUUID(),binding=randomUUID(),pool=db.database.pool;
+    await pool.query("update messaging_channels set bot_public_id=$2,bot_origin_reference='jrc-automation-v2' where id=$1",[t.channel,t.automation]);
+    await pool.query("update chatwoot_destinations set approval_status='APPROVED' where organization_id=$1",[t.org]);
+    await pool.query("insert into flow_features(organization_id,enabled) values($1,true)",[t.org]);
+    await pool.query("insert into automation_bindings(organization_id,id,automation_id,version,channel_id) values($1,$2,$3,1,$4)",[t.org,binding,t.automation,t.channel]);
+    const state={waiting:{waitId,kind:'EVENT',nodeId:'document'}};
+    await pool.query(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,status,state)
+      values($1,$2,$3,1,$4,$5,$6,'test',$7,'WAITING',$8)`,[t.org,id,t.automation,binding,t.channel,t.conversation,randomUUID(),state]);
+    await pool.query("insert into automation_waits(organization_id,id,execution_id,node_id,kind,created_at) values($1,$2,$3,'document','EVENT',now()-interval '20 minutes')",[t.org,waitId,id]);
+    await pool.query(`insert into automation_events(organization_id,execution_id,event_key,type,payload,admitted_at)
+      values($1,$2,'reply-1','MESSAGE','{"text":"2"}',now()-interval '12 minutes')`,[t.org,id]);
+    const resume=(inbox='9')=>db.transact(t.org,tx=>resumeInteractiveInput(tx,t.org,t.channel,t.integration,'7',inbox));
+    expect(await resume()).toBe(false);
+    await pool.query("update automation_events set admitted_at=now()-interval '4 seconds' where execution_id=$1",[id]);
+    expect(await resume('10')).toBe(false);
+    await pool.query("update chatwoot_attendance_controls set state='PAUSED' where conversation_id=$1",[t.conversation]);
+    expect(await resume()).toBe(false);
+    await pool.query("update chatwoot_attendance_controls set state='READY' where conversation_id=$1",[t.conversation]);
+    const message=(await pool.query(`insert into messaging_messages(organization_id,channel_id,conversation_id,direction,source,content,state)
+      values($1,$2,$3,'INCOMING','CONTACT','{"type":"TEXT","text":"previous"}','DELIVERED') returning id`,[t.org,t.channel,t.conversation])).rows[0].id;
+    const attempt=await pool.query(`insert into chatwoot_mirror_attempts(organization_id,channel_id,integration_id,destination_revision,
+      account_id,inbox_id,conversation_id,remote_conversation_id,cycle,message_id,job_id,lease_token,state)
+      select $1,$2,$3,1,7,9,$4,51,1,$5,id,gen_random_uuid(),'DISPATCHED' from integration_jobs
+      where organization_id=$1 and message_id=$5 and kind='MIRROR_MESSAGE' returning id`,[t.org,t.channel,t.integration,t.conversation,message]);
+    expect(attempt.rowCount).toBe(1);
+    expect(await resume()).toBe(false);
+    await pool.query("update chatwoot_mirror_attempts set state='CONFIRMED',remote_message_id=71 where id=$1",[attempt.rows[0].id]);
+    expect((await Promise.all([resume(),resume()])).filter(Boolean)).toHaveLength(1);
+    expect(await resume()).toBe(false);
+    expect((await pool.query("select status,input->>'text' as answer,input#>>'{inputWait,waitId}' as wait from automation_executions where id=$1",[id])).rows)
+      .toEqual([{status:'QUEUED',answer:'2',wait:waitId}]);
+    expect((await pool.query("select status from automation_events where execution_id=$1",[id])).rows).toEqual([{status:'CONSUMED'}]);
   });
   it('wakes only for scoped bot work, persists a single notice ahead of the handoff and respects blocked predecessors',async()=>{
     const t=await fixture(),id=randomUUID(),lease=randomUUID(),repo=createPostgresAutomationRepository();

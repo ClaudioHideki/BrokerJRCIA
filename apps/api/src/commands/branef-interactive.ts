@@ -1,5 +1,7 @@
 import {z} from 'zod';
 import type {TenantTransaction} from '../db/tenant-transaction.js';
+import {lockAttendanceChannelRead} from '../modules/attendance/repository.js';
+import {promoteAttendanceInput} from '../modules/attendance/event-router.js';
 
 const scopeSchema=z.tuple([z.uuid(),z.uuid(),z.uuid(),z.string().regex(/^[1-9]\d*$/),z.string().regex(/^[1-9]\d*$/)]);
 type Scope=z.infer<typeof scopeSchema>;
@@ -25,6 +27,43 @@ export async function interactiveReady(tx:TenantTransaction,...scope:Scope):Prom
       WHERE o.organization_id=$1 AND o.available_at<=now() AND o.lease_token IS NULL AND m.channel_id=$2
        AND m.state='ACCEPTED' AND m.source='AUTOMATION' AND m.content->>'type'='TEXT'))`,scope);
  return Boolean(result.rowCount);
+}
+
+// A message can be admitted while a mirror is DISPATCHED. The admission
+// correctly leaves it pending, but an untimed prompt has no scheduler wakeup.
+// Recheck only the oldest answer to the still-open prompt. Never re-admit it.
+export async function resumeInteractiveInput(tx:TenantTransaction,...scope:Scope):Promise<boolean>{
+ const [org,channel]=scope;
+ const candidate=`SELECT e.id,w.id AS wait_id FROM automation_executions e
+   JOIN automation_waits w ON w.organization_id=e.organization_id AND w.execution_id=e.id
+    AND w.kind='EVENT' AND w.status='WAITING' AND w.deadline_at IS NULL
+    AND w.id::text=e.state#>>'{waiting,waitId}'
+   JOIN messaging_conversations c ON c.organization_id=e.organization_id AND c.id=e.conversation_id
+    AND c.channel_id=e.channel_id AND c.mode='BOT' AND c.recipient_kind='INDIVIDUAL' AND c.remote_conversation_key IS NULL
+   JOIN chatwoot_attendance_controls ctl ON ctl.organization_id=e.organization_id AND ctl.conversation_id=c.id
+    AND ctl.channel_id=e.channel_id AND ctl.integration_id=$3 AND ctl.state='READY'
+    AND ctl.account_id::text=$4 AND ctl.inbox_id::text=$5
+   JOIN LATERAL (SELECT ev.admitted_at,ev.payload FROM automation_events ev
+    WHERE ev.organization_id=e.organization_id AND ev.execution_id=e.id AND ev.status='PENDING' AND ev.type='MESSAGE'
+    ORDER BY ev.queue_sequence LIMIT 1) answer ON true
+   WHERE e.organization_id=$1 AND e.channel_id=$2 AND e.status='WAITING'
+    AND answer.admitted_at>=w.created_at AND answer.admitted_at>now()-interval '10 minutes'
+    AND NOT (answer.payload ? 'inputMedia') AND jsonb_typeof(answer.payload->'text')='string'
+    AND EXISTS(SELECT 1 FROM automation_events due WHERE due.organization_id=$1 AND due.status='PENDING'
+      AND due.type='MESSAGE' AND due.admitted_at>now()-interval '10 minutes')
+    AND NOT EXISTS(SELECT 1 FROM chatwoot_mirror_attempts a WHERE a.organization_id=e.organization_id
+      AND a.integration_id=ctl.integration_id AND a.conversation_id=e.conversation_id AND a.cycle=ctl.cycle
+      AND a.state IN ('DISPATCHED','UNKNOWN'))
+    AND EXISTS(${authority} AND own.automation_id=e.automation_id AND own.version=e.version)`;
+ const pending=(await tx.query<{id:string;wait_id:string}>(candidate+' ORDER BY answer.admitted_at,e.id LIMIT 1',scope)).rows[0];
+ if(!pending)return false;
+ await lockAttendanceChannelRead(tx,org,channel);
+ const locked=await tx.query(candidate+' AND e.id=$6 AND w.id=$7 FOR UPDATE OF e SKIP LOCKED',
+   [...scope,pending.id,pending.wait_id]);
+ if(!locked.rowCount)return false;
+ // The canonical promotion locks the wait and event and checks all ownership,
+ // mirror, human and takeover gates again before consuming exactly one answer.
+ return promoteAttendanceInput(tx,org,pending.id);
 }
 
 export async function automationReady(tx:TenantTransaction,...scope:Scope):Promise<boolean>{
