@@ -137,8 +137,11 @@ export function chatwootEnvironment(options: ChatwootOptions) {
         account.status !== "READY"
       )
         throw new IntegrationError("CHATWOOT_ACCOUNT_NOT_READY", 409);
+      const scope=process.env.BRANEF_PERMANENT_REENTRY_SCOPE?.split('/');
       return new ChatwootClient({
         baseUrl: destination.baseUrl,
+        branefAttendanceView: scope?.length===5 && scope[0]===account.organization_id &&
+          scope[3]==='3' && scope[4]==='13' && String(account.account_id)==='3',
         token: vault.decrypt(
           `${account.organization_id}:chatwoot-account`,
           account.encrypted_token,

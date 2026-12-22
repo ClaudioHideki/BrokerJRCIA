@@ -112,6 +112,7 @@ export class ChatwootError extends Error {
 type Options = {
   baseUrl: string;
   token: string;
+  branefAttendanceView?: boolean;
   fetch?: typeof globalThis.fetch | undefined;
   timeoutMs?: number;
   allowLocal?: boolean | undefined;
@@ -741,11 +742,16 @@ export class ChatwootClient {
       })
       .parse(result.payload);
   }
+  private attendancePath(accountId:number,conversationId:number,inboxId?:number) {
+    // The current episode needs live status and ownership, not a GLPI history refresh.
+    const compact=this.options.branefAttendanceView===true&&accountId===3&&(inboxId===undefined||inboxId===13);
+    return this.account(accountId)+`/conversations/${integer.parse(conversationId)}`+(compact?'?jrc_view=attendance':'');
+  }
   async attendanceProtocol(accountId:number,inboxId:number,conversationId:number,contactId:number):Promise<string> {
     const value=parseCatalog(z.object({id:integer,account_id:integer,inbox_id:integer,status:z.enum(['pending','open']),
       meta:z.object({sender:z.object({id:integer})}),
       branef_resolution:z.object({enabled:z.literal(true),protocol:z.string().max(100),state:z.literal('open')})}),
-      await this.request('GET',this.account(accountId)+`/conversations/${integer.parse(conversationId)}`));
+      await this.request('GET',this.attendancePath(accountId,conversationId,inboxId)));
     if(value.id!==conversationId||value.account_id!==accountId||value.inbox_id!==inboxId||value.meta.sender.id!==contactId||
       !new RegExp(`^JRC-${conversationId}-[1-9][0-9]*$`).test(value.branef_resolution.protocol))
       throw new ChatwootError('CHATWOOT_BINDING_MISMATCH');
@@ -759,7 +765,7 @@ export class ChatwootClient {
       // those documented omissions; retain the remote control clock unchanged.
       meta:z.object({sender:z.object({id:integer}),assignee:z.object({id:integer,type:z.string().optional()}).nullable().default(null),
         assignee_type:z.enum(['User','AgentBot']).nullable().optional(),team:z.object({id:integer}).nullable().default(null)})}),
-    await this.request('GET',this.account(accountId)+`/conversations/${integer.parse(conversationId)}`));
+    await this.request('GET',this.attendancePath(accountId,conversationId)));
     if(result.id!==conversationId||result.account_id!==accountId)throw new ChatwootError('CHATWOOT_BINDING_MISMATCH');
     return result;
   }
