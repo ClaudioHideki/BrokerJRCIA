@@ -253,6 +253,39 @@ describe('native handoff durable PostgreSQL state',()=>{
     expect(await t.service().dispatch(t.item)).toEqual({kind:'FAILED',error:'HANDOFF_CONTEXT_CHANGED'});
     const state=await t.state();expect(state.operation.state).toBe('ACTION_REQUIRED');expect(state.outbox.status).toBe('FAILED');expect(state.conversation.mode).toBe('HUMAN');expect(t.fetch).not.toHaveBeenCalled();
   });
+  it.each(['INCOMING','OUTGOING'])('waits for the scoped %s mirror before reading the remote handoff revision',async direction=>{
+    const t=await fixture(),pool=db.database.pool,message=randomUUID();
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,9].join('/'));
+    try{
+      await pool.query(`insert into messaging_messages(id,organization_id,channel_id,conversation_id,direction,source,content,state)
+        values($1,$2,$3,$4,$5,$6,'{"type":"TEXT","text":"synthetic"}','DELIVERED')`,
+        [message,t.org,t.channel,t.conversation,direction,direction==='INCOMING'?'CONTACT':'AUTOMATION']);
+      expect((await pool.query("select id from integration_jobs where organization_id=$1 and message_id=$2 and status='PENDING'",[t.org,message])).rowCount).toBeGreaterThan(0);
+      const worker=t.service();
+      expect(await worker.dispatch(t.item)).toMatchObject({kind:'NOT_SENT',error:'HANDOFF_WAITING_MESSAGE_MIRROR'});
+      expect((await t.state()).operation).toBeUndefined();
+      expect((await t.state()).conversation.mode).toBe('BOT');expect(t.fetch).not.toHaveBeenCalled();
+      await pool.query("update integration_jobs set status='SUCCEEDED' where organization_id=$1 and message_id=$2",[t.org,message]);
+      expect(await worker.dispatch(t.item)).toMatchObject({kind:'SENT'});
+      expect((await t.state()).operation.state).toBe('APPLIED');
+    }finally{vi.unstubAllEnvs();}
+  });
+  it.each(['other inbox','history','expired'])('limits the wait for message mirrors to live scoped work within the deadline (%s)',async scenario=>{
+    const t=await fixture(),pool=db.database.pool,message=randomUUID();
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,scenario==='other inbox'?10:9].join('/'));
+    try{
+      await pool.query(`insert into messaging_messages(id,organization_id,channel_id,conversation_id,direction,source,content,state)
+        values($1,$2,$3,$4,'INCOMING','CONTACT','{"type":"TEXT","text":"synthetic"}','DELIVERED')`,
+        [message,t.org,t.channel,t.conversation]);
+      expect((await pool.query("select id from integration_jobs where organization_id=$1 and message_id=$2 and status='PENDING'",[t.org,message])).rowCount).toBeGreaterThan(0);
+      if(scenario==='history')await pool.query(`update integration_jobs set payload=payload||'{"historical":true}'::jsonb where organization_id=$1 and message_id=$2`,[t.org,message]);
+      if(scenario==='expired'){
+        await pool.query("update automation_outbox set created_at=now()-interval '125 seconds' where organization_id=$1 and id=$2",[t.org,t.item.id]);
+        expect(await t.service().dispatch(t.item)).toMatchObject({kind:'FAILED',error:'HANDOFF_MESSAGE_MIRROR_TIMEOUT'});
+        expect(t.fetch).not.toHaveBeenCalled();
+      }else expect(await t.service().dispatch(t.item)).toMatchObject({kind:'SENT'});
+    }finally{vi.unstubAllEnvs();}
+  });
   it('waits for actual text transport rather than treating automation enqueue as delivery',async()=>{
     const t=await fixture(),message=randomUUID(),predecessor=randomUUID();
     await db.database.pool.query(`INSERT INTO messaging_messages(id,organization_id,channel_id,conversation_id,direction,source,content,state,idempotency_key,idempotency_body_hash)

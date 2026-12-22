@@ -28,6 +28,12 @@ Na verificação periódica da URA, localizar o primeiro texto pendente da pergu
 
 Na saudação, usar a espera curta existente quando a inicialização ou a confirmação da caixa ainda impedir a consulta do protocolo durante a verificação local. A autorização continua obrigatória antes da leitura remota e antes do envio. Preservar o tratamento normal de destino indisponível, mudança de autoridade, atendimento humano e falhas remotas.
 
+## Transferência com cópia em curso
+
+Uma mensagem copiada durante a leitura do contexto pode alterar a revisão usada no comando de abertura. Na homologação, uma gravação coincidiu com uma recusa HTTP 409. O código da resposta por si só não identifica o motivo da recusa.
+
+Antes de reservar a transferência da BRANEF e ler a revisão, conferir se há cópias ativas de mensagens do cliente ou da automação na mesma conversa, canal e integração. Restringir a verificação ao vínculo completo configurado, ignorar importações de histórico e manter o prazo de dois minutos contado desde a criação do pedido. Enquanto houver cópia em andamento, reavaliar a cada dois segundos. Ao vencer o prazo, registrar falha para intervenção. Preservar as verificações de autoridade e as regras de entrega incerta. Nunca repetir automaticamente um comando já despachado por causa dessa espera.
+
 ## Verificação e reversão
 
 Reproduzir com banco descartável, duas mensagens do JRC e uma resposta sintética. Verificar isolamento, ordem do aviso, espera por entrega, reentrada e recuperação de recibos. Em homologação, medir do recebimento até a entrega e até o registro no JRC. Conferir o convite físico sem atribuir nota de teste ao atendente.

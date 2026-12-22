@@ -132,10 +132,21 @@ export function createPostgresHandoffRepository():HandoffRepository {
       const pending=predecessors.some(p=>p.status!=='SENT'||!['SENT','DELIVERED','READ'].includes(p.messageState??''));
       if(failed)return bad('HANDOFF_PREVIOUS_MESSAGE_FAILED');
       const ready=gate.allowed&&c.controlState==='READY'&&c.remoteId!==null&&c.remoteId===c.mappedRemoteId;
-      if(!ready||pending) {
+      // A live message in JRC can advance the revision between context and open.
+      // Wait before reserving the handoff, never replay a dispatched command.
+      const branef=process.env.BRANEF_PERMANENT_REENTRY_SCOPE===[item.organizationId,c.channelId,scope.integrationId,scope.accountId,scope.inboxId].join('/');
+      const copying=branef&&ready&&!pending&&Boolean((await tx.query(`SELECT 1 FROM integration_jobs j
+        JOIN messaging_messages m ON m.organization_id=j.organization_id AND m.id=j.message_id
+        WHERE j.organization_id=$1 AND j.integration_id=$2 AND m.channel_id=$3 AND m.conversation_id=$4
+          AND j.kind='MIRROR_MESSAGE' AND j.status IN ('PENDING','RUNNING')
+          AND NOT m.is_historical AND j.payload->>'historical' IS DISTINCT FROM 'true'
+          AND j.payload->>'historySyncVersion' IS DISTINCT FROM '2'
+          AND m.source IN ('CONTACT','AUTOMATION') LIMIT 1`,
+        [item.organizationId,scope.integrationId,c.channelId,c.conversationId])).rowCount);
+      if(!ready||pending||copying) {
         if(['HUMAN','PAUSED','RECONCILE'].includes(gate.state))return bad('HANDOFF_REMOTE_CONTROL_CHANGED');
-        if(Date.now()-new Date(row.createdAt).getTime()<120000)return {result:{kind:'NOT_SENT',error:uncertain?'HANDOFF_PREVIOUS_MESSAGE_UNCERTAIN':pending?'HANDOFF_WAITING_MESSAGE_DELIVERY':'HANDOFF_WAITING_CONVERSATION_MAP',retryAt:new Date(Date.now()+2000)}};
-        return bad(uncertain?'HANDOFF_PREVIOUS_MESSAGE_UNCERTAIN':pending?'HANDOFF_MESSAGE_DELIVERY_TIMEOUT':'HANDOFF_CONVERSATION_MAP_TIMEOUT');
+        if(Date.now()-new Date(row.createdAt).getTime()<120000)return {result:{kind:'NOT_SENT',error:uncertain?'HANDOFF_PREVIOUS_MESSAGE_UNCERTAIN':pending?'HANDOFF_WAITING_MESSAGE_DELIVERY':copying?'HANDOFF_WAITING_MESSAGE_MIRROR':'HANDOFF_WAITING_CONVERSATION_MAP',retryAt:new Date(Date.now()+2000)}};
+        return bad(uncertain?'HANDOFF_PREVIOUS_MESSAGE_UNCERTAIN':pending?'HANDOFF_MESSAGE_DELIVERY_TIMEOUT':copying?'HANDOFF_MESSAGE_MIRROR_TIMEOUT':'HANDOFF_CONVERSATION_MAP_TIMEOUT');
       }
       if(c.sessionId&&(c.sessionCycle!==c.cycle||c.sessionExecution!==null&&c.sessionExecution!==c.executionId||!['BOT_ACTIVE','WAITING_INPUT','HANDOFF_PENDING'].includes(c.sessionState??'')))
         return bad('HANDOFF_SESSION_CHANGED');

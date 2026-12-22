@@ -10,7 +10,9 @@
 - [x] Verificar a entrada, a execução da URA e o espelhamento recente entre as varreduras. Compartilhar a execução em andamento e preservar todas as barreiras de reserva.
 - [x] Repetir a medição após o ajuste de planejamento. As perguntas seguintes chegaram mais cedo. A saudação ainda sofreu espera em uma nova tentativa e houve uma escolha admitida durante a cópia da mensagem anterior que exigiu outra entrada para avançar.
 - [x] Reavaliar a resposta de texto admitida durante um espelho em andamento. Respeitar o mesmo pedido de entrada, o horário, a autoridade, a fila e o ciclo. Usar espera curta para a checagem local de saudação em inicialização.
-- [ ] Verificar em homologação o avanço sem resposta adicional, o aviso, a pesquisa única e os tempos finais. Manter dados do contato e registros operacionais fora do repositório.
+- [x] Confirmar em homologação o avanço sem resposta adicional, o aviso em 7,3 segundos e a pesquisa única após solução. Uma transferência foi recusada com HTTP 409 em paralelo a uma cópia e o operador concluiu o teste pela interface.
+- [x] Reproduzir a reserva prematura durante cópias de mensagens do cliente e da URA. Aguardar as cópias da conversa antes de consultar a revisão remota, com limite e isolamento por destino.
+- [ ] Repetir a transferência automática, a resolução, o CSAT e a reentrada com o ajuste. Manter dados do contato e registros operacionais fora do repositório.
 
 ## BRANEF · CSAT, reentrada e tempo de resposta
 
