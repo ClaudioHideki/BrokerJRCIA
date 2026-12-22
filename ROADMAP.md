@@ -49,3 +49,7 @@ Veja [TASKS.md](TASKS.md). Roadmaps e planos anteriores continuam válidos no se
 ## 17/12/2026 · Validação do Flow R05
 
 Os testes de regressão cobrem criação pelo editor e reabertura no PostgreSQL. A próxima etapa é o aceite com edição no LAB e, separadamente, a conferência dos canais, workers e números oficiais por empresa. Ver [checkpoint da candidata](docs/ligo/CONTINUIDADE.md).
+
+## Operadora em 22/12/2026
+
+[API e migração 0104](docs/meta-review/PUBLICACAO.md) em revisão local. Planejar retirada do transporte por organização após validação.

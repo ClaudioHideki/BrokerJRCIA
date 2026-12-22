@@ -8,3 +8,5 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 ## Decisões deste bootstrap
 
 - [0001-governanca-operacional-init](0001-governanca-operacional-init.md): adoção do INIT solicitado pelo usuário.
+
+- [0013 | Login e revalidação da Operadora](0013-login-meta.md) (proposta)

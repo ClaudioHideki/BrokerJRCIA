@@ -6,10 +6,11 @@ describe('Meta authorization boundary', () => {
     const fetcher=vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({status:'CONNECTED'})))
       .mockResolvedValueOnce(new Response(JSON.stringify({account_review_status:'APPROVED',health_status:{can_send_message:'AVAILABLE'}})))
       .mockResolvedValueOnce(new Response(JSON.stringify({primary_funding_id:'123456'})))
-      .mockResolvedValueOnce(new Response(JSON.stringify({success:true})))
+      .mockResolvedValueOnce(new Response(JSON.stringify({data:[{whatsapp_business_api_data:{id:'123'}}]})))
       .mockResolvedValueOnce(new Response(JSON.stringify({error:{code:190,message:'secret'}}),{status:400}));
     const client=new MetaSignupGraphClient({appId:'123',appSecret:'secret',graphVersion:'v25.0'},fetcher);
     expect(await client.checkReadiness('12345','67890','private')).toEqual([]);
+    expect(fetcher.mock.calls.every(([,init])=>init.method==='GET')).toBe(true);
     await expect(client.checkReadiness('12345','67890','private')).rejects.toThrow('META_TOKEN_REVOKED');
   });
   it('bounds Graph responses even when Content-Length is absent', async () => {
@@ -21,7 +22,7 @@ describe('Meta authorization boundary', () => {
     const fetcher=vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({status:'CONNECTED'})))
       .mockResolvedValueOnce(new Response(JSON.stringify({account_review_status:'APPROVED',health_status:{can_send_message:'AVAILABLE'}})))
       .mockResolvedValueOnce(new Response(JSON.stringify({})))
-      .mockResolvedValueOnce(new Response(JSON.stringify({success:true})));
+      .mockResolvedValueOnce(new Response(JSON.stringify({data:[{whatsapp_business_api_data:{id:'123'}}]})));
     const client=new MetaSignupGraphClient({appId:'123',appSecret:'secret',graphVersion:'v25.0'},fetcher);
     expect(await client.checkReadiness('12345','67890','private')).toEqual(['META_PAYMENT_METHOD_REQUIRED']);
   });
@@ -34,7 +35,7 @@ describe('Meta authorization boundary', () => {
       .mockResolvedValueOnce(Response.json({status:'CONNECTED'}))
       .mockResolvedValueOnce(Response.json({account_review_status:'APPROVED',health_status:{can_send_message:health}}))
       .mockResolvedValueOnce(Response.json({error:{code:10}}, {status:400}))
-      .mockResolvedValueOnce(Response.json({success:true}, {status:subscription}));
+      .mockResolvedValueOnce(Response.json({data:[{whatsapp_business_api_data:{id:'123'}}]}, {status:subscription}));
     const client = new MetaSignupGraphClient({appId:'123',appSecret:'secret',graphVersion:'v25.0'},fetcher);
     expect(await client.checkReadiness('12345','67890','private')).toEqual(pending);
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
@@ -77,4 +78,27 @@ describe('Meta authorization boundary', () => {
     const client = new MetaSignupGraphClient({appId:'123',appSecret:'secret',graphVersion:'v25.0'}, fetcher);
     await expect(client.authorize('code','12345','67890')).rejects.toThrow('META_ASSET_NOT_AUTHORIZED');
   });
+});
+
+it('does not accept another app or an empty list as proof of subscription',async()=>{
+  for(const data of [[],[{whatsapp_business_api_data:{id:'999'}}]]){
+    const fetcher=vi.fn().mockResolvedValueOnce(Response.json({status:'CONNECTED'}))
+      .mockResolvedValueOnce(Response.json({account_review_status:'APPROVED',health_status:{can_send_message:'AVAILABLE'}}))
+      .mockResolvedValueOnce(Response.json({primary_funding_id:'123456'}))
+      .mockResolvedValueOnce(Response.json({data}));
+    const client=new MetaSignupGraphClient({appId:'123',appSecret:'secret',graphVersion:'v25.0'},fetcher);
+    expect(await client.checkReadiness('12345','67890','private')).toEqual(['WEBHOOK_SUBSCRIPTION_REQUIRED']);
+    expect(fetcher.mock.calls.every(([,init])=>init.method==='GET')).toBe(true);
+  }
+});
+it('never infers a need to register from an unknown or restricted phone state',async()=>{
+  for(const status of [undefined,'BANNED','UNKNOWN']){
+    const fetcher=vi.fn().mockResolvedValueOnce(Response.json({status}))
+      .mockResolvedValueOnce(Response.json({account_review_status:'APPROVED',health_status:{can_send_message:'AVAILABLE'}}))
+      .mockResolvedValueOnce(Response.json({primary_funding_id:'123456'}))
+      .mockResolvedValueOnce(Response.json({data:[{whatsapp_business_api_data:{id:'123'}}]}));
+    const client=new MetaSignupGraphClient({appId:'123',appSecret:'secret',graphVersion:'v25.0'},fetcher);
+    expect(await client.checkReadiness('12345','67890','private')).toEqual(['META_ACCOUNT_HEALTH_REVIEW_REQUIRED']);
+    expect(fetcher.mock.calls.every(([,init])=>init.method==='GET')).toBe(true);
+  }
 });

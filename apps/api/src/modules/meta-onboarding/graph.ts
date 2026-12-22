@@ -91,11 +91,18 @@ export class MetaSignupGraphClient {
       if (!(error instanceof MetaGraphPermissionError)) throw error;
     }
     const pending:string[]=[];
-    if(phone.status!=='CONNECTED') pending.push('PHONE_REGISTRATION_REQUIRED');
+    if(phone.status==='PENDING') pending.push('PHONE_REGISTRATION_REQUIRED');
     if(waba.account_review_status!=='APPROVED') pending.push('META_BUSINESS_REVIEW_REQUIRED');
     if(hasPaymentMethod === false) pending.push('META_PAYMENT_METHOD_REQUIRED');
-    if(waba.health_status?.can_send_message!=='AVAILABLE') pending.push('META_ACCOUNT_HEALTH_REVIEW_REQUIRED');
-    try {await this.subscribe(wabaId,token);} catch {pending.push('WEBHOOK_SUBSCRIPTION_REQUIRED');}
+    if((phone.status!=='CONNECTED' && phone.status!=='PENDING') || waba.health_status?.can_send_message!=='AVAILABLE') pending.push('META_ACCOUNT_HEALTH_REVIEW_REQUIRED');
+    try {
+      const apps=z.object({data:z.array(z.object({whatsapp_business_api_data:z.object({id:z.string()})}))})
+        .parse(await this.#request(`${wabaId}/subscribed_apps`,token));
+      if(!apps.data.some(app=>app.whatsapp_business_api_data.id===this.#config.appId)) pending.push('WEBHOOK_SUBSCRIPTION_REQUIRED');
+    } catch(error) {
+      if(error instanceof Error && error.message==='META_TOKEN_REVOKED') throw error;
+      pending.push('WEBHOOK_SUBSCRIPTION_REQUIRED');
+    }
     return pending;
   }
 }

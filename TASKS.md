@@ -271,3 +271,8 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 - [x] Incorporar o ensaio de criar, conectar, salvar e reabrir um script no editor, sem gravar os valores de teste.
 - [x] Exercitar o motor e a persistência real em PostgreSQL, incluindo conflito de revisão, leitura e edição cruzadas entre organizações.
 - [ ] Validar criação e reabertura em sessão com edição no LAB e concluir a homologação dos contratos externos por empresa.
+
+## Operadora em 22/12/2026
+
+- [x] Preparar correções locais e inventário do motor.
+- [ ] Revisar, publicar e verificar login, revalidação e gravações conforme [procedimento](docs/meta-review/PUBLICACAO.md).
