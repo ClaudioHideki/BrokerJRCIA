@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { BrowserRouter, MemoryRouter, Navigate, Route, Routes, useParams } from 'react-router';
+import { BrowserRouter, MemoryRouter, Navigate, Route, Routes, useParams, useSearchParams } from 'react-router';
 
 import { jrcCssVariables } from '@jrc/ui';
 
@@ -14,6 +14,8 @@ import { ConnectionsPage } from '../pages/Connections.js';
 import { LoginPage } from '../pages/Login.js';
 import { NewConnectionPage } from '../pages/NewConnection.js';
 import { OrganizationSelectPage } from '../pages/OrganizationSelect.js';
+import {useOfficialWorkspace} from '../channels/official-workspace.js';
+import {OfficialOverview} from '../pages/OfficialOverview.js';
 import { MessagingPage } from '../pages/Messaging.js';
 
 import { CredentialsPage } from '../pages/Credentials.js';
@@ -55,6 +57,18 @@ function LegacyChannelDetailRedirect() {
   return <Navigate replace to={`/channels/${encodeURIComponent(id)}`} />;
 }
 
+function WorkspaceHome({boxes=false}:{boxes?:boolean}) {
+  if (useOfficialWorkspace()) return <OfficialOverview boxes={boxes} />;
+  return boxes ? <ChannelsPage /> : <DashboardPage />;
+}
+
+function MessagingRoute() {
+  const [query] = useSearchParams();
+  const scoped = useOfficialWorkspace();
+  const meta = query.get("meta") ?? (scoped ? "all" : null);
+  return <MessagingPage key={meta === null ? "general" : "meta:"+meta} metaChannel={meta} />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -70,7 +84,7 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       >
-        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard" element={<WorkspaceHome />} />
         <Route path="/suporte" element={<SupportPage />} />
         <Route path="/providers" element={<Navigate replace to="/channels" />} />
         <Route path="/provisionamento" element={<ProvisioningPage />} />
@@ -78,7 +92,7 @@ function AppRoutes() {
         <Route path="/relatorios" element={<ReportsPage />} />
         <Route path="/uso-custos" element={<UsagePage />} />
         <Route path="/brain" element={<BrainPage />} />
-        <Route path="/channels" element={<ChannelsPage />} />
+        <Route path="/channels" element={<WorkspaceHome boxes />} />
         <Route path="/configuracao-guiada" element={<GuidedSetupPage />} />
         <Route path="/configuracao-guiada/:id" element={<GuidedSetupPage />} />
         <Route path="/channels/new" element={<NewChannelPage />} />
@@ -93,7 +107,7 @@ function AppRoutes() {
         <Route path="/conexoes/:id" element={<LegacyChannelDetailRedirect />} />
         <Route path="/chaves-api" element={<ApiKeysPage />} />
         <Route path="/integracoes" element={<IntegrationsPage />} />
-        <Route path="/mensagens" element={<MessagingPage />} />
+        <Route path="/mensagens" element={<MessagingRoute />} />
         <Route path="/automations" element={<AutomationsPage />} />
         <Route path="/automations/new" element={<NewAutomationPage />} />
         <Route path="/automations/:id/edit" element={<AutomationEditorPage />} />

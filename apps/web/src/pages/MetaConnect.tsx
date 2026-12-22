@@ -259,6 +259,8 @@ export function MetaConnectPage() {
       },
     ); } catch {finishAttempt('Não foi possível abrir a janela da Meta. Inicie novamente.');}
   }
+  const ready = connections.filter(connection => connection.status === "READY");
+  const target = ready.length === 1 ? encodeURIComponent(ready[0]!.channelId) : "all";
   return (
     <section className="page-content">
       <div className="page-heading">
@@ -269,7 +271,7 @@ export function MetaConnectPage() {
             da Meta.
           </p>
         </div>
-        <Link className="button button--primary" to="/mensagens">
+        <Link className="button button--primary" to={"/mensagens?meta="+target}>
           Abrir conversas
         </Link>
       </div>
@@ -456,6 +458,11 @@ export function MetaConnectPage() {
                       >
                         Verificar pendências
                       </button>
+                      {connection.status === "READY" && (
+                        <Link className="button button--primary" to={"/mensagens?meta="+encodeURIComponent(connection.channelId)}>
+                          Conversas e modelos
+                        </Link>
+                      )}
                       <button
                         className="button button--ghost"
                         disabled={busy}

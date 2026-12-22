@@ -105,7 +105,7 @@ function modeLabel(mode: ConversationView["mode"]): string {
   return mode === "HUMAN" ? "Atendimento humano" : "Bot";
 }
 
-export function MessagingPage() {
+export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) {
   const client = useApiClient();
   const { session, tenantRevision } = useSession();
   const organizationId = session?.activeOrganization.id ?? null;
@@ -214,8 +214,11 @@ export function MessagingPage() {
           controller.signal.aborted
         )
           return;
-        setChannels(data);
-        setChannelId(data[0]?.id ?? "");
+        const visible = metaChannel === null ? data : data.filter(channel =>
+          channel.provider === "META" && (metaChannel === "all" || channel.id === metaChannel)
+        );
+        setChannels(visible);
+        setChannelId(visible[0]?.id ?? "");
       })
       .catch((caught: unknown) => {
         if (
@@ -249,7 +252,7 @@ export function MessagingPage() {
       controllers.current.delete(controller);
       unregister();
     };
-  }, [abortPending, client, organizationId, resetState, tenantRevision]);
+  }, [abortPending, client, organizationId, resetState, tenantRevision, metaChannel]);
 
   useEffect(() => {
     if (channelId === "") return;
@@ -702,9 +705,9 @@ export function MessagingPage() {
     <section aria-labelledby="messaging-title">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">WhatsApp JRC</p>
+          <p className="eyebrow">{metaChannel === null ? "WhatsApp JRC" : "WhatsApp oficial · Meta"}</p>
           <h1 id="messaging-title">Conversas</h1>
-          <p>Consulte o histórico, os anexos e as entregas da empresa ativa.</p>
+          <p>{metaChannel === null ? "Consulte o histórico, os anexos e as entregas da empresa ativa." : "Conversas, modelos e entregas da API oficial do WhatsApp."}</p>
         </div>
       </div>
       {!canMutate && session ? (
@@ -725,10 +728,10 @@ export function MessagingPage() {
       ) : null}
       {!loadingChannels && channels.length === 0 ? (
         <div className="state-card">
-          <h2>Nenhum canal configurado</h2>
-          <p>
-            Vincule um WhatsApp por QR Code ou uma conta oficial para começar.
-          </p>
+          <h2>{metaChannel === null ? "Nenhum canal configurado" : "Nenhum canal oficial disponível"}</h2>
+          <p>{metaChannel === null
+            ? "Vincule um WhatsApp por QR Code ou uma conta oficial para começar."
+            : "Confira a conexão em WhatsApp oficial e a empresa selecionada."}</p>
         </div>
       ) : null}
       {channels.length > 0 ? (
