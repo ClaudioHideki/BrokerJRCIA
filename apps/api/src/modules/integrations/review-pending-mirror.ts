@@ -93,7 +93,7 @@ async function candidate(tx:TenantTransaction,input:Input){
 
 export async function verifyReviewedContact(client:ChatwootClient,accountId:number,inboxId:number,conversationId:number,
   expected:{contact_id:string;source_id:string;phone:string}){
- const remote=await client.conversation(accountId,conversationId);
+ const remote=await client.conversation(accountId,conversationId,inboxId);
  if(remote.account_id!==accountId||remote.inbox_id!==inboxId||remote.id!==conversationId
    ||String(remote.meta.sender.id)!==expected.contact_id||remote.meta.sender.phone_number?.replace(/\D/g,'')!==expected.phone
    ||(remote.contact_inbox && (String(remote.contact_inbox.contact_id)!==expected.contact_id

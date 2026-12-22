@@ -52,6 +52,24 @@ it('keeps platform user email validation strict for provisioning identity', asyn
 const campaignConversation={id:21,account_id:7,inbox_id:9,meta:{sender:{id:12,phone_number:'+12025550123'}}};
 const campaignRoute={id:81,contact_id:12,inbox_id:9,source_id:'opaque-conversation-route'};
 
+it('confere o vínculo da reentrada BRANEF sem abrir o histórico GLPI nem relaxar a origem', async () => {
+  const expected = { contact_id: '12', source_id: campaignRoute.source_id, phone: '12025550123' };
+  const remote = { ...campaignConversation, account_id: 3, inbox_id: 13,
+    contact_inbox: { ...campaignRoute, inbox_id: 13 } };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json(remote));
+  const options = { baseUrl: 'https://conversas.test', token: 'synthetic-token', fetch };
+  const scoped = new ChatwootClient({ ...options, branefAttendanceView: true });
+  await verifyReviewedContact(scoped, 3, 13, 21, expected);
+  await expect(verifyReviewedContact(scoped, 3, 13, 21, { ...expected, source_id: 'wrong' }))
+    .rejects.toMatchObject({ code: 'CHATWOOT_REVIEW_REMOTE_MISMATCH' });
+  await expect(verifyReviewedContact(scoped, 3, 14, 21, expected))
+    .rejects.toMatchObject({ code: 'CHATWOOT_REVIEW_REMOTE_MISMATCH' });
+  await verifyReviewedContact(new ChatwootClient(options), 3, 13, 21, expected);
+  await scoped.conversation(3, 21);
+  expect(fetch.mock.calls.map(([url]) => new URL(String(url)).search))
+    .toEqual(['?jrc_view=attendance', '?jrc_view=attendance', '', '', '']);
+});
+
 it('verifies a mirror contact with a null display name using its bound identity', async () => {
   const expected = { contact_id: '12', source_id: campaignRoute.source_id, phone: '12025550123' };
   const remote = { ...campaignConversation, contact_inbox: campaignRoute,

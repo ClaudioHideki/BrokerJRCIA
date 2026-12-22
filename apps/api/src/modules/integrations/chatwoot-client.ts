@@ -777,7 +777,7 @@ export class ChatwootClient {
   async pendingAttendanceConversation(accountId:number,conversationId:number) {
     await this.request('POST',this.account(accountId)+`/conversations/${integer.parse(conversationId)}/toggle_status`,{status:'pending'});
   }
-  async conversation(accountId: number, conversationId: number) {
+  async conversation(accountId: number, conversationId: number, reviewedInboxId?: number) {
     return z
       .object({
         id: integer,
@@ -795,8 +795,9 @@ export class ChatwootClient {
       .parse(
         await this.request(
           "GET",
-          this.account(accountId) +
-            `/conversations/${integer.parse(conversationId)}`,
+          reviewedInboxId === undefined
+            ? this.account(accountId) + `/conversations/${integer.parse(conversationId)}`
+            : this.attendancePath(accountId, conversationId, reviewedInboxId),
         ),
       );
   }
