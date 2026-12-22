@@ -55,3 +55,5 @@ Os testes de regressão cobrem criação pelo editor e reabertura no PostgreSQL.
 ## Operadora em 22/12/2026
 
 [API e migração 0104](docs/meta-review/PUBLICACAO.md) em revisão local. Planejar retirada do transporte por organização após validação.
+
+- [x] Disponibilizar a visão oficial da Meta por escolha na interface, sem condicionar a navegação ao slug da empresa.

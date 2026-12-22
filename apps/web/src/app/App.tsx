@@ -14,7 +14,6 @@ import { ConnectionsPage } from '../pages/Connections.js';
 import { LoginPage } from '../pages/Login.js';
 import { NewConnectionPage } from '../pages/NewConnection.js';
 import { OrganizationSelectPage } from '../pages/OrganizationSelect.js';
-import {useOfficialWorkspace} from '../channels/official-workspace.js';
 import {OfficialOverview} from '../pages/OfficialOverview.js';
 import { MessagingPage } from '../pages/Messaging.js';
 
@@ -58,14 +57,14 @@ function LegacyChannelDetailRedirect() {
 }
 
 function WorkspaceHome({boxes=false}:{boxes?:boolean}) {
-  if (useOfficialWorkspace()) return <OfficialOverview boxes={boxes} />;
+  const [query] = useSearchParams();
+  if (query.get('view') === 'meta') return <OfficialOverview boxes={boxes} />;
   return boxes ? <ChannelsPage /> : <DashboardPage />;
 }
 
 function MessagingRoute() {
   const [query] = useSearchParams();
-  const scoped = useOfficialWorkspace();
-  const meta = query.get("meta") ?? (scoped ? "all" : null);
+  const meta = query.get("meta");
   return <MessagingPage key={meta === null ? "general" : "meta:"+meta} metaChannel={meta} />;
 }
 

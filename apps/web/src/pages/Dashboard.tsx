@@ -22,6 +22,7 @@ export function DashboardPage() {
         title="Visão geral"
         description="Escolha uma área ou acompanhe os indicadores da empresa."
       >
+        <Link className="button button--secondary" to="/dashboard?view=meta">Somente Meta</Link>
         <Period days={days} setDays={setDays} />
         <button
           className="button button--ghost icon-button"

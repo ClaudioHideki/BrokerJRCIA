@@ -41,11 +41,12 @@ function OfficialChannels({org,boxes,manage}:{org:string;boxes:boolean;manage:bo
   const shown=channels?.filter(c=>matchesConnectionName(c.destination?.name,search)||matchesConnectionName(boxName(c),search))??[];
   return <section>
     <PageHeading title={boxes?'Caixas de entrada':'Visão geral'} description="WhatsApp oficial Meta · Conexões e atendimento">
+      <Link className="button button--secondary" to={boxes?"/channels":"/dashboard"}>Todas as conexões</Link>
       <button className="button button--ghost icon-button" aria-label="Atualizar indicadores" disabled={!channels&&!error} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh"/></button>
-      {manage&&<Link className="button button--primary" to="/channels/new">Conectar WhatsApp</Link>}
+      {manage&&<Link className="button button--primary" to="/channels/meta/connect">Conectar WhatsApp</Link>}
     </PageHeading>
     {!boxes&&<nav className="company-areas" aria-label="Áreas da empresa">
-      <Link to="/channels"><span className="area-symbol"><Icon name="messages" size={22}/></span><span><strong>Caixas de entrada</strong><small>Números oficiais</small></span><Icon name="arrow"/></Link>
+      <Link to="/channels?view=meta"><span className="area-symbol"><Icon name="messages" size={22}/></span><span><strong>Caixas de entrada</strong><small>Números oficiais</small></span><Icon name="arrow"/></Link>
       <Link to={messaging}><span className="area-symbol"><Icon name="reports" size={22}/></span><span><strong>Conversas</strong><small>Mensagens e modelos</small></span><Icon name="arrow"/></Link>
       {manage&&<Link to="/channels/meta/connect"><span className="area-symbol"><Icon name="connections" size={22}/></span><span><strong>WhatsApp oficial</strong><small>Autorizações da Meta</small></span><Icon name="arrow"/></Link>}
     </nav>}

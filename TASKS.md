@@ -302,3 +302,5 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 
 - [x] Preparar correções locais e inventário do motor.
 - [ ] Revisar, publicar e verificar login, revalidação e gravações conforme [procedimento](docs/meta-review/PUBLICACAO.md).
+
+- [x] Restaurar a operação multicanal para todas as empresas com filtro explícito da Meta. Ver docs/operations/meta-multiempresa.md e Channels.test.tsx.
