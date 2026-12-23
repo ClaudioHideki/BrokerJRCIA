@@ -22,6 +22,23 @@ function setup(graph=initial,editable=true){
 }
 const fill=(name:string,value:string)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
 const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}));
+it('configura um menu vazio e mantém o destino da opção renumerada após mover e reabrir',()=>{
+ const {add,current}=setup({nodes:[...initial.nodes,{type:'end',id:'fim',label:'Fim',data:{},position:{x:750,y:50}}],edges:[]});
+ add('Menu');
+ const menu=current().nodes.find(n=>n.type==='menu')!;
+ expect(menu.data).toMatchObject({text:'',variable:'',options:[{value:'1',label:''},{value:'2',label:''}]});
+ expect(screen.queryByLabelText('Destino Opção 2')).toBeNull();
+ fill('Mensagem do menu','Qual setor?');fill('Variável','setor');
+ fill('Texto da opção 1','Comercial');fill('Texto da opção 2','Suporte');
+ click('Adicionar opção');fill('Texto da opção 3','Financeiro');
+ fill('Número da opção 2','8');click('Mover opção 8 para cima');
+ for(const choice of ['8','1','3'])fill('Destino Opção '+choice,'fim');
+ click('Configurar Fim');click('Configurar '+menu.label);
+ expect(screen.getByLabelText('Texto da opção 8')).toHaveValue('Suporte');
+ expect(screen.getByLabelText('Destino Opção 8')).toHaveValue('fim');
+ const ready=current();
+ expect(validateAutomationGraph({...ready,edges:[...ready.edges,{id:'in',source:'s',port:'next',target:menu.id}]})).toEqual([]);
+});
 it('recolhe por categoria, mantém busca e abre o manual por bloco e a paleta de URA separada',()=>{
  const {panel,current}=setup();
  click('Recolher categorias');
