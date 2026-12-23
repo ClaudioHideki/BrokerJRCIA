@@ -3,6 +3,10 @@
 
 ## 23/12 · Conectores por função
 
+- [x] Exercitar 28 consultas e 30 operações simuladas com o motor do Broker, PostgreSQL temporário e n8n isolado. [Resultados e limites do ensaio](docs/operations/flow-homologacao-logica.md).
+- [x] Ensaiar os quatro blocos locais, troca de bot, transferência humana e deduplicação de retornos.
+- [ ] Conferir a paridade das condições, os destinos de menus, as seis trocas de bot e os contratos reais. Usar números controlados, deixar o IMBridge por último e preservar a operação atual.
+
 - [x] Revisar os 63 contratos por instância. Validar [conversões, retornos do n8n e recibos concorrentes](docs/operations/flow-conectores.md) em homologação isolada.
 - [ ] Homologar permissões, resultados e conciliação por fornecedor, com credenciais e destinos autorizados por empresa. Integrar a reserva ao processamento real somente após os ensaios. Manter a Sytel por último.
 

@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Conferir os [63 tipos do Flow com dados fictícios](docs/operations/flow-homologacao-logica.md), incluindo a volta ao motor, os recibos e o transbordo sem rede.
+
 - [x] Preparar a [revisão dos 63 conectores](docs/operations/flow-conectores.md) com conversão local, consultas configuráveis e ensaio de recibos em banco descartável.
 
 - [x] Abrir a [configuração individual de blocos do Flow](docs/operations/flow-blocos-editaveis.md) nas duas guias da biblioteca e manter as ações sem integração em rascunho.
