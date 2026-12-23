@@ -1346,7 +1346,10 @@ export function createChatwootWorker(options: ChatwootOptions) {
               AND o.executor='BROKER' AND o.remote_binding_id IS NULL AND c.status='READY'
               AND chatwoot_channel_identity_ready(o.organization_id,o.channel_id) FOR SHARE OF o,c`,
             [org,c.channel_id,c.id,context.owner?.revision]);
-          if(!valid.rowCount || !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id))
+          const checked=await previousRoute(t,attendanceScope,message.conversation_id);
+          if(!valid.rowCount || checked?.remote_conversation_id!==prior.remote_conversation_id ||
+            checked.contact_id!==prior.contact_id || checked.source_id!==prior.source_id ||
+            !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id))
             throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
           await initializeChatwootAttendanceMap(t,attendanceScope,{conversationId:message.conversation_id,
             remoteConversationId:remote,canonical,rotated:true});

@@ -3,6 +3,8 @@
 
 ## 23/12 · URA da BRANEF
 
+- Múltiplos vínculos legados do mesmo contato bloqueavam a reentrada mesmo depois de uma rotação confirmada. A prova da última entrada, a origem comum e a auditoria da rotação agora são exigidas em conjunto. A regressão está em permanent-reentry.test.ts. Conferir o CI, a imagem e a entrega em produção. Manter as tentativas antigas em revisão.
+
 - A publicação da v3 passou, mas o vínculo da caixa retornou HTTP 409. Dois repasses estavam encerrados com rotação permanente auditada. Corrigir a verificação para o formato arquivado sem reenviar nem reclassificar entregas incertas. Regressão de integração em attendance-resolved-reentry. As quatro suítes locais passaram em 34 testes. Validar PostgreSQL, imagem e nova tentativa no Zero.
 
 - [x] Consultar o vínculo anterior antes de pedir a criação de outra conversa. Os testes locais de reentrada e navegação passaram em 17 casos.

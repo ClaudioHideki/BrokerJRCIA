@@ -1,5 +1,11 @@
 # Reentrada no vínculo permanente da BRANEF
 
+## Vários vínculos anteriores
+
+Contas com histórico anterior ao bloqueio de conversa única podem manter vários vínculos permanentes para um mesmo contato. Nesses casos, a consulta exige uma única rota com o mesmo contato e origem de todas as demais. A última entrada individual ao vivo do contato, anterior ao ciclo que está entrando, precisa ter recibo confirmado nessa rota. Uma rotação automática deve comprovar o sucessor, o antecessor arquivado e a liberação do controle na mesma conta, caixa e revisão. A seleção é repetida sob o bloqueio de canal. A confirmação atual de encerramento pelo JRC e as restrições da rotação continuam obrigatórias.
+
+O teste PostgreSQL reproduz vínculos antigos, falta de auditoria, alteração da origem, tentativa incerta, registro manual e entrada posterior em outra conversa. Nenhum evento antigo recebe reenvio nessa mudança.
+
 ## Atualização de versão depois da rotação
 
 Na ativação da v3, dois repasses já encerrados tinham observação aplicada e uma reentrada auditada. A verificação de troca de versão só reconhecia a chave anterior à rotação. Para o ciclo arquivado, exigir também a chave completa com o próprio UUID, controle anterior desvinculado, prova da mesma caixa e conversa, auditoria interna de rotação posterior à observação e sucessor individual do mesmo contato, canal e organização. Preservar o estado UNKNOWN e a exigência de conciliação se faltar alguma prova. O teste de integração cobre ausência de auditoria, conversa remota diferente e comprovação correta.
