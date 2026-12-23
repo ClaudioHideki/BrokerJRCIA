@@ -3,6 +3,9 @@
 
 ## 22/12 · Decisões do n8n no Flow
 
+- [x] Conferir os 196 scripts e separar [178 blocos nativos, 90 em prévia local e 171 bloqueios](docs/operations/flow-regras-isoladas.md). Revalidar no servidor os rascunhos e o contrato sintético.
+- [ ] Validar divergências de destino e prestadores externos. Concluir os quatro scripts de transferência depois do acesso ao ambiente do IMBridge.
+
 - [x] Validar rotas completas de menu e expediente, manter bloqueios explícitos e testar o contrato por [workflow isolado](docs/operations/n8n-flow-lab.md). Foram aprovados 99 testes locais em 12 arquivos e a prova de rede sem efeitos nos agentes ativos.
 
 - [x] Testar resposta, supressão, fila, perfil, correlação e repetição no [adaptador local](docs/operations/n8n-flow-imbridge.md). Quatro arquivos de testes com 49 casos aprovados.

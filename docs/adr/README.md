@@ -13,3 +13,5 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 - [0013 | Login e revalidação da Operadora](0013-login-meta.md) (proposta)
 - [0014 | Imagem comum e reservas do Broker](0014-branef-workers.md)
+- [0015 | Prova de contrato com n8n](0015-flow-laboratorio-n8n.md)
+- [0016 | Regras de migração no simulador](0016-flow-regras-isoladas.md)

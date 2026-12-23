@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Incluir a [tradução estática e as regras de simulação](docs/adr/0016-flow-regras-isoladas.md) com revisão por bloco e trava de compatibilidade.
+
 - [x] Adicionar [revisão isolada do n8n no Flow](docs/operations/n8n-flow-imbridge.md) com validação de destino, dono e confirmação de transferência.
 - [x] Verificar a [escuta de teste do n8n](docs/operations/n8n-flow-lab.md) a partir da API com eventos sintéticos e simular rascunhos agrupados sem vínculos.
 - [ ] Concluir regras de negócio, credenciais e homologação bidirecional antes de habilitar agentes e filas.
