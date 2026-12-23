@@ -46,6 +46,9 @@ test('builds, saves and simulates a menu with a captured response using only the
     await page.getByRole('region',{name:'Canvas do flow',exact:true}).getByRole('button',{name:'Visão geral',exact:true}).click();
     await page.getByRole('button',{name:'Configurar '+label,exact:true}).click();
   };
+  const messages=palette.getByRole('button',{name:/^Texto e menu$/i});
+  await expect(messages).toHaveAttribute('aria-expanded','false');
+  await messages.click();
   await palette.getByRole('button',{name:'Menu',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Escolher setor');
   await inspector.getByRole('textbox',{name:'Mensagem do menu'}).fill('Qual setor você deseja?');
@@ -66,6 +69,8 @@ test('builds, saves and simulates a menu with a captured response using only the
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Identificar cliente');
   await inspector.getByRole('textbox',{name:'Pergunta'}).fill('Como você se chama?');
   await inspector.getByRole('textbox',{name:'Variável',exact:true}).fill('nome');
+  await palette.getByRole('button',{name:/^Organização$/i}).click();
+  await expect(messages).toHaveAttribute('aria-expanded','false');
   await palette.getByRole('button',{name:'Condicional',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Verificar nome');
   await inspector.getByRole('combobox',{name:'Campo',exact:true}).selectOption('nome');
