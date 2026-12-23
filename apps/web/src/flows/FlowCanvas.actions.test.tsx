@@ -28,6 +28,7 @@ function editor(observe: (graph: FlowGraph) => void) {
 it('creates a version2 private note by choosing a named authorized box', async () => {
   let graph!: FlowGraph;
   const Editor = editor(value => { graph = value; }); render(<Editor />);
+  fireEvent.click(screen.getByRole('button', { name: 'MAIS BLOCOS JRC' }));
   fireEvent.click(screen.getByRole('button', { name: /^Nota interna/ }));
   const note = graph.nodes.find(item => item.type === 'note')!;
   expect(note.data).toMatchObject({ conversationEffectVersion: 2, operation: 'note' });
@@ -41,6 +42,7 @@ it('creates a version2 private note by choosing a named authorized box', async (
 it('creates resolve as a terminal node without a next-message connector', async () => {
   let graph!: FlowGraph;
   const Editor = editor(value => { graph = value; }); render(<Editor />);
+  fireEvent.click(screen.getByRole('button', { name: 'MAIS BLOCOS JRC' }));
   fireEvent.click(screen.getByRole('button', { name: /^Resolver e encerrar/ }));
   expect(graph.nodes.find(item => item.type === 'resolve')!.data).toMatchObject({ conversationEffectVersion: 2, operation: 'resolve', status: 'RESOLVED' });
   expect(screen.queryByLabelText('Destino Sucesso')).toBeNull();

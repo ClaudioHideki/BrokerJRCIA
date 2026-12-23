@@ -40,7 +40,7 @@ function icon(row:LibraryBlock) {
   if(row.type&&!row.draft)return row.type;
   return row.category==='CANAIS'?'message':'ticket';
 }
-const colors:Record<string,string>={'TEXTO E MENU':'green','MÍDIA E ANEXO':'blue','INTELIGÊNCIA ARTIFICIAL':'violet','PROGRAMAÇÃO':'purple','ORGANIZAÇÃO':'orange','CANAIS':'blue','MAIS BLOCOS JRC':'blue'};
+const colors:Record<string,string>={'TEXTO E MENU':'green','MÍDIA E ANEXO':'orange','INTELIGÊNCIA ARTIFICIAL':'teal','PROGRAMAÇÃO':'purple','ORGANIZAÇÃO':'slate','CANAIS':'blue','MAIS BLOCOS JRC':'blue'};
 const groupName=(value:string)=>value==='TEXTO E MENU'?'Texto e menu':value;
 export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
   rows:LibraryBlock[];editable:boolean;hasStart:boolean;atLimit:boolean;
@@ -49,21 +49,19 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
   const [guide,setGuide]=useState<{row:LibraryBlock;host?:ShadowRoot}|null>(null);
   const [voice,showVoice]=useState(false);
   function selectMode(next:boolean) {
-    showVoice(next);setQuery('');setOnly(false);fold([]);
+    showVoice(next);setQuery('');setOnly(false);showCategories([]);
     input.current?.closest('aside')?.scrollTo?.(0,0);
   }
   const [query,setQuery]=useState(''),[only,setOnly]=useState(false);
-  const [folded,fold]=useState<string[]>([]);
+  const [opened,showCategories]=useState<string[]>([]);
   const [open,setOpen]=useState(true);
   const input=useRef<HTMLInputElement>(null);
   const term=normalizeBlockSearch(query);
   const enabled=(b:LibraryBlock)=>Boolean(b.type)&&!(b.type==='start'&&hasStart);
-  const source=voice?voiceBlocks:rows;
-  const results=source.filter(row=>(!only||(enabled(row)&&!row.draft))&&matchesBlock(row,term));
-  const original=rows.filter(r=>r.id.startsWith('JRC-')).length;
+  const all=voice?voiceBlocks:rows;
+  const results=all.filter(row=>(!only||(enabled(row)&&!row.draft))&&matchesBlock(row,term));
   const categories=Array.from(new Set(results.map(row=>row.category)));
-  const collapsed=categories.every(c=>folded.includes(c));
-  const total=voice?voiceBlocks.length+' blocos':only?results.length+' blocos':original+' + '+(rows.length-original)+' JRC';
+  const collapsed=categories.every(c=>!opened.includes(c));
   function place(row:LibraryBlock){
     if(editable&&!atLimit&&enabled(row)){setQuery('');insert(row)}
   }
@@ -88,7 +86,7 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
     </div>;
   }
   return <section className="jrc-library" aria-label="Biblioteca de blocos">
-    {guide&&<BlockGuide rows={source} initial={guide.row} {...(guide.host?{host:guide.host}:{})} editable={editable} close={()=>setGuide(null)}/>}
+    {guide&&<BlockGuide rows={all} initial={guide.row} {...(guide.host?{host:guide.host}:{})} editable={editable} close={()=>setGuide(null)}/>}
     <div className="jrc-library-head">
       <button type="button" className="jrc-library-title" aria-label={close?'Fechar biblioteca':'Blocos'} aria-expanded={open}
         onClick={close??(()=>setOpen(!open))}>
@@ -99,7 +97,7 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
           <button type="button" aria-pressed={!voice} onClick={()=>selectMode(false)}>Chatbot</button>
           <button type="button" aria-pressed={voice} onClick={()=>selectMode(true)}>URA</button>
           {!term&&<button type="button" className="jrc-fold" onClick={()=>{
-            fold(collapsed?[]:categories);const shelf=input.current?.closest('aside');if(shelf)shelf.scrollTop=0;
+            showCategories(collapsed?categories:[]);const shelf=input.current?.closest('aside');if(shelf)shelf.scrollTop=0;
           }}>{collapsed?'Abrir categorias':'Recolher categorias'}</button>}
         </div>
         <div className="jrc-block-search"><Icon kind="search"/>
@@ -111,18 +109,23 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
             }}/>
           {query&&<button type="button" aria-label="Limpar busca de blocos" onClick={()=>{setQuery('');input.current?.focus()}}>×</button>}
         </div>
-        <div className="jrc-library-filter">{voice?<span>Voz · sem telefonia</span>:<label title="Ocultar os blocos apenas para rascunho"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
-          <span aria-live="polite">{!editable?'Leitura':atLimit?'Limite de 150':term?results.length===1?'1 resultado':results.length+' resultados':total}</span>
+        <div className="jrc-library-filter">
+          {voice?<span>Voz · sem telefonia</span>:<label title="Ocultar os blocos apenas para rascunho"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
+          <span aria-live="polite">{!editable?'Leitura':atLimit?'Limite de 150':term?results.length===1?'1 resultado':results.length+' resultados':''}</span>
         </div>
       </>}
     </div>
     {open&&<div className="jrc-block-list" key={term+'-'+String(only)}>
       {!results.length&&<span className="jrc-library-empty">Nenhum bloco encontrado</span>}
       {term?results.map(pill):categories.map(category=>{
-        const closed=folded.includes(category);
+        const closed=!opened.includes(category);
         return <div className="jrc-block-group" key={category}>
           <button type="button" className="jrc-group-heading" aria-expanded={!closed}
-            onClick={()=>fold(closed?folded.filter(name=>name!==category):[...folded,category])}>
+            onClick={e=>{
+              const heading=e.currentTarget;
+              showCategories(closed?[category]:opened.filter(name=>name!==category));
+              if(closed)requestAnimationFrame(()=>heading.scrollIntoView?.({block:'nearest'}));
+            }}>
             {groupName(category)}<Icon kind="down"/>
           </button>
           {!closed&&results.filter(row=>row.category===category).map(pill)}

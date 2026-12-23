@@ -4,7 +4,7 @@ import {adaptImport,adaptFormQuestions,expandAdaptedForm,suggestDraftId,suggestN
 import {blankBlockDraft,draftFromImport,draftPorts,draftPortLabel,draftBlockName,readBlockDraft} from './block-draft.js';
 import {blankVoice,voiceName,voicePorts,keyLabel} from './VoiceDraftEditor.js';
 import {blankReviewRule,reviewPorts,reviewPortLabel} from './ReviewRuleEditor.js';
-import {type LibraryBlock,voiceBlocks} from './block-library.js';
+import {basicBlocks,type LibraryBlock,voiceBlocks} from './block-library.js';
 import './configure-block.css';
 
 type Data=FlowNode['data'];
@@ -111,6 +111,7 @@ function replacement(node:FlowNode,row:LibraryBlock,defaults:Props['defaults'],b
 export function ConfigureBlock({graph,node,rows,editable,defaults,save}:Props){
  const [open,toggle]=useState(false);
  const [choice,setChoice]=useState('');
+ const [expanded,expand]=useState(false);
  const [empty,setEmpty]=useState(false);
  const [problem,warn]=useState('');
  if(!editable||node.type==='start'||node.data.sourceType==='IMPORT_REVIEW_REQUIRED')return null;
@@ -121,6 +122,8 @@ export function ConfigureBlock({graph,node,rows,editable,defaults,save}:Props){
  const native=suggestNativeType(node);
  const suggested=candidates.find(r=>r.id===target)??candidates.find(r=>r.type===native);
  const row=candidates.find(r=>r.id===choice);
+ const basic=basicBlocks(candidates,Boolean(node.data.voiceV1));
+ const choices=expanded?candidates:row&&!basic.includes(row)?[...basic,row]:basic;
  const original=node.type==='unsupported'&&!customType(node);
  const selected=open&&row?replacement(node,row,defaults,empty):null;
  const more=selected?.type==='input'&&!empty?adaptFormQuestions(node).length:0;
@@ -139,18 +142,19 @@ export function ConfigureBlock({graph,node,rows,editable,defaults,save}:Props){
   save(result);toggle(false);warn('');
  }
  return <div className="flow-change-type">
-  {!open?<button type="button" onClick={()=>{setChoice(suggested?.id??'');setEmpty(false);toggle(true)}}>
+  {!open?<button type="button" onClick={()=>{setChoice(suggested?.id??'');setEmpty(false);expand(false);toggle(true)}}>
     {original?'Configurar ou trocar função':'Trocar função do bloco'}
   </button>:<fieldset className="flow-config">
    <legend>Configurar no mesmo lugar</legend>
    <label>Nova função<select value={choice} onChange={e=>{setChoice(e.target.value);warn('')}}>
     <option value="">Escolha o tipo de bloco</option>
-    {[...new Set(candidates.map(r=>r.category))].map(cat=><optgroup label={cat} key={cat}>
-     {candidates.filter(r=>r.category===cat).map(r=><option key={r.id} value={r.id}>
+    {[...new Set(choices.map(r=>r.category))].map(cat=><optgroup label={cat} key={cat}>
+     {choices.filter(r=>r.category===cat).map(r=><option key={r.id} value={r.id}>
       {r.name}{r.draft?' · rascunho':''}
      </option>)}
     </optgroup>)}
    </select></label>
+   <button type="button" aria-pressed={expanded} onClick={()=>expand(!expanded)}>{expanded?'Mostrar funções básicas':'Mostrar todas as funções'}</button>
    <label className="flow-empty"><input type="checkbox" checked={empty} onChange={e=>setEmpty(e.target.checked)}/>Usar campos vazios</label>
    <p>O nome e as entradas ficam no lugar. {empty?'A configuração será reiniciada.':'Só os campos compatíveis serão aproveitados.'} Revise as saídas pendentes. Use Duplicar antes da troca para guardar o original.</p>
    {node.data.sourceType==='Group'&&<p role="alert">A troca vai desvincular este grupo do mapa. O outro diagrama continuará salvo.</p>}

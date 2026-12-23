@@ -19,6 +19,7 @@ function mount(editable=true, full=false) {
   render(<MemoryRouter><Editor/></MemoryRouter>);
   if(full)fireEvent.click(screen.getByRole('button',{name:'Blocos'}));
   const region=screen.getByRole('region',{name:'Biblioteca de blocos'});
+  fireEvent.click(within(region).getByRole('button',{name:'Abrir categorias'}));
   const search=(value:string)=>fireEvent.change(within(region).getByLabelText('Buscar bloco'),{target:{value}});
   const block=(name:string)=>within(region).getByRole('button',{name});
   const last=()=> (change.mock.lastCall?.[0] as FlowGraph).nodes.at(-1)!;
@@ -67,7 +68,7 @@ it('usa configurações genéricas para menu, coleta, pesquisa, script e API',()
   for(const [name,type] of [['Menu','menu'],['Coleta','input'],['Avaliação de 1 a 5','menu'],['Script','variable'],['API v2','http']] as const){
     search(name);fireEvent.click(block(name));
     expect(last()).toMatchObject({type,label:name});
-    if(!['http','menu','input'].includes(type))expect(getNodeDefinition(type,1)!.schema.safeParse(last().data).success).toBe(true);
+    if(name==='Script')expect(getNodeDefinition(type,1)!.schema.safeParse(last().data).success).toBe(false);
     expect(JSON.stringify(last())).not.toMatch(/Comercial|Suporte|Financeiro/);
     if(name==='Menu'||type==='input')expect(last().data).toMatchObject({text:'',variable:''});
     if(name==='Menu')expect(last().data.options).toMatchObject([{value:'1',label:''},{value:'2',label:''}]);
@@ -116,6 +117,7 @@ it('mantém a busca pelo tipo e todas as opções de criação mesmo com rótulo
   const items=catalog.map(item=>({...item,label:'Nome de outro bot',description:'Texto específico'}));
   render(<FlowCanvas graph={start} catalog={items} editable onChange={vi.fn()}/>);
   const panel=screen.getByRole('region',{name:'Biblioteca de blocos'});
+  fireEvent.click(within(panel).getByRole('button',{name:'Abrir categorias'}));
   expect(panel).not.toHaveTextContent('Nome de outro bot');
   expect(panel).not.toHaveTextContent('Texto específico');
   const types=new Set(Array.from(panel.querySelectorAll('[data-node-type]'),b=>b.getAttribute('data-node-type')));
@@ -145,6 +147,7 @@ it('verifica individualmente a inserção dos 82 itens de chatbot contra a lista
   };
   const onChange=vi.fn();
   const harness=render(<FlowCanvas catalog={catalog} editable graph={start} onChange={onChange}/>);
+  fireEvent.click(harness.getByRole('button',{name:'Abrir categorias'}));
   for(const [id,module,,label] of references){
     if(module!=='Chatbot')continue;
     const type=expected[Number(id.slice(4))]??(id==='JRC-024'?undefined:'unsupported');

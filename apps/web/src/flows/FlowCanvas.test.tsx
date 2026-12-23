@@ -153,6 +153,7 @@ describe('imported graph viewport', () => {
 
 it('creates handoff nodes with an explicit version and incomplete destination rather than the legacy empty config',()=>{
  const change=vi.fn();render(<FlowCanvas graph={welcomeFlow()} editable catalog={AUTOMATION_NODE_CATALOG_V1.filter(node=>node.availability==='AVAILABLE')} onChange={change}/>);
+ fireEvent.click(screen.getByRole('button',{name:'CANAIS'}));
  fireEvent.click(screen.getByRole('button',{name:'Humano'}));
  const added=change.mock.calls.at(-1)![0].nodes.at(-1);
  expect(added).toMatchObject({type:'handoff',data:{handoffVersion:1}});

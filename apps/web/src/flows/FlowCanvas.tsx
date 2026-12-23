@@ -9,7 +9,7 @@ import {AuthoringFields,ExitFields,noteInk} from '../automations/node-editors/Au
 import {childOf, humanType, initialCardStyle, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
 import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
 import {RouteReview} from '../automations/RouteReview.js';
-import {ScriptDesk,outputNames} from '../automations/ScriptDesk.js';
+import {blankScript,ScriptDesk,outputNames} from '../automations/ScriptDesk.js';
 import {TrialFields} from '../automations/TrialPanel.js';
 import {LigoPalette} from '../automations/LigoPalette';
 import {BlockLibrary} from '../automations/BlockLibrary.js';
@@ -216,7 +216,10 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   if(row.preview)return {flowVersion:1,connectionId:'',flowId:'',screen:'',body:'',cta:''};
   if(row.id==='native-rating')return makeSurvey();
   const defaults=initialData(row.type!);
-  if(row.id==='JRC-029')return {variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}};
+  if(row.id==='JRC-029')return blankScript();
+  if(row.type==='http'||row.type==='media')defaults.target='';
+  if(row.type==='condition')defaults.field='';
+  if(row.type==='schedule')defaults.weekly=[];
   if(row.id==='JRC-004'){
    let group=1;while(graph.nodes.some(n=>n.data.formGroupV1==='form-'+group))group++;
    defaults.formGroupV1='form-'+group;
@@ -233,7 +236,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   const definition=catalog.find(n=>n.type===type);
   if(!editable||graph.nodes.length>=150||!definition||(type==='start'&&start))return;
   if(definition.version!==undefined&&!available(definition))return;
-  const defaults=row?defaultsFor(row):survey?makeSurvey():script?{variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}}:initialData(type);
+  const defaults=row?defaultsFor(row):survey?makeSurvey():script?blankScript():initialData(type);
   insertNode(type,row?.name??(survey?'Pesquisa local':script?'Novo script':definition.label),defaults,position);
  };
  function addWhatsAppDraft(position?:FlowNode['position']){

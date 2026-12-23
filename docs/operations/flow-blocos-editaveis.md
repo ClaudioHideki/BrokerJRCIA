@@ -2,6 +2,10 @@
 
 O menu Blocos reúne Chatbot e URA. Um clique ou arraste cria uma instância. O nome do catálogo continua disponível para criar outra com valores independentes. Os destinos da empresa, a seleção de caixas e as credenciais dependem do contexto autorizado.
 
+As 12 categorias de Chatbot começam recolhidas. Mais blocos JRC agrupa as funções nativas adicionais. Abra uma categoria por vez, use Abrir categorias para comparar funções ou procure um nome entre todas as categorias. Ao limpar a busca, a seção que estava aberta continua disponível. A guia de voz é um espaço de desenho separado.
+
+Em Programação, API e API v2 usam o mesmo editor HTTP. Escolha o método, o endereço autorizado e a variável de resposta. POST, PUT e PATCH habilitam o corpo JSON. Cada instância tem seu próprio payload. Script começa sem modelo e sem variável de saída. O editor permite configurar operações do Flow, editar a regra em JSON e experimentar valores fictícios. A execução de JavaScript arbitrário continua indisponível. A opção Trocar função apresenta uma seleção curta e permite abrir a lista completa.
+
 ## Criar e editar
 
 Escolha uma função e preencha o painel Configurar bloco. Um formulário pode pedir o número do pedido e gravar a resposta em `pedido`. Uma mensagem posterior pode usar `{{pedido}}`. Os nomes de saída aparecem nos seletores de variáveis. Confira as referências nas outras etapas quando mudar o nome de uma variável.

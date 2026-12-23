@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 23/12 · Editor e rotas do Flow
+
+- [x] Recolher categorias ao abrir, preservar a busca e manter independentes os campos dos blocos de Script, API e Menu.
+- [x] Analisar as 42 referências em 46 diagramas e testar em memória a reserva com confirmação tardia e duplicada. [Escopo do ensaio](docs/operations/flow-rotas-e-filas.md).
+- [ ] Confirmar as entradas externas, as opções sem destino, as transferências autorizadas e o calendário de cobrança antes de ativar os mapas. Homologar o IMBridge na última etapa.
+
 ## 23/12 · Conectores por função
 
 - [x] Exercitar 28 consultas e 30 operações simuladas com o motor do Broker, PostgreSQL temporário e n8n isolado. [Resultados e limites do ensaio](docs/operations/flow-homologacao-logica.md).

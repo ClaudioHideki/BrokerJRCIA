@@ -7,7 +7,8 @@ import {FlowCanvas} from './FlowCanvas.js';
 it('creates and connects switch cases through the canvas and preserves the connection on rename',()=>{
  let latest:FlowGraph={nodes:[{id:'start',type:'start',label:'Início',position:{x:0,y:0},data:{}},{id:'end',type:'end',label:'Fim',position:{x:400,y:0},data:{}}],edges:[]};
  function Editor(){const [graph,setGraph]=useState(latest);return <FlowCanvas graph={graph} catalog={AUTOMATION_NODE_CATALOG_V1} editable onChange={next=>{latest=next;setGraph(next);}}/>;}
- render(<Editor/>);fireEvent.click(screen.getByRole('button',{name:'Decidir por vários valores'}));
+ render(<Editor/>);fireEvent.click(screen.getByRole('button',{name:'MAIS BLOCOS JRC'}));
+ fireEvent.click(screen.getByRole('button',{name:'Decidir por vários valores'}));
  const item=latest.nodes.find(n=>n.type==='switch')!;expect(item.data).toMatchObject({switchVersion:1,variable:'message'});
  fireEvent.change(screen.getByLabelText('Destino Primeira opção'),{target:{value:'end'}});
  expect(latest.edges).toEqual([expect.objectContaining({source:item.id,port:'case-first',target:'end'})]);

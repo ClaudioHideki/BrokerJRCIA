@@ -124,3 +124,12 @@
 .jrc-manual-dialog::backdrop{background:#081b345e}
 .jrc-manual-dialog textarea{display:block;width:100%;min-height:170px;box-sizing:border-box}
 .jrc-manual-dialog button{margin:8px 6px 0 0}
+.jrc-block[data-tone=teal]{--tone:#087e83;--rim:#12b2bb}
+.jrc-block[data-tone=slate]{--tone:#394454;--rim:#596578}
+.flows-builder .jrc-library .jrc-group-heading{min-height:28px;padding:5px 8px;font-size:11px}
+.flows-builder .jrc-library .jrc-block{min-height:34px;padding:6px 11px;font-size:13px}
+.jrc-library .jrc-block-group{gap:6px}
+.jrc-library .jrc-group-heading{scroll-margin-top:198px}
+.jrc-library .jrc-block-group .jrc-group-heading[aria-expanded=true]{margin-bottom:2px}
+.jrc-library .jrc-entry{min-width:0}
+.jrc-library .jrc-entry span{min-width:0}

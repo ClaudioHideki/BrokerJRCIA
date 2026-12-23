@@ -82,6 +82,7 @@ it('adds each voice design independently as a blocked draft with no active provi
  const save=vi.fn();
  const {container}=render(<FlowCanvas catalog={catalog} graph={graph} editable onChange={save}/>);
  click('URA');
+ click('Abrir categorias');
  for(const [id,area,,label] of references){
   if(area!=='URA')continue;
   const button=container.querySelector<HTMLButtonElement>('[data-block-id="'+id+'"]')!;

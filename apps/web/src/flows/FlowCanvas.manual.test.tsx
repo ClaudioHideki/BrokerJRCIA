@@ -41,6 +41,7 @@ it('configura um menu vazio e mantém o destino da opção renumerada após move
 });
 it('recolhe por categoria, mantém busca e abre o manual por bloco e a paleta de URA separada',()=>{
  const {panel,current}=setup();
+ click('Abrir categorias');
  click('Recolher categorias');
  expect(panel.querySelectorAll('[data-block-id]')).toHaveLength(0);
  click('Texto e menu');
@@ -49,6 +50,7 @@ it('recolhe por categoria, mantém busca e abre o manual por bloco e a paleta de
  expect(screen.getByRole('dialog',{name:'Manual do Flow JRC'})).toHaveTextContent('30 opções');
  click('Fechar manual');
  click('URA');
+ click('Abrir categorias');
  click('Manual de Menu - TTS');
  expect(screen.getByRole('dialog')).toHaveTextContent('Rascunho sem execução');
  click('Fechar manual');
@@ -57,12 +59,13 @@ it('recolhe por categoria, mantém busca e abre o manual por bloco e a paleta de
  expect(within(panel).getByRole('button',{name:'Menu - TTS'})).toBeEnabled();
  fill('Buscar bloco','audio');
  expect(panel.querySelectorAll('[data-block-id]')).toHaveLength(8);
- click('Chatbot');
+ click('Chatbot');click('Texto e menu');
  expect(within(panel).getByRole('button',{name:'Texto'})).toBeEnabled();
  expect(current()).toEqual(initial);
 });
 it('orienta payloads, scripts e variáveis no próprio editor, sem abrir o provedor nem alterar o rascunho',()=>{
  const {panel,current}=setup(initial,false);
+ click('Abrir categorias');
  expect(panel.querySelectorAll('a[href*="digitalcontact"]')).toHaveLength(0);
  expect(within(panel).getAllByRole('button',{name:/^Manual de /}).length).toBeGreaterThanOrEqual(82);
  fill('Buscar bloco','api v2');click('Manual de API v2');
