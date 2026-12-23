@@ -1,7 +1,7 @@
 import {it} from 'vitest';
 import assert from 'node:assert/strict';
 import {createIsolatedPostgresDatabase,requireTestDatabaseAdminUrl} from './helpers/postgres.js';
-import {rotate} from '../../src/modules/integrations/permanent-reentry.js';
+import {rotate,previousRoute} from '../../src/modules/integrations/permanent-reentry.js';
 import type {TenantTransaction} from '../../src/db/tenant-transaction.js';
 
 it('requires an authenticated resolved predecessor and consumes its current route once', async()=>{
@@ -25,6 +25,15 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
 `);
     const scope={organizationId:'o',channelId:'c',integrationId:'i',accountId:3,inboxId:13,destinationRevision:1,credentialRevision:2};
     const run=(s=scope,src='src')=>rotate(db as unknown as TenantTransaction,s,'new',42,7,src);
+    const prior=(s=scope)=>previousRoute(db as unknown as TenantTransaction,s,'new');
+    assert.deepEqual(await prior(),{contact_id:'7',source_id:'src',remote_conversation_id:'42'});
+    assert.equal(await prior({...scope,channelId:'other'}),undefined);
+    assert.equal(await prior({...scope,inboxId:99}),undefined);
+    assert.equal(await prior({...scope,integrationId:'other'}),undefined);
+    assert.equal(await prior({...scope,destinationRevision:2}),undefined);
+    await db.query("update messaging_conversations set contact_id='other' where id='new'");
+    assert.equal(await prior(),undefined);
+    await db.query("update messaging_conversations set contact_id='person' where id='new'");
     const owner=async()=> (await db.query('select conversation_id from chatwoot_conversations')).rows[0]!.conversation_id;
     await run(scope,'other');await run({...scope,credentialRevision:1});
     await db.query("insert into chatwoot_mirror_attempts values ('o','old','UNKNOWN')");
@@ -37,6 +46,7 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
     assert.equal(await owner(),'new');
     await db.query('ROLLBACK TO SAVEPOINT manual');
     await run();await run();assert.equal(await owner(),'new');
+    assert.equal(await prior(),undefined);
     assert.equal((await db.query('select * from integration_audit')).rows.length,1);
     assert.equal((await db.query('select remote_conversation_id from chatwoot_attendance_controls')).rows[0]!.remote_conversation_id,null);
 

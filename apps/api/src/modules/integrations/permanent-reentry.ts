@@ -5,6 +5,44 @@ type Remote = {id:number;account_id:number;inbox_id:number;status:string;
   branef_resolution?:{enabled?:boolean|undefined;menu_reentry?:boolean|undefined}|null|undefined;
   meta:{sender:{id:number};assignee:unknown;team:unknown;assignee_type?:string|null|undefined}};
 
+function configured(config:string|undefined,s:Scope) {
+  return config===[s.organizationId,s.channelId,s.integrationId,s.accountId,s.inboxId].join('/');
+}
+
+export function canLookUpRoute(config:string|undefined,s:Scope,entry:{
+  kind:string;payload:Record<string,unknown>;direction:string;source:string;attempted:boolean;owned:boolean
+}):boolean {
+  return configured(config,s)&&entry.owned&&!entry.attempted&&entry.kind==='MIRROR_MESSAGE'&&
+    entry.direction==='INCOMING'&&entry.source==='CONTACT'&&
+    !['operation','contactId','sourceId','conversationId','remoteMessageId','liveIngressProof','mirrorProtocol',
+      'reviewedInboxTarget','preDispatchRecovery'].some(key=>key in entry.payload);
+}
+
+// A tuple is a lookup hint only. rotate() still locks and verifies the previous
+// resolution, credential revision and absence of uncertain sends in the transaction.
+export async function previousRoute(tx:TenantTransaction,s:Scope & {destinationRevision:number},next:string) {
+  const rows=await tx.query<{contact_id:string;source_id:string;remote_conversation_id:string}>(`
+    SELECT cm.contact_id::text,cm.source_id,cm.remote_conversation_id::text
+    FROM messaging_conversations n JOIN messaging_conversations m ON m.organization_id=n.organization_id
+      AND m.channel_id=n.channel_id AND m.contact_id=n.contact_id
+    JOIN chatwoot_conversations cm ON cm.organization_id=m.organization_id AND cm.conversation_id=m.id
+    JOIN chatwoot_attendance_controls co ON co.organization_id=m.organization_id AND co.conversation_id=m.id
+      AND co.channel_id=m.channel_id AND co.integration_id=cm.integration_id AND co.remote_conversation_id=cm.remote_conversation_id
+    WHERE n.organization_id=$1 AND n.id=$2 AND n.channel_id=$3 AND cm.integration_id=$4
+      AND co.account_id=$5 AND co.inbox_id=$6 AND co.destination_revision=$7
+      AND n.mode='BOT' AND n.remote_conversation_key IS NULL AND m.mode='HUMAN'
+      AND n.recipient_kind='INDIVIDUAL' AND m.recipient_kind='INDIVIDUAL'
+      AND m.remote_conversation_key='chatwoot-cycle:'||cm.integration_id::text||':'||cm.remote_conversation_id::text
+    LIMIT 2`,[s.organizationId,next,s.channelId,s.integrationId,s.accountId,s.inboxId,s.destinationRevision]);
+  if(rows.rows.length>1)throw new Error('PERMANENT_REENTRY_AMBIGUOUS');
+  return rows.rows[0];
+}
+
+export function canResumeVerifiedRoute(config:string|undefined,s:Scope,r:Remote,id:number,contact:number) {
+  return r.status==='resolved' && r.branef_resolution?.enabled===true && r.branef_resolution.menu_reentry===true &&
+    canReuse(config,s,r,id,contact);
+}
+
 // This is a hint from the authenticated conversation read, never from a webhook.
 // Only the central may release a retained assignment on the next live message.
 export function retainedClosure(r:Remote):boolean {
@@ -14,7 +52,7 @@ export function retainedClosure(r:Remote):boolean {
   return agent===null||typeof agent==='object'&&('type' in agent?agent.type==='user':r.meta.assignee_type==='User');
 }
 export function canReuse(config:string|undefined,s:Scope,r:Remote,id:number,contact:number,reviewed?:string,next?:string):boolean {
-  return config === [s.organizationId,s.channelId,s.integrationId,s.accountId,s.inboxId].join('/') &&
+  return configured(config,s) &&
     r.id === id && r.account_id === s.accountId && r.inbox_id === s.inboxId && r.meta.sender.id === contact &&
     (retainedClosure(r) || (r.status === 'pending' || r.status === 'resolved' || (r.status==='open' && !!next && reviewed===next+'/'+id)) &&
       r.meta.team === null && r.meta.assignee === null && r.meta.assignee_type==null);

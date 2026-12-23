@@ -1,10 +1,28 @@
 import {describe, expect, it} from 'vitest';
-import {canReuse, previousClosure} from '../../src/modules/integrations/permanent-reentry.js';
+import {canReuse, previousClosure,canResumeVerifiedRoute,canLookUpRoute} from '../../src/modules/integrations/permanent-reentry.js';
 
 describe('permanent remote conversation', () => {
   const scope = {organizationId:'tenant',channelId:'channel',integrationId:'integration',accountId:11,inboxId:21};
   const remote = {id:42,account_id:11,inbox_id:21,status:'pending',meta:{sender:{id:7},assignee:null,team:null}};
   const config = 'tenant/channel/integration/11/21';
+  it('only looks up the previous route for an untouched incoming live contact message',()=>{
+    const entry={kind:'MIRROR_MESSAGE',payload:{},direction:'INCOMING',source:'CONTACT',attempted:false,owned:true};
+    expect(canLookUpRoute(config,scope,entry)).toBe(true);
+    expect(canLookUpRoute(undefined,scope,entry)).toBe(false);
+    expect(canLookUpRoute(config,{...scope,channelId:'other'},entry)).toBe(false);
+    for(const change of [{attempted:true},{source:'EXTERNAL_OBSERVED'},{direction:'OUTGOING'},{owned:false},{kind:'MIRROR_STATUS'}])
+      expect(canLookUpRoute(config,scope,{...entry,...change})).toBe(false);
+    for(const key of ['operation','contactId','sourceId','conversationId','remoteMessageId','liveIngressProof','mirrorProtocol'])
+      expect(canLookUpRoute(config,scope,{...entry,payload:{[key]:'existing'}})).toBe(false);
+  });
+  it('takes the direct route only after the central confirms this resolved attendance',()=>{
+    const done={...remote,status:'resolved',branef_resolution:{enabled:true,menu_reentry:true}};
+    expect(canResumeVerifiedRoute(config,scope,done,42,7)).toBe(true);
+    expect(canResumeVerifiedRoute(config,scope,done,42,8)).toBe(false);
+    expect(canResumeVerifiedRoute(config,scope,{...done,branef_resolution:{enabled:true,menu_reentry:false}},42,7)).toBe(false);
+    for(const status of ['open','pending','snoozed'])
+      expect(canResumeVerifiedRoute(config,scope,{...done,status},42,7)).toBe(false);
+  });
   it('admits a retained assignment only for a resolved conversation verified by the central',()=>{
     const closed={...remote,status:'resolved',branef_resolution:{enabled:true,menu_reentry:true},
       meta:{...remote.meta,team:{id:4},assignee:{id:18,type:'user'}}};

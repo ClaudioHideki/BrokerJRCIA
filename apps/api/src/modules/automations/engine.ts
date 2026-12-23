@@ -96,9 +96,14 @@ export async function executeAutomation(
     const waiting=published.graph.nodes.find(node=>node.id===state.waiting!.nodeId);
     if(!waiting)throw new Error('AUTOMATION_WAIT_NODE_MISSING');
     if(input.media&&(waiting.type!=='input'||waiting.data.inputConfigVersion!==3))throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
-    if(menuNavigation&&waiting.type==='menu'&&state.waiting.kind==='EVENT'&&acceptsMessage&&['voltar','0'].includes(input.text.trim().toLocaleLowerCase('pt-BR'))){
+    // Only opt in validated identity fields whose published question offers the command.
+    // The field itself isn't on the menu trail, so restore its parent without popping it.
+    const identityBack=menuNavigation&&waiting.type==='input'&&waiting.data.inputConfigVersion===2&&
+      ['cpf','cnpj','email'].includes(string(waiting.data.inputType))&&string(waiting.data.text).trim().endsWith('\n'+backHint)&&
+      !!state.menuTrail?.length&&!!inputWaiting&&admitted;
+    if(menuNavigation&&(waiting.type==='menu'||identityBack)&&state.waiting.kind==='EVENT'&&acceptsMessage&&['voltar','0'].includes(input.text.trim().toLocaleLowerCase('pt-BR'))){
       const trail=[...(state.menuTrail??[])];
-      if(trail.length>1)trail.pop();
+      if(!identityBack&&trail.length>1)trail.pop();
       const target=trail.at(-1);
       if(target){
         published=await getPublished(target.automationId,target.version);

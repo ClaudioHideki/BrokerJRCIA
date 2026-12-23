@@ -11,3 +11,4 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 - [0013 | Login e revalidação da Operadora](0013-login-meta.md) (proposta)
 - [0014 | Imagem comum e reservas do Broker](0014-branef-workers.md)
+- [0015 | Reentrada direta e retorno na identificação da BRANEF](0015-branef-reentrada-direta.md)

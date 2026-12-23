@@ -1,4 +1,4 @@
-import {canReuse,rotate} from './permanent-reentry.js';
+import {canLookUpRoute,canResumeVerifiedRoute,canReuse,previousRoute,rotate} from './permanent-reentry.js';
 import {configureNativeCsatPlan,independentNativeCsatSql} from './chatwoot-native-csat-proof.js';
 import {isDelayedContactMirror} from './chatwoot-delayed-mirror.js';
 import { createHash, randomUUID } from "node:crypto";
@@ -1322,6 +1322,45 @@ export function createChatwootWorker(options: ChatwootOptions) {
         return canonical;
       });
     }
+    if (!map && !context.mappedMessage && canLookUpRoute(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,attendanceScope,{
+      kind:job.kind,payload:job.payload,direction:message.direction,source:message.source,
+      attempted:message.has_mirror_attempt,owned:brokerOwnsConversation,
+    })) {
+      const prior=await tx(org,t=>previousRoute(t,attendanceScope,message.conversation_id));
+      if(prior){
+        // This is still pre-dispatch. Do not link a contact or create a second
+        // remote conversation when a permanent route exists for this contact.
+        const remote=Number(prior.remote_conversation_id),person=Number(prior.contact_id);
+        await options.assertIdentity?.(org,c.channel_id);
+        await validateBrokerInbox();
+        await verifyReviewedContact(client,accountId,inboxId,remote,{...prior,phone:contact.external_id});
+        const canonical=await client.attendanceConversation(accountId,remote);
+        if(!canResumeVerifiedRoute(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,attendanceScope,canonical,remote,person))
+          throw new IntegrationError('CHATWOOT_CONTROL_INVALID',409);
+        await tx(org,async t=>{
+          await lockAttendanceChannel(t,org,c.channel_id);
+          if(!await isOrganizationActive(t,org))throw new IntegrationError('INTEGRATION_PAUSED',409);
+          const valid=await t.query(`SELECT 1 FROM attendance_owners o JOIN chatwoot_connections c
+            ON c.organization_id=o.organization_id AND c.channel_id=o.channel_id
+            WHERE o.organization_id=$1 AND o.channel_id=$2 AND c.id=$3 AND o.revision=$4
+              AND o.executor='BROKER' AND o.remote_binding_id IS NULL AND c.status='READY'
+              AND chatwoot_channel_identity_ready(o.organization_id,o.channel_id) FOR SHARE OF o,c`,
+            [org,c.channel_id,c.id,context.owner?.revision]);
+          if(!valid.rowCount || !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id))
+            throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
+          await initializeChatwootAttendanceMap(t,attendanceScope,{conversationId:message.conversation_id,
+            remoteConversationId:remote,canonical,rotated:true});
+          await progress(job,{contactId:person,sourceId:prior.source_id,conversationId:remote},t);
+        });
+        map=prior;
+      }
+    }
+    async function validateBrokerInbox(){
+      const policy=await client.attendanceInbox(accountId,inboxId);
+      if(policy.id!==inboxId||policy.channel_type!=='Channel::Api')throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
+      if(policy.greeting_enabled!==false||policy.enable_auto_assignment!==false)throw new IntegrationError('CHATWOOT_ATTENDANCE_POLICY_REQUIRES_CONFIGURATION',409);
+      if(await client.inboxFlowBot(accountId,inboxId))throw new IntegrationError('ATTENDANCE_REMOTE_EXECUTOR_CONFLICT',409);
+    }
     if (!map) {
       let contactId =
         typeof job.payload.contactId === "number"
@@ -1356,12 +1395,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
         join chatwoot_accounts a on a.organization_id=b.organization_id and a.status='READY' and a.account_id=b.account_id and a.credential_version=b.credential_version
         join chatwoot_destinations d on d.organization_id=b.organization_id and d.approval_status='APPROVED' and d.revision=b.destination_revision
         where b.organization_id=$1 and b.inbox_id=$2 and b.status='READY'`, [org, inboxId])).rowCount));
-      if(brokerOwnsConversation){
-        const policy=await client.attendanceInbox(accountId,inboxId);
-        if(policy.id!==inboxId||policy.channel_type!=='Channel::Api')throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
-        if(policy.greeting_enabled!==false||policy.enable_auto_assignment!==false)throw new IntegrationError('CHATWOOT_ATTENDANCE_POLICY_REQUIRES_CONFIGURATION',409);
-        if(await client.inboxFlowBot(accountId,inboxId))throw new IntegrationError('ATTENDANCE_REMOTE_EXECUTOR_CONFLICT',409);
-      }
+      if(brokerOwnsConversation)await validateBrokerInbox();
       const conversationId =
         typeof job.payload.conversationId === "number"
           ? job.payload.conversationId

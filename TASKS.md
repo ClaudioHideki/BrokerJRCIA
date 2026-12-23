@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 23/12 · URA da BRANEF
+
+- [x] Consultar o vínculo anterior antes de pedir a criação de outra conversa. Os testes locais de reentrada e navegação passaram em 17 casos.
+- [x] Restaurar o último menu ao voltar de uma pergunta de documento ou e-mail com instrução explícita.
+- [ ] Conferir CI PostgreSQL, imagens e recibos do ciclo sem intervenção no Zero. Ver [decisão 0015](docs/adr/0015-branef-reentrada-direta.md).
+
 ## 22/12 · Conciliação do Broker e da BRANEF
 
 - [x] Integrar o worker com notificações, a revisão de login e Meta e os scripts dos índices e do filtro, mantendo os dois testes de configuração Docker.

@@ -15,6 +15,30 @@ const graph:AutomationGraphV1={nodes:[node('start','start',{entryConfigVersion:1
 const published={automationId:'11111111-1111-4111-8111-111111111111',version:1,runtimeStateVersion:2 as const,graph};
 const resolve=async()=>{throw Error('No external dependency permitted')};
 describe('opt-in menu back command',()=>{
+  it.each(['cpf','cnpj','email'])('restores the last menu from a prompted %s field without retaining the abandoned branch',async inputType=>{
+    const field=node('field','input',{inputConfigVersion:2,text:'Documento\nDigite 0 ou voltar para retornar ao menu anterior.',
+      inputType,variable:'answer',maxAttempts:3,errorMessage:'Inválido'});
+    const flow={...published,graph:{nodes:[...graph.nodes,field],edges:[
+      ...graph.edges.map(e=>e.id==='d'?{...e,target:'field'}:e),
+      {id:'ok',source:'field',port:'next',target:'end'},{id:'err',source:'field',port:'exhausted',target:'end'}]}};
+    const send=async(text:string,state?:RuntimeState,waitId=state?.waiting?.waitId)=>
+      executeAutomation(flow,{text,eventType:'MESSAGE',now:new Date(),...(waitId?{inputWait:{waitId,admittedAt:Date.now()}}:{})},resolve,state);
+    const start=await send('oi'),menu=await send('1',start.state),asking=await send('1',menu.state);
+    expect(asking.state.nodeId).toBe('field');
+    asking.state.variables['collect.identifier']='example';
+    const stale=await send('0',asking.state,'stale');
+    expect(stale.state.nodeId).toBe('field');
+    for(const key of ['0',' VOLTAR ']){
+      const result=await send(key,asking.state);
+      expect(result.state.nodeId).toBe('profile');
+      expect(result.state.variables['collect.identifier']).toBeUndefined();
+      expect(result.state.waiting?.invalidAttempts).toBe(0);
+      expect(result.effects.map(e=>e.kind)).toEqual(['SEND_TEXT']);
+      expect((await send('0',result.state)).state.nodeId).toBe('root');
+    }
+    field.data.text='Documento';
+    expect((await send('0',asking.state)).state.waiting?.invalidAttempts).toBe(1);
+  });
   it.each(['voltar',' VOLTAR ','0'])('returns to the previous menu for %s without external effects',async text=>{
     expect(validateAutomationGraph(graph)).toEqual([]);
     const first=await executeAutomation(published,{text:'oi',eventType:'MESSAGE',now:new Date()},resolve);
