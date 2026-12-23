@@ -70,6 +70,30 @@ describe('opt-in reentry after a resolved JRC attendance',()=>{
   expect((await db.database.pool.query('select status from automation_outbox where organization_id=$1',[t.org])).rows[0].status).toBe('UNKNOWN');
   expect(t.writes).toEqual([]);
  });
+ it('requires proof of the exact permanent rotation before upgrading an archived resolved handoff',async()=>{
+  const t=await interrupted();
+  expect(await createResolvedHandoffReconciler({transact:db.transact,client:t.client}).runOnce(t.org)).toBe(1);
+  const pool=db.database.pool;
+  await pool.query(`insert into automation_versions(organization_id,automation_id,version,graph,checksum)
+   select organization_id,automation_id,2,graph,$2 from automation_versions where organization_id=$1 and version=1`,[t.org,'b'.repeat(64)]);
+  const old=(await pool.query('select contact_id from messaging_conversations where id=$1',[t.conversation])).rows[0];
+  const next=await db.transact(t.org,tx=>createPostgresMessagingRepository().getOrCreateConversation(tx,{
+   id:randomUUID(),organizationId:t.org,channelId:t.channel,contactId:old.contact_id}));
+  await pool.query("update messaging_conversations set remote_conversation_key=remote_conversation_key||':'||id::text where id=$1",[t.conversation]);
+  await pool.query('update chatwoot_attendance_controls set remote_conversation_id=null where conversation_id=$1',[t.conversation]);
+  await pool.query('update chatwoot_conversations set conversation_id=$1 where conversation_id=$2',[next.id,t.conversation]);
+  const upgrade=()=>db.transact(t.org,tx=>transitionChannelOwner(tx,t.org,{channelId:t.channel,botPublicId:t.automation,
+   botOriginReference:'jrc-automation-v2',version:2,expectedOwnerRevision:1}));
+  const audit=(remote:number)=>pool.query(`insert into integration_audit(organization_id,resource_id,action,reason)
+   values ($1,$2,'PERMANENT_REENTRY',$3)`,[t.org,t.conversation,JSON.stringify({next:next.id,integration:t.integration,remote})]);
+  await expect(upgrade()).rejects.toMatchObject({code:'ATTENDANCE_WORK_RECONCILIATION_REQUIRED'});
+  await audit(52);
+  await expect(upgrade()).rejects.toMatchObject({code:'ATTENDANCE_WORK_RECONCILIATION_REQUIRED'});
+  await audit(51);
+  expect((await upgrade()).binding?.version).toBe(2);
+  expect((await pool.query('select status from automation_outbox where organization_id=$1',[t.org])).rows[0].status).toBe('UNKNOWN');
+  expect(t.writes).toEqual([]);
+ });
  it('preserves unconfigured tenants and uncertain assignments',async()=>{
   for(const t of [await interrupted(false),await interrupted(true,'ASSIGNMENT_DISPATCHED')]){
    expect(await createResolvedHandoffReconciler({transact:db.transact,client:t.client}).runOnce(t.org)).toBe(0);

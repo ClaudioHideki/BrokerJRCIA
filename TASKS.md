@@ -3,6 +3,8 @@
 
 ## 23/12 · URA da BRANEF
 
+- A publicação da v3 passou, mas o vínculo da caixa retornou HTTP 409. Dois repasses estavam encerrados com rotação permanente auditada. Corrigir a verificação para o formato arquivado sem reenviar nem reclassificar entregas incertas. Regressão de integração em attendance-resolved-reentry. As quatro suítes locais passaram em 34 testes. Validar PostgreSQL, imagem e nova tentativa no Zero.
+
 - [x] Consultar o vínculo anterior antes de pedir a criação de outra conversa. Os testes locais de reentrada e navegação passaram em 17 casos.
 - [x] Restaurar o último menu ao voltar de uma pergunta de documento ou e-mail com instrução explícita.
 - [ ] Conferir CI PostgreSQL, imagens e recibos do ciclo sem intervenção no Zero. Ver [decisão 0015](docs/adr/0015-branef-reentrada-direta.md).

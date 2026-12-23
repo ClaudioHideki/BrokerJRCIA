@@ -100,7 +100,23 @@ export async function transitionChannelOwner(tx:TenantTransaction,org:string,inp
       where h.organization_id=o.organization_id and h.outbox_id=o.id and h.execution_id=e.id and h.channel_id=e.channel_id
         and h.state='ACTION_REQUIRED' and h.phase='OPEN_DISPATCHED' and h.last_error='HANDOFF_CYCLE_ENDED'
         and h.snapshot#>>'{resolvedCycle,unknownOutcomePreserved}'='true'
-        and m.remote_conversation_key='chatwoot-cycle:'||h.integration_id::text||':'||(h.snapshot->>'remoteConversationId')
+        and (m.remote_conversation_key='chatwoot-cycle:'||h.integration_id::text||':'||(h.snapshot->>'remoteConversationId')
+          or (m.remote_conversation_key='chatwoot-cycle:'||h.integration_id::text||':'||(h.snapshot->>'remoteConversationId')||':'||m.id::text
+            and m.channel_id=h.channel_id and m.mode='HUMAN' and m.recipient_kind='INDIVIDUAL'
+            and proof.channel_id=h.channel_id and proof.remote_conversation_id::text=h.snapshot->>'remoteConversationId'
+            and exists (
+              -- rotate() appends the predecessor UUID and records the exact successor.
+              -- A suffix alone cannot release a historical UNKNOWN handoff.
+              select 1 from integration_audit a
+              join chatwoot_attendance_controls prev on prev.organization_id=m.organization_id
+                and prev.conversation_id=m.id and prev.channel_id=m.channel_id and prev.integration_id=h.integration_id
+                and prev.account_id=proof.account_id and prev.inbox_id=proof.inbox_id and prev.remote_conversation_id is null
+              join messaging_conversations n on n.organization_id=m.organization_id and n.channel_id=m.channel_id
+                and n.contact_id=m.contact_id and n.id<>m.id and n.recipient_kind='INDIVIDUAL'
+              where a.organization_id=m.organization_id and a.resource_id=m.id and a.action='PERMANENT_REENTRY'
+                and a.created_at>=proof.created_at and a.actor_id is null
+                and a.reason=format('{"next":"%s","integration":"%s","remote":%s}',n.id,h.integration_id,proof.remote_conversation_id)
+            )))
         and proof.integration_id=h.integration_id and proof.conversation_id=m.id and proof.disposition='APPLIED'
         and proof.event->>'kind'='CONVERSATION_CONTROL' and proof.event->>'status'='resolved'
         and proof.event->>'remoteUpdatedAt'=h.snapshot#>>'{resolvedCycle,remoteUpdatedAt}'

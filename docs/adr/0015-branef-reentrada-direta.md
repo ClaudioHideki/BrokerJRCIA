@@ -1,5 +1,9 @@
 # Reentrada no vínculo permanente da BRANEF
 
+## Atualização de versão depois da rotação
+
+Na ativação da v3, dois repasses já encerrados tinham observação aplicada e uma reentrada auditada. A verificação de troca de versão só reconhecia a chave anterior à rotação. Para o ciclo arquivado, exigir também a chave completa com o próprio UUID, controle anterior desvinculado, prova da mesma caixa e conversa, auditoria interna de rotação posterior à observação e sucessor individual do mesmo contato, canal e organização. Preservar o estado UNKNOWN e a exigência de conciliação se faltar alguma prova. O teste de integração cobre ausência de auditoria, conversa remota diferente e comprovação correta.
+
 Em 23/12, a saudação de homologação ficou em conferência na etapa CREATE_CONVERSATION com um vínculo anterior e nenhuma tentativa de gravação da mensagem. O fluxo anterior já verificava o contato e movia o vínculo, mas somente após pedir a criação de uma conversa.
 
 Para uma nova mensagem individual sem tentativa ou recibo e com o Broker no controle, consultar o vínculo reservado no escopo configurado. Validar política da caixa, contato, origem, estado resolvido e autorização atual de reentrada no JRC. Revalidar a propriedade, a revisão e o canal sob bloqueio. A rotação original ainda exige resolução autenticada do ciclo anterior e ausência de trabalho incerto. Gravar controle, mapa e progresso numa transação. Nenhuma chamada HTTP ocorre sob esse bloqueio. O espelhamento continua pelo caminho de recibo existente.
