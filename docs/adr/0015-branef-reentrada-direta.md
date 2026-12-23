@@ -1,5 +1,9 @@
 # Reentrada no vínculo permanente da BRANEF
 
+## Histórico recuperado
+
+O serviço de importação silenciosa do JRC confirma o identificador de cada mensagem sem executar o bot. Quando o último recebimento foi recuperado por essa via, a busca de rota exige o recibo oficial, o trabalho concluído, o mapeamento da mensagem e os dois registros de auditoria de recuperação. Uma tentativa de entrega ao vivo conflitante invalida essa via. A autorização de reentrada ainda exige uma leitura atual do protocolo encerrado no JRC. A seleção é da caixa inteira e não depende de uma lista de telefones.
+
 ## Vários vínculos anteriores
 
 Contas com histórico anterior ao bloqueio de conversa única podem manter vários vínculos permanentes para um mesmo contato. Nesses casos, a consulta exige uma única rota com o mesmo contato e origem de todas as demais. A última entrada individual ao vivo do contato, anterior ao ciclo que está entrando, precisa ter recibo confirmado nessa rota. Uma rotação automática deve comprovar o sucessor, o antecessor arquivado e a liberação do controle na mesma conta, caixa e revisão. A seleção é repetida sob o bloqueio de canal. A confirmação atual de encerramento pelo JRC e as restrições da rotação continuam obrigatórias.

@@ -15,7 +15,8 @@ create table chatwoot_conversations(organization_id text,integration_id text,con
 create table chatwoot_attendance_controls(organization_id text,channel_id text,conversation_id text,integration_id text,remote_conversation_id bigint unique,account_id bigint,inbox_id bigint,destination_revision int,last_observation_id text,observed_remote_updated_at float8);
 create table chatwoot_attendance_observations(organization_id text,id text,conversation_id text,channel_id text,integration_id text,account_id bigint,inbox_id bigint,destination_revision int,credential_revision int,remote_conversation_id bigint,disposition text,event jsonb);
 create table messaging_messages(organization_id text,id text,conversation_id text,direction text,state text,sequence_number bigint,source text,channel_id text,is_historical boolean);
-create table integration_jobs(organization_id text,integration_id text,message_id text,status text);
+create table integration_jobs(organization_id text,integration_id text,message_id text,status text,id text,kind text,payload jsonb);
+create table chatwoot_messages(organization_id text,integration_id text,message_id text,remote_message_id bigint);
 create table chatwoot_mirror_attempts(organization_id text,conversation_id text,state text,channel_id text,integration_id text,message_id text,account_id int,inbox_id int,destination_revision int,remote_conversation_id bigint,remote_message_id bigint);
 create table integration_audit(organization_id text,resource_id text,action text,reason text,actor_id text);
 insert into messaging_conversations values ('o','old','c','person','chatwoot-cycle:i:42','HUMAN','INDIVIDUAL'),('o','new','c','person',null,'BOT','INDIVIDUAL');
@@ -47,6 +48,21 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
     await db.query("update chatwoot_conversations set source_id='src';update integration_audit set actor_id='manual'");
     await ambiguous();
     await db.query("update integration_audit set actor_id=null;insert into messaging_messages values ('o','later','legacy','INCOMING','DELIVERED',91,'CONTACT','c',false)");
+    await ambiguous();
+    await db.query(`
+      delete from messaging_messages where id='later';
+      delete from chatwoot_mirror_attempts;
+      update integration_audit set action='BRANEF_MANUAL_HISTORY_LINK';
+      insert into integration_jobs values ('o','i','m','SUCCEEDED','job','MIRROR_MESSAGE',
+        '{"reconciliation":"jrc-history-import/1","operation":"IMPORT_HISTORY","historical":true,"conversationId":42,"remoteMessageId":555}');
+      insert into chatwoot_messages values ('o','i','m',555)`);
+    await ambiguous();
+    await db.query(`insert into integration_audit values ('o','job','BRANEF_HISTORY_RECEIPT_CONFIRMED',
+      '{"before":"PENDING","operation":null,"sequence":90,"target":42,"remoteMessageId":555,"protocol":"jrc-history-import/1"}',null)`);
+    assert.equal((await prior())?.remote_conversation_id,'42');
+    await db.query("update chatwoot_messages set remote_message_id=556");
+    await ambiguous();
+    await db.query("update chatwoot_messages set remote_message_id=555;update integration_jobs set status='UNKNOWN'");
     await ambiguous();
     await db.query('ROLLBACK TO SAVEPOINT legacy');
     assert.equal(await prior({...scope,channelId:'other'}),undefined);

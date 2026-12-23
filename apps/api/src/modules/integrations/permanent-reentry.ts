@@ -35,21 +35,38 @@ export async function previousRoute(tx:TenantTransaction,s:Scope & {destinationR
       AND n.recipient_kind='INDIVIDUAL' AND m.recipient_kind='INDIVIDUAL'
       AND m.remote_conversation_key='chatwoot-cycle:'||cm.integration_id::text||':'||cm.remote_conversation_id::text
     ), latest AS (
-      SELECT msg.id,msg.conversation_id FROM messaging_conversations p
+      SELECT msg.id,msg.conversation_id,msg.channel_id,msg.sequence_number FROM messaging_conversations p
       JOIN messaging_messages msg ON msg.organization_id=p.organization_id AND msg.conversation_id=p.id AND msg.channel_id=p.channel_id
       WHERE p.organization_id=$1 AND p.channel_id=$3 AND p.id<>$2 AND p.contact_id=(SELECT person FROM candidates LIMIT 1)
         AND msg.direction='INCOMING' AND msg.source='CONTACT' AND NOT msg.is_historical
       ORDER BY msg.sequence_number DESC LIMIT 1
+    ), evidence AS (
+      SELECT r.organization_id,r.integration_id,r.channel_id,r.account_id,r.inbox_id,r.destination_revision,
+        r.remote_conversation_id::text AS remote,r.conversation_id,false AS imported
+      FROM latest l JOIN chatwoot_mirror_attempts r ON r.organization_id=$1 AND r.channel_id=$3 AND r.integration_id=$4
+        AND r.account_id=$5 AND r.inbox_id=$6 AND r.destination_revision=$7 AND r.message_id=l.id
+        AND r.conversation_id=l.conversation_id AND r.state='CONFIRMED' AND r.remote_message_id IS NOT NULL
+      UNION ALL
+      -- A history receipt is not a live delivery attempt. Require the exact import audit and mapping.
+      SELECT j.organization_id,j.integration_id,l.channel_id,$5,$6,$7,j.payload->>'conversationId',l.conversation_id,true
+      FROM latest l JOIN integration_jobs j ON j.organization_id=$1 AND j.integration_id=$4 AND j.message_id=l.id
+        AND j.kind='MIRROR_MESSAGE' AND j.status='SUCCEEDED' AND j.payload->>'operation'='IMPORT_HISTORY'
+        AND j.payload->>'reconciliation'='jrc-history-import/1' AND j.payload->'historical'='true'::jsonb
+      JOIN chatwoot_messages cm ON cm.organization_id=j.organization_id AND cm.integration_id=j.integration_id AND cm.message_id=j.message_id
+        AND cm.remote_message_id::text=j.payload->>'remoteMessageId'
+      JOIN integration_audit h ON h.organization_id=j.organization_id AND h.resource_id=j.id
+        AND h.action='BRANEF_HISTORY_RECEIPT_CONFIRMED' AND h.actor_id IS NULL
+        AND h.reason IN (format('{"before":"PENDING","operation":null,"sequence":%s,"target":%s,"remoteMessageId":%s,"protocol":"jrc-history-import/1"}',l.sequence_number,j.payload->>'conversationId',cm.remote_message_id),
+          format('{"before":"UNKNOWN","operation":"CREATE_CONVERSATION","sequence":%s,"target":%s,"remoteMessageId":%s,"protocol":"jrc-history-import/1"}',l.sequence_number,j.payload->>'conversationId',cm.remote_message_id))
+      WHERE NOT EXISTS(SELECT 1 FROM chatwoot_mirror_attempts other WHERE other.organization_id=j.organization_id
+        AND other.integration_id=j.integration_id AND other.message_id=j.message_id)
     )
     SELECT c.contact_id,c.source_id,c.remote_conversation_id,
       CASE WHEN count(*) OVER ()>1 THEN EXISTS(
-        SELECT 1 FROM latest l
-        JOIN chatwoot_mirror_attempts r ON r.organization_id=$1 AND r.channel_id=$3 AND r.integration_id=$4
-          AND r.account_id=$5 AND r.inbox_id=$6 AND r.destination_revision=$7 AND r.message_id=l.id
-          AND r.conversation_id=l.conversation_id AND r.remote_conversation_id::text=c.remote_conversation_id
-          AND r.state='CONFIRMED' AND r.remote_message_id IS NOT NULL
-        JOIN integration_audit a ON a.organization_id=r.organization_id AND a.action='PERMANENT_REENTRY' AND a.actor_id IS NULL
-          AND a.reason=format('{"next":"%s","integration":"%s","remote":%s}',c.id,r.integration_id,r.remote_conversation_id)
+        SELECT 1 FROM evidence r
+        JOIN integration_audit a ON a.organization_id=r.organization_id AND a.actor_id IS NULL
+          AND (a.action='BRANEF_MANUAL_HISTORY_LINK' OR (NOT r.imported AND a.action='PERMANENT_REENTRY'))
+          AND a.reason=format('{"next":"%s","integration":"%s","remote":%s}',c.id,r.integration_id,r.remote)
         JOIN messaging_conversations prev ON prev.organization_id=a.organization_id AND prev.id=a.resource_id
           AND prev.id<>c.id AND prev.channel_id=r.channel_id AND prev.contact_id=c.person AND prev.mode='HUMAN'
           AND prev.recipient_kind='INDIVIDUAL'
@@ -57,7 +74,7 @@ export async function previousRoute(tx:TenantTransaction,s:Scope & {destinationR
         JOIN chatwoot_attendance_controls pc ON pc.organization_id=prev.organization_id AND pc.channel_id=prev.channel_id
           AND pc.conversation_id=prev.id AND pc.integration_id=r.integration_id AND pc.remote_conversation_id IS NULL
           AND pc.account_id=r.account_id AND pc.inbox_id=r.inbox_id AND pc.destination_revision=r.destination_revision
-        WHERE l.conversation_id=c.id
+        WHERE r.conversation_id=c.id AND r.remote=c.remote_conversation_id
       ) ELSE false END AS proven FROM candidates c`,
     [s.organizationId,next,s.channelId,s.integrationId,s.accountId,s.inboxId,s.destinationRevision]);
   const candidates=rows.rows;
