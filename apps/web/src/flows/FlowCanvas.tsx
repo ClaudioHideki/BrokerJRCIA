@@ -1,5 +1,6 @@
 import {Link} from 'react-router';
 import {BlockDraftEditor} from '../automations/BlockDraftEditor.js';
+import {ConnectorPanel} from '../automations/ConnectorPanel.js';
 import {ReviewRuleEditor} from '../automations/ReviewRuleEditor.js';
 import {VoiceDraftEditor} from '../automations/VoiceDraftEditor.js';
 import {ConfigureBlock,customPorts,customTitle,customType,newDraft,outputTitle,replaceInGraph,reviewRows} from '../automations/ConfigureBlock.js';
@@ -347,6 +348,8 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
     save={next=>{setConnecting(null);emitGraph(next)}}/>}
    {node?<fieldset disabled={!editable}>
    {config==='draft'&&<BlockDraftEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='draft'&&<ConnectorPanel key={'connector-'+node.id} node={node} graph={graph} catalog={catalog}
+    editable={editable} save={next=>{setConnecting(null);emitGraph(next)}}/>}
    {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='review'&&<ReviewRuleEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
    {!config&&node.type!=='annotation'&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}

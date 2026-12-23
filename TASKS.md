@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 23/12 · Conectores por função
+
+- [x] Revisar os 63 contratos por instância. Validar [conversões, retornos do n8n e recibos concorrentes](docs/operations/flow-conectores.md) em homologação isolada.
+- [ ] Homologar permissões, resultados e conciliação por fornecedor, com credenciais e destinos autorizados por empresa. Integrar a reserva ao processamento real somente após os ensaios. Manter a Sytel por último.
+
 ## 23/12 · Configurar blocos no editor
 
 - [x] Permitir criação, cópia, troca de função e associação de saídas. Adicionar [campos específicos para rascunhos e regras importadas](docs/operations/flow-blocos-editaveis.md).

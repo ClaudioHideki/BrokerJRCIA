@@ -15,3 +15,4 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 - [0014 | Imagem comum e reservas do Broker](0014-branef-workers.md)
 - [0015 | Prova de contrato com n8n](0015-flow-laboratorio-n8n.md)
 - [0016 | Regras de migração no simulador](0016-flow-regras-isoladas.md)
+- [0017 | Revisão dos conectores e recibos isolados](0017-flow-conectores.md)
