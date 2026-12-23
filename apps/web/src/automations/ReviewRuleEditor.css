@@ -1,0 +1,11 @@
+.rr-editor {min-inline-size:0; padding:0; border:0; display:grid; gap:10px}
+.rr-editor legend {font-weight:700; padding:0}
+.rr-editor :is(.rr-condition,details,.rr-queue) {border:1px solid #d6e2f0; border-radius:9px; padding:10px; min-width:0}
+.rr-editor summary {cursor:pointer; font-weight:600; overflow-wrap:anywhere}
+.rr-editor :is(p,label) {font-size:.85rem; line-height:1.45; margin:6px 0; overflow-wrap:anywhere}
+.rr-editor :is(input,select,textarea) {width:100%; min-width:0; box-sizing:border-box}
+.rr-editor .rr-controls {display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.rr-editor .rr-controls button {flex:1 1 auto; width:auto; padding:6px 10px}
+.rr-editor [role=alert] {color:#a22918}
+.rr-editor [role=status] {color:#165897}
+.rr-editor :is(button,summary,input,select,textarea):focus-visible {outline:3px solid #6a9fe4; outline-offset:2px}

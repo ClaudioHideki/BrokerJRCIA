@@ -1,20 +1,9 @@
 import { useRef, useState } from "react";
-import { FlowScriptSchema, runFlowScript, readGroupedRule, type FlowNode } from "@jrc/contracts";
+import { FlowScriptSchema, runFlowScript, type FlowNode } from "@jrc/contracts";
 import "./script-desk.css";
 import "./ScriptDeskFields.css";
 
-export function outputNames(nodes: readonly FlowNode[]) {
-  const result = new Set<string>();
-  for (const {data} of nodes) {
-    const rule = readGroupedRule(data);
-    const fields = rule?.op === "form" ? rule.fields.map(field => field.variable)
-      : rule && "variable" in rule && rule.op !== "post" ? [rule.variable] : [];
-    for (const v of [data.variable, data.target, data.errorVariable, ...fields]) {
-      if (typeof v === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(v) && !["constructor","prototype"].includes(v)) result.add(v);
-    }
-  }
-  return [...result].sort();
-}
+export {outputNames} from './block-outputs.js';
 
 type Script = ReturnType<typeof FlowScriptSchema.parse>;
 type Operation = Script["op"];

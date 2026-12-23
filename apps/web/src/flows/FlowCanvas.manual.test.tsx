@@ -33,11 +33,11 @@ it('recolhe por categoria, mantém busca e abre o manual por bloco e a paleta de
  click('Fechar manual');
  click('URA');
  click('Manual de Menu - TTS');
- expect(screen.getByRole('dialog')).toHaveTextContent('Somente consulta');
+ expect(screen.getByRole('dialog')).toHaveTextContent('Rascunho sem execução');
  click('Fechar manual');
  expect(panel.querySelectorAll('[data-block-id]')).toHaveLength(60);
  expect(panel.querySelectorAll('[aria-expanded]')).toHaveLength(11);
- expect(within(panel).getByRole('button',{name:'Menu - TTS'})).toBeDisabled();
+ expect(within(panel).getByRole('button',{name:'Menu - TTS'})).toBeEnabled();
  fill('Buscar bloco','audio');
  expect(panel.querySelectorAll('[data-block-id]')).toHaveLength(8);
  click('Chatbot');

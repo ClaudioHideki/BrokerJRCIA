@@ -1,0 +1,13 @@
+.flows-inspector .jrc-draft-editor { display:grid; gap:10px; min-width:0; padding:12px 0; margin:0; border:0; grid-template-columns:minmax(0,1fr) }
+.jrc-draft-editor legend, .jrc-draft-editor h4 { color:#152f50; padding:0; margin:0; font-weight:650; font-size:14px }
+.flows-inspector .jrc-draft-editor p { margin:0; font-size:12px; line-height:1.5; overflow-wrap:anywhere }
+.jrc-draft-editor .draft-status { padding:9px 10px; border-radius:7px; color:#714211; background:#fff7e6 }
+.jrc-draft-editor [role=alert] { color:#97282e; font-weight:600 }
+.jrc-draft-editor section,.jrc-draft-editor .draft-row { display:grid; gap:9px; min-width:0; grid-template-columns:minmax(0,1fr) }
+.jrc-draft-editor section { padding-top:12px; border-top:1px solid #dce5ef }
+.jrc-draft-editor .draft-row { background:#f4f8fd; border-radius:8px; padding:9px }
+.jrc-draft-editor .draft-row .remove-row { background:transparent; color:#923540; font-size:12px; border:0; padding:3px }
+.flows-inspector .jrc-draft-editor label { margin:0; overflow-wrap:anywhere }
+.flows-inspector .jrc-draft-editor .draft-variables { background:white; position:sticky; top:0; z-index:1; padding:5px 0 }
+.jrc-draft-editor textarea { resize:vertical; min-height:78px }
+.jrc-draft-editor :is(input,select,textarea,button) { box-sizing:border-box; max-width:100%; min-width:0 }

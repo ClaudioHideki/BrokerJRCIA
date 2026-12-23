@@ -1,0 +1,26 @@
+# Blocos configuráveis do Flow
+
+O menu Blocos reúne Chatbot e URA. Um clique ou arraste cria uma instância. O nome do catálogo continua disponível para criar outra com valores independentes. Os destinos da empresa, a seleção de caixas e as credenciais dependem do contexto autorizado.
+
+## Criar e editar
+
+Escolha uma função e preencha o painel Configurar bloco. Um formulário pode pedir o número do pedido e gravar a resposta em `pedido`. Uma mensagem posterior pode usar `{{pedido}}`. Os nomes de saída aparecem nos seletores de variáveis. Confira as referências nas outras etapas quando mudar o nome de uma variável.
+
+Em Próximos passos, escolha um destino para cada saída. A ligação também pode partir do conector no mapa. Opções de menu, intenções, teclas e critérios têm saídas próprias. A ordem de avaliação importa nas decisões.
+
+Duplicar cria outro identificador, copia a configuração e deixa o novo bloco sem ligações. O início permanece único. A cópia de um grupo não recebe a propriedade do diagrama original. Desfazer e Refazer permitem revisar as alterações.
+
+Em Trocar função do bloco, selecione uma operação e confira as advertências. Aplicar nova função mantém o identificador, o nome, a posição e as entradas. A opção Usar campos vazios descarta a configuração específica. Sem essa opção, um texto pode virar uma pergunta mantendo a mensagem. As saídas incompatíveis ficam pendentes de associação. A troca entre serviços não transporta segredos, endereços e autorizações. Duplique antes de trocar se quiser manter duas versões lado a lado.
+
+## Importações e prévia
+
+A opção Configurar ou trocar função oferece adaptações para cada referência importada. Uma sequência de perguntas gera uma cadeia de campos, preservando a continuação no último. Uma decisão importada com critérios ordenados precisa de destinos conferidos após a conversão. Revise os grupos antes de trocar a função, pois o vínculo de navegação depende do nó original.
+
+Regra avançada e Decisão ordenada permitem alterar as etapas do ensaio, acrescentar comparações e editar variáveis. Aplique as alterações no painel antes de salvar o rascunho. Não há execução de código da origem. O [laboratório do Zero](flow-lab-zero.md) valida revisões específicas. Uma edição salva exige conferir a nova revisão antes de incluí-la no manifesto de ensaio.
+
+## Disponibilidade
+
+- A guia Chatbot contém 82 referências. Dezoito usam tipos nativos conforme o catálogo da empresa, uma usa a prévia de WhatsApp Flow com contexto autorizado e 63 permitem configuração em rascunho. Os tipos nativos adicionais ficam na categoria Mais blocos JRC.
+- A guia URA oferece 60 tipos para desenhar percursos de voz. Eles permitem definir campos, variáveis e destinos. Não há ligação com uma central telefônica.
+- O filtro Só disponíveis oculta funções sem motor. Um bloco marcado como rascunho impede publicar o diagrama. A conta precisa de autorização específica para usar cada serviço conectado.
+- A transferência bidirecional e as chamadas reais de fornecedores dependem de homologação isolada. Mantenha os rascunhos de migração sem vínculo com as caixas dos clientes.

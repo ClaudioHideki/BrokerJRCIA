@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 23/12 · Configurar blocos no editor
+
+- [x] Permitir criação, cópia, troca de função e associação de saídas. Adicionar [campos específicos para rascunhos e regras importadas](docs/operations/flow-blocos-editaveis.md).
+- [ ] Homologar os conectores externos por serviço. A edição do rascunho não libera a publicação.
+
 ## 22/12 · Laboratório de rascunhos no Zero
 
 - [x] Revalidar os 90 blocos em 189 verificações. Exercitar o [laboratório no Zero](docs/operations/flow-lab-zero.md) com 22 percursos e sete retornos sintéticos do n8n. Foram aprovados os 123 testes locais selecionados em 16 arquivos.

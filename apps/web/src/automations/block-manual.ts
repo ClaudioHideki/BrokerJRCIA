@@ -1,4 +1,5 @@
 import type {LibraryBlock} from './block-library.js';
+import {getDraftDefinition} from './block-draft.js';
 
 type Guide = {steps:string[]; example?:string; verify:string};
 const http:Guide={
@@ -83,6 +84,21 @@ const transforms:Record<string,string>={
 };
 export function blockGuide(row:LibraryBlock):Guide{
  const type=row.type;
+ if(row.draft){
+  if(row.id==='native-review-program')return guide('Use dados fictícios para conferir o resultado no simulador.',
+   'Adicione uma etapa e escolha sua operação. Informe as variáveis de entrada e os nomes de saída.',
+   'Revise a ordem das etapas. Aplique ao bloco e ligue a próxima saída.');
+  if(row.id==='native-review-branches')return guide('Teste cada caso com um exemplo e confira a saída padrão quando nenhum caso se aplicar.',
+   'Escolha as variáveis e os valores de comparação. Organize as condições por prioridade.',
+   'Aplique a regra e direcione as saídas no mapa.');
+  const spec=getDraftDefinition(row.id);
+  return guide('Salve o rascunho, reabra o bloco e confira os campos e os destinos. Este bloco impede a publicação e não aciona serviços externos.',
+   spec?'Escolha '+row.name+' e preencha os campos de acordo com o atendimento. Confira '+spec.fields.map(f=>f.label.toLowerCase()).join(', ')+'.':
+    'Selecione o bloco na guia URA e descreva a etapa da chamada. O projeto não faz ligações.',
+   'Use nomes sem chaves ao criar variáveis. Nos textos, use {{nome}} para referenciar dados de uma etapa anterior. Mantenha as credenciais fora do mapa.',
+   ...(spec?.groups.map(g=>'Na seção “'+g.label+'”, use Adicionar '+g.singular+' para configurar cada item.')??[]),
+   'Direcione as saídas para os blocos seguintes. Confira as conexões de cada cópia após duplicar.');
+ }
  if(!type)return guide('O simulador não executa este item.',
    row.hint, 'Esta referência não adiciona nós ao mapa. Em Chatbot, marque Só disponíveis para filtrar os blocos que podem ser inseridos.');
  const explicit=guides[row.id]??guides[type];

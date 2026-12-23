@@ -1,4 +1,9 @@
 import {Link} from 'react-router';
+import {BlockDraftEditor} from '../automations/BlockDraftEditor.js';
+import {ReviewRuleEditor} from '../automations/ReviewRuleEditor.js';
+import {VoiceDraftEditor} from '../automations/VoiceDraftEditor.js';
+import {ConfigureBlock,customPorts,customTitle,customType,newDraft,outputTitle,replaceInGraph,reviewRows} from '../automations/ConfigureBlock.js';
+import {adaptImport,adaptFormQuestions} from '../automations/adapt-import.js';
 import {AuthoringFields,ExitFields,noteInk} from '../automations/node-editors/AuthoringFields.js';
 import {childOf, humanType, initialCardStyle, MiniMap, Neighbours, pathTo, StudioBar, type Drawer, type Studio} from '../automations/DiagramStudio.js';
 import {WhatsAppFlowEditor} from '../automations/node-editors/WhatsAppFlowEditor.js';
@@ -7,7 +12,7 @@ import {ScriptDesk,outputNames} from '../automations/ScriptDesk.js';
 import {TrialFields} from '../automations/TrialPanel.js';
 import {LigoPalette} from '../automations/LigoPalette';
 import {BlockLibrary} from '../automations/BlockLibrary.js';
-import {available,libraryBlocks,normalizeBlockSearch,type LibraryBlock,type CatalogBlock} from '../automations/block-library.js';
+import {available,voiceBlocks,libraryBlocks,normalizeBlockSearch,type LibraryBlock,type CatalogBlock} from '../automations/block-library.js';
 import { apiDraft,makeSurvey,mapMenuEdge } from '../automations/ligo.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { appendFlowQuestion, AUTOMATION_NODE_CATALOG_V1, FLOW_NODE_CATALOG, automationNodePorts, type FlowGraph, type FlowNode } from '@jrc/contracts';
@@ -29,7 +34,8 @@ import {HttpQueryEditor} from '../automations/node-editors/HttpQueryEditor.js';
 import { ConversationActionEditor } from '../automations/node-editors/ConversationActionEditor.js';
 import type { ConversationActionTransport } from '../automations/conversation-api.js';
 
-const portName=(port:string,node?:FlowNode)=>node?.type==='switch'?(port==='default'?'Saída padrão':String((Array.isArray(node.data.cases)?node.data.cases:[]).find((item:unknown)=>item!==null&&typeof item==='object'&&'id' in item&&'case-'+item.id===port)?.label??port)):port==='selected'?'Atendente escolhido':port==='back'?'Voltar':port==='success'?'Sucesso':port==='error'?'Erro':port==='client_error'?'Erro do cliente':port==='server_error'?'Erro do servidor':port==='exhausted'?'Sem tentativas':port==='timeout'?'Tempo limite':port==='unknown'?'Resultado desconhecido':port==='yes'?'Sim':port==='no'?'Não':port==='open'?'Dentro do horário':port==='closed'?'Fora do horário':port.startsWith('option-')?'Opção '+port.slice(7):'Continuar';
+const portName=(port:string,node?:FlowNode)=> (node&&outputTitle(node,port))??nativePortName(port,node);
+const nativePortName=(port:string,node?:FlowNode)=>node?.type==='switch'?(port==='default'?'Saída padrão':String((Array.isArray(node.data.cases)?node.data.cases:[]).find((item:unknown)=>item!==null&&typeof item==='object'&&'id' in item&&'case-'+item.id===port)?.label??port)):port==='selected'?'Atendente escolhido':port==='back'?'Voltar':port==='success'?'Sucesso':port==='error'?'Erro':port==='client_error'?'Erro do cliente':port==='server_error'?'Erro do servidor':port==='exhausted'?'Sem tentativas':port==='timeout'?'Tempo limite':port==='unknown'?'Resultado desconhecido':port==='yes'?'Sim':port==='no'?'Não':port==='open'?'Dentro do horário':port==='closed'?'Fora do horário':port.startsWith('option-')?'Opção '+port.slice(7):'Continuar';
 const ioTypes=['http','sql','code','ai-generate','ai-classify','ai-extract','ai-summarize','ai-agent'];
 type CatalogItem=CatalogBlock;
 export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{studio?:Studio|undefined;preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
@@ -103,7 +109,25 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
     const data={...n.data};delete data.linkedNodeId;return {...n,data};
   }),edges:graph.edges.filter(edge=>edge.source!==id&&edge.target!==id)});setSelected(graph.nodes.find(entry=>entry.type==='start')?.id??'');setConnecting(null);}
  function centerSelection(){focusNode(graph.nodes.find(n=>n.id===selected)?.id??graph.nodes[0]?.id??'');}
- function duplicate(){if(!editable||!node||node.type==='start'||graph.nodes.length>=150)return;const id=crypto.randomUUID();emitGraph({...graph,nodes:[...graph.nodes,{...node,id,label:`${node.label} (cópia)`,position:{x:node.position.x+40,y:node.position.y+40},data:{...node.data}}]});setSelected(id);}
+ function duplicate(){
+  if(!editable||!node||node.type==='start'||graph.nodes.length>=150)return;
+  const id=crypto.randomUUID(),data=structuredClone(node.data);
+  // A copy must not pretend to be the parent of an existing subdiagram.
+  if(node.type==='unsupported'&&data.sourceType==='Group'){
+   delete data.sourceGroup;data.sourceType='GroupCopy';data.trial={op:'blocked'};
+  }
+  if('formGroupV1' in data)delete data.formGroupV1;
+  const base=node.label.slice(0,145);
+  let label=base+' (cópia)',i=1;
+  while(graph.nodes.some(n=>n.label===label))label=base+' (cópia '+(++i)+')';
+  const {x,y}=node.position;
+  const position=[{x:x+270,y},{x,y:y+190},{x:x-270,y},{x,y:y-190}]
+    .find(p=>p.x>=0&&p.y>=0&&p.x<=100000&&p.y<=100000&&
+     !graph.nodes.some(n=>Math.abs(n.position.x-p.x)<230&&Math.abs(n.position.y-p.y)<150))??nextPosition();
+  added.current=id;
+  emitGraph({...graph,nodes:[...graph.nodes,{...node,id,label,position,data}]});
+  setConnecting(null);inspect(id);
+ }
  useLayoutEffect(()=>{
   const viewport=scrollRef.current;if(!viewport)return;
   const wheel=(event:WheelEvent)=>{event.preventDefault();const rect=viewport.getBoundingClientRect();const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?viewport.clientHeight||600:1);zoomAt(view.current.zoom*Math.exp(-Math.max(-300,Math.min(300,delta))*.002),event.clientX-rect.left,event.clientY-rect.top);};
@@ -126,14 +150,14 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   if(target)edges.push({id:crypto.randomUUID(),source,port,target});
   emitGraph({...graph,edges});setConnecting(null);
  };
- const ports=(current:FlowNode)=>catalog===AUTOMATION_NODE_CATALOG_V1?automationNodePorts(current):['delay','subflow'].includes(current.type)?['next']:automationNodePorts(current);
+ const ports=(current:FlowNode)=>customPorts(current)??(catalog===AUTOMATION_NODE_CATALOG_V1?automationNodePorts(current):['delay','subflow'].includes(current.type)?['next']:automationNodePorts(current));
  const alternatives:Record<string,string[]>={
   Script:['variable','data-set','data-rename','data-pick','data-merge','data-map','data-filter','json-parse','json-stringify','expression'],
   Form:['input'],Text:['message'],Menu:['menu'],Conditional:['condition','switch','schedule'],
   Image:['media'],Video:['media'],Human:['handoff'],Redirect:['condition','switch']
  };
- const choices=node?.type==='unsupported'&&typeof node.data.sourceType==='string'
-  ?catalog.filter(item=>Object.hasOwn(alternatives,String(node.data.sourceType))&&alternatives[String(node.data.sourceType)]!.includes(item.type)):[];
+ const choices=node?.type==='unsupported'&&!customType(node)&&!node.data.reviewFixture&&adaptFormQuestions(node).length<2&&typeof node.data.sourceType==='string'
+  ?catalog.filter(item=>available(item)&&Object.hasOwn(alternatives,String(node.data.sourceType))&&alternatives[String(node.data.sourceType)]!.includes(item.type)):[];
  const initialData=(type:string)=>{
   const defaults:Record<string,unknown>=type==='switch'?{switchVersion:1,variable:'message',cases:[{id:'first',label:'Primeira opção',value:'1'},{id:'second',label:'Segunda opção',value:'2'}]}:type==='message'?{text:'Nova mensagem'}:type==='input'?{inputConfigVersion:1,text:'Qual é sua resposta?',variable:'resposta'}:type==='menu'?{text:'Escolha uma opção:',variable:'menu.choice',options:[{value:'1',label:'Opção 1'},{value:'2',label:'Opção 2'}]}:type==='variable'?{variable:'variavel',value:''}:type==='condition'?{field:'message',operator:'equals',value:''}:type==='handoff'?{handoffVersion:1}:type==='delay'?{seconds:60}:type==='subflow'?{automationId:'',timeoutMs:10000}:type==='http'?{httpConfigVersion:1,method:'GET',url:'',credentialId:'',queryParameters:{},target:'http.result',timeoutMs:15000,maxResponseBytes:32768,retryAttempts:0}:type==='sql'?{credentialId:'',query:'SELECT 1',parameters:[],target:'sql.result',timeoutMs:5000,maxRows:100}:type==='code'?{code:'return input;',input:{},target:'code.result'}:type.startsWith('ai-')?{aiConfigVersion:1,operation:type.replace('ai-',''),credentialId:'',model:'',content:'{{message}}',target:'ai.result',timeoutMs:15000,maxOutputTokens:256,maxResponseBytes:32768,maxCostMicros:100000,...(type==='ai-classify'?{categories:['Categoria 1','Categoria 2']}:type==='ai-extract'?{fields:[{name:'nome',type:'string'}]}:{})}:isDataNodeType(type)?{configVersion:2,target:'resultado',errorVariable:'erro',...(type==='data-set'?{valueSource:{kind:'LITERAL',value:''}}:type==='data-merge'?{sources:['','']}:type==='data-pick'?{source:'',keys:['']}:type==='data-map'?{source:'',field:''}:type==='data-filter'?{source:'',field:'',operator:'equals',valueSource:{kind:'LITERAL',value:''}}:type==='expression'?{source:'',operation:'REFERENCE'}:{source:''})}:{};
   if(type==='annotation')Object.assign(defaults,{text:'',color:'#fff3b6'});
@@ -146,7 +170,14 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   return defaults;
  };
  const library=Boolean(studio)||catalog.some(c=>c.version===1);
- const rows=library?libraryBlocks(catalog,Boolean(handoffContext)):[];
+ const rows=library?[...libraryBlocks(catalog,Boolean(handoffContext)),...reviewRows]:[];
+ const config=node&&customType(node);
+ const names=()=>outputNames(studio?studio.branches.filter(b=>b.item.organizationId===studio.item.organizationId)
+  .flatMap(b=>b.item.id===studio.item.id?graph.nodes:b.item.draft.graph.nodes):graph.nodes);
+ function editDraft(data:FlowNode['data']){
+  if(!editable||!node)return;
+  emitGraph(replaceInGraph(graph,{...node,data}));setConnecting(null);
+ }
  const [referenceOpen,setReferenceOpen]=useState(false);
  const nameInput=useRef<HTMLInputElement>(null);
  const added=useRef('');
@@ -179,17 +210,29 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
   emitGraph({...graph,nodes:[...graph.nodes,{id,type,label:name,position:position??nextPosition(),data}],edges});
   setSelected(id);if(studio)setPanel('details');
  }
+ function defaultsFor(row:LibraryBlock){
+  if(row.draft)return newDraft(row);
+  if(row.preview)return {flowVersion:1,connectionId:'',flowId:'',screen:'',body:'',cta:''};
+  if(row.id==='native-rating')return makeSurvey();
+  const defaults=initialData(row.type!);
+  if(row.id==='JRC-029')return {variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}};
+  if(row.id==='JRC-004'){
+   let group=1;while(graph.nodes.some(n=>n.data.formGroupV1==='form-'+group))group++;
+   defaults.formGroupV1='form-'+group;
+  }
+  if(row.id==='JRC-010')Object.assign(defaults,{inputConfigVersion:3,inputType:'file',variable:'arquivo',
+    text:'',maxAttempts:3,errorMessage:''});
+  if(row.type==='message'||row.type==='input'||row.type==='menu')defaults.text='';
+  if(row.type==='input'||row.type==='menu')defaults.variable='';
+  if(row.type==='menu')defaults.options=[{value:'1',label:''},{value:'2',label:''}];
+  if(row.type==='handoff'&&defaults.handoffVersion===3)defaults.routeKey='';
+  return defaults;
+ }
  const add=(type:string,position?:FlowNode['position'],script=false,survey=false,row?:LibraryBlock)=>{
   const definition=catalog.find(n=>n.type===type);
   if(!editable||graph.nodes.length>=150||!definition||(type==='start'&&start))return;
   if(definition.version!==undefined&&!available(definition))return;
-  const defaults=survey?makeSurvey():script?{variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}}:initialData(type);
-  if(row?.id==='JRC-004'){
-    let group=1;while(graph.nodes.some(n=>n.data.formGroupV1==='form-'+group))group++;
-    Object.assign(defaults,{formGroupV1:'form-'+group});
-  }
-  if(row?.id==='JRC-010')Object.assign(defaults,{inputConfigVersion:3,inputType:'file',variable:'arquivo',
-    text:'Envie o documento.',maxAttempts:3,errorMessage:'Envie um arquivo válido.'});
+  const defaults=row?defaultsFor(row):survey?makeSurvey():script?{variable:'resultado',scriptV1:{op:'template',variable:'resultado',template:'{{message}}',transform:'none'}}:initialData(type);
   insertNode(type,row?.name??(survey?'Pesquisa local':script?'Novo script':definition.label),defaults,position);
  };
  function addWhatsAppDraft(position?:FlowNode['position']){
@@ -197,8 +240,9 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
    insertNode('whatsapp-flow','WhatsApp Flow',{flowVersion:1,connectionId:'',flowId:'',screen:'',body:'',cta:'Abrir formulário'},position);
  }
  function insertBlock(row:LibraryBlock,position?:FlowNode['position']){
-   if(!row.type)return;
-   if(row.preview)addWhatsAppDraft(position);
+   if(!row.type||!editable||!library||graph.nodes.length>=150)return;
+   if(row.draft)insertNode('unsupported',row.name,newDraft(row),position);
+   else if(row.preview)addWhatsAppDraft(position);
    else add(row.type,position,row.id==='JRC-029',row.id==='native-rating',row);
  }
  const width=Math.max(1200,...graph.nodes.map(n=>n.position.x+offset.x+300));
@@ -219,7 +263,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
      <RouteReview graph={graph} focus={focusNode}/>
      {!studio&&<LigoPalette catalog={catalog} editable={editable&&graph.nodes.length<150} onOpenChange={setReferenceOpen}
        onAdd={type=>add(type,undefined,type==='variable')} onSurvey={()=>add('menu',undefined,false,true)} onPreview={handoffContext?()=>addWhatsAppDraft():undefined}/>}
-     <small>Clique ou arraste. Para conectar, selecione uma saída e depois o destino. Os itens em consulta ainda não podem ser inseridos.</small>
+     <small>Clique ou arraste. Para conectar, selecione uma saída e depois o destino. Os rascunhos permitem configurar e ligar saídas. A execução depende de um conector compatível.</small>
     </div>
    </>:<>
    <h3>Blocos</h3><p>Construa o caminho da conversa.</p><label>Buscar bloco<input aria-label="Buscar bloco" value={search} onChange={event=>setSearch(event.target.value)}/></label>
@@ -248,7 +292,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
       const position={x:coord((event.clientX-rect.left-pan.x)/zoom-offset.x),y:coord((event.clientY-rect.top-pan.y)/zoom-offset.y)};
       const key=event.dataTransfer.getData('application/x-jrc-block');
       if(key){
-        const row=rows.find(item=>item.id===key);
+        const row=[...rows,...voiceBlocks].find(item=>item.id===key);
         if(row)insertBlock(row,position);
         return;
       }
@@ -279,7 +323,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
         onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onKeyDown={event=>{if(!editable)return;if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();removeNode(n.id);return;}const delta=event.shiftKey?20:5;if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();const dx=event.key==='ArrowLeft'?-delta:event.key==='ArrowRight'?delta:0,dy=event.key==='ArrowUp'?-delta:event.key==='ArrowDown'?delta:0;emitGraph({...graph,nodes:graph.nodes.map(item=>item.id===n.id?{...item,position:{x:Math.max(-10000,item.position.x+dx),y:Math.max(-10000,item.position.y+dy)}}:item)});}}}>
         <span className={'flow-dot flow-dot--'+n.type}/><strong>{n.label}</strong>
        </button>
-       <small>{(n.data.scriptV1?'Script':studio&&humanType(n))||catalog.find(c=>c.type===n.type)?.label||(n.type==='whatsapp-flow'?'Prévia Meta':'Requer adaptação')}</small>
+       <small>{customTitle(n)||(n.data.scriptV1?'Script':studio&&humanType(n))||catalog.find(c=>c.type===n.type)?.label||(n.type==='whatsapp-flow'?'Prévia Meta':'Requer adaptação')}</small>
        {studio&&childOf(studio,n)&&<Link className="jrc-group" aria-label={'Abrir grupo '+n.label} to={pathTo(studio,childOf(studio,n)!)}>Abrir grupo · {childOf(studio,n)!.draft.graph.nodes.length} blocos →</Link>}
        {n.type==='annotation'&&<p className="jrc-note-content">{String(n.data.text||'Escreva uma anotação')}</p>}
        {n.type==='redirect'&&<p className="jrc-note-content">↪ {graph.nodes.find(z=>z.id===graph.edges.find(e=>e.source===n.id&&e.port==='next')?.target)?.label??'Selecionar destino'}</p>}
@@ -296,11 +340,16 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
    {node&&<label className="jrc-block-name">Nome do bloco<input ref={nameInput} disabled={!editable} value={node.label} maxLength={160} onChange={e=>patch({label:e.target.value})}/></label>}
    {studio&&node&&<>
     {child&&<Link className="jrc-group" to={pathTo(studio,child)}>Entrar em {child.name} →</Link>}
-    {node.type==='unsupported'&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
+    {node.type==='unsupported'&&!config&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
     <Neighbours graph={graph} node={node} go={jump}/>
    </>}{node?.type==='variable'&&<ScriptDesk key={node.id} node={node} names={outputNames(studio?studio.branches.filter(b=>b.item.organizationId===studio.item.organizationId).flatMap(b=>b.item.id===studio.item.id?graph.nodes:b.item.draft.graph.nodes):graph.nodes)} apply={editable?data=>patch({data}):undefined}/>}
+   {node&&library&&<ConfigureBlock key={node.id+'-'+node.type} graph={graph} node={node} editable={editable} rows={rows} defaults={defaultsFor}
+    save={next=>{setConnecting(null);emitGraph(next)}}/>}
    {node?<fieldset disabled={!editable}>
-   {node.type!=='annotation'&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}
+   {config==='draft'&&<BlockDraftEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='review'&&<ReviewRuleEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
+   {!config&&node.type!=='annotation'&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
    {node.type==='start'&&catalog.some(item=>item.type==='start'&&item.version===1)&&<EntryEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>}
    {node.type==='directory-menu'&&<DirectoryMenuEditor key={node.id} node={node} routes={boxRoutes} editable={editable} canCreateRoute={Boolean(start&&(start.data.boxRoutes===undefined||declared.success))} onChange={next=>patch({data:next})} onCreateRoute={(pt,en)=>{
@@ -347,7 +396,7 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
    {node.type==='unsupported'&&choices.length>0&&<label>Adaptar bloco importado
     <select value="" disabled={!editable} onChange={event=>{
       const option=choices.find(value=>value.type===event.target.value);
-      if(option&&editable)patch({type:option.type,label:option.label,data:initialData(option.type)});
+      if(option&&editable)emitGraph(replaceInGraph(graph,{...node,type:option.type,data:adaptImport(node,option.type,initialData(option.type)).data}));
     }}>
      <option value="">Escolha a operação e revise os parâmetros</option>
      {choices.map(option=><option key={option.type} value={option.type}>{option.label}</option>)}
@@ -370,11 +419,11 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
     <button type="button" disabled={!editable} onClick={()=>patch({type:'menu',label:'Pesquisa local',data:makeSurvey()})}>Configurar pesquisa local de 1 a 5</button>
    </>}
    {node.type==='unsupported'&&node.data.sourceType==='Group'&&subflowContext&&<button type="button" disabled={!editable} onClick={()=>patch({type:'subflow',data:{}})}>Configurar como subfluxo versionado</button>}
-   {node.type==='unsupported'&&<p role="note">{node.data.sourceType==='IMPORT_REVIEW_REQUIRED'?'Revise todos os campos, expressões, credenciais e caminhos importados. Depois remova este aviso, salve, valide e teste antes de publicar.':'Este bloco importado precisa ser substituído por um bloco JRC. O rascunho pode ser salvo; a publicação fica bloqueada até a adaptação.'}</p>}
+   {node.type==='unsupported'&&!config&&<p role="note">{node.data.sourceType==='IMPORT_REVIEW_REQUIRED'?'Revise todos os campos, expressões, credenciais e caminhos importados. Depois remova este aviso, salve, valide e teste antes de publicar.':'Este bloco importado precisa ser substituído por um bloco JRC. O rascunho pode ser salvo; a publicação fica bloqueada até a adaptação.'}</p>}
    {node.type==='handoff'&&(handoffContext?<HandoffEditor key={handoffContext.organizationId+':'+node.id} node={node} editable={editable} client={handoffContext.client} organizationId={handoffContext.organizationId} onChange={next=>patch({data:next})}/>:<p>Configure o destino humano no editor de Automações para obter uma transferência confirmada.</p>)}
-   {graph.edges.filter(edge=>edge.source===node.id&&/^review-\d+$/.test(edge.port)).map(edge=>
+   {graph.edges.filter(edge=>edge.source===node.id&&/^review-\d+$/.test(edge.port)&&!(config&&ports(node).includes(edge.port))).map(edge=>
      <div key={edge.id}>Ligação sem opção confirmada → {graph.nodes.find(n=>n.id===edge.target)?.label}
-       {node.type!=='unsupported'&&node.type!=='menu'&&<label>Associar à saída
+       {(node.type!=='unsupported'||config)&&node.type!=='menu'&&<label>Associar à saída
         <select value="" disabled={!editable} onChange={event=>{
           const port=event.target.value;
           if(!editable||!ports(node).includes(port)||graph.edges.some(e=>e.source===node.id&&e.port===port))return;

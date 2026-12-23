@@ -37,7 +37,7 @@ function icon(row:LibraryBlock) {
   if(row.category==='VTEX')return 'cart';
   if(row.id==='JRC-029')return 'code';
   if(row.type==='condition'||row.type==='subflow')return 'switch';
-  if(row.type)return row.type;
+  if(row.type&&!row.draft)return row.type;
   return row.category==='CANAIS'?'message':'ticket';
 }
 const colors:Record<string,string>={'TEXTO E MENU':'green','MÍDIA E ANEXO':'blue','INTELIGÊNCIA ARTIFICIAL':'violet','PROGRAMAÇÃO':'purple','ORGANIZAÇÃO':'orange','CANAIS':'blue','MAIS BLOCOS JRC':'blue'};
@@ -59,11 +59,11 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
   const term=normalizeBlockSearch(query);
   const enabled=(b:LibraryBlock)=>Boolean(b.type)&&!(b.type==='start'&&hasStart);
   const source=voice?voiceBlocks:rows;
-  const results=source.filter(row=>(!only||enabled(row))&&matchesBlock(row,term));
+  const results=source.filter(row=>(!only||(enabled(row)&&!row.draft))&&matchesBlock(row,term));
   const original=rows.filter(r=>r.id.startsWith('JRC-')).length;
   const categories=Array.from(new Set(results.map(row=>row.category)));
   const collapsed=categories.every(c=>folded.includes(c));
-  const total=voice?'60 · Consulta':only?results.length+' blocos':original+' + '+(rows.length-original)+' JRC';
+  const total=voice?voiceBlocks.length+' blocos':only?results.length+' blocos':original+' + '+(rows.length-original)+' JRC';
   function place(row:LibraryBlock){
     if(editable&&!atLimit&&enabled(row)){setQuery('');insert(row)}
   }
@@ -78,7 +78,7 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
         e.dataTransfer.setData('application/x-jrc-block',row.id);
       }} onClick={()=>place(row)}>
       <Icon kind={icon(row)}/><span>{row.name}</span>
-      {row.preview?<em aria-hidden="true">Prévia</em>:!row.type?<em aria-hidden="true">Consulta</em>:null}
+      {row.draft?<em className="draft-flag" aria-hidden="true">Rascunho</em>:row.preview?<em aria-hidden="true">Prévia</em>:!row.type?<em aria-hidden="true">Consulta</em>:null}
     </button>
       <button type="button" className="jrc-manual" aria-label={'Manual de '+row.name}
         title={'Manual do Flow JRC · '+row.name} onClick={event=>{
@@ -111,8 +111,8 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
             }}/>
           {query&&<button type="button" aria-label="Limpar busca de blocos" onClick={()=>{setQuery('');input.current?.focus()}}>×</button>}
         </div>
-        <div className="jrc-library-filter">{voice?<span>Voz · somente consulta</span>:<label><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
-          <span aria-live="polite">{voice&&!term?'60 blocos':!editable?'Leitura':atLimit?'Limite de 150':term?results.length===1?'1 resultado':results.length+' resultados':total}</span>
+        <div className="jrc-library-filter">{voice?<span>Voz · sem telefonia</span>:<label title="Ocultar os blocos apenas para rascunho"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
+          <span aria-live="polite">{!editable?'Leitura':atLimit?'Limite de 150':term?results.length===1?'1 resultado':results.length+' resultados':total}</span>
         </div>
       </>}
     </div>

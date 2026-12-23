@@ -37,7 +37,7 @@ it('oferece os 82 nomes em ordem, filtra sem acento e mantém as referências se
   expect(within(region).queryByRole('button',{name:'Texto'})).toBeNull();
   search('formulario');expect(names()).toEqual(['Formulário']);
   search('sc');expect(names()).toEqual(['Script','Buscar produtos do carrinho','Buscar produto']);
-  expect(block('Buscar produto')).toBeDisabled();
+  expect(block('Buscar produto')).toBeEnabled();
   search('api');expect(names()).toEqual(['API','API v2']);
   search('xyz999');expect(region).toHaveTextContent('Nenhum bloco encontrado');
   fireEvent.keyDown(within(region).getByLabelText('Buscar bloco'),{key:'Escape'});
@@ -67,8 +67,10 @@ it('usa configurações genéricas para menu, coleta, pesquisa, script e API',()
   for(const [name,type] of [['Menu','menu'],['Coleta','input'],['Avaliação de 1 a 5','menu'],['Script','variable'],['API v2','http']] as const){
     search(name);fireEvent.click(block(name));
     expect(last()).toMatchObject({type,label:name});
-    if(type!=='http')expect(getNodeDefinition(type,1)!.schema.safeParse(last().data).success).toBe(true);
+    if(!['http','menu','input'].includes(type))expect(getNodeDefinition(type,1)!.schema.safeParse(last().data).success).toBe(true);
     expect(JSON.stringify(last())).not.toMatch(/Comercial|Suporte|Financeiro/);
+    if(name==='Menu'||type==='input')expect(last().data).toMatchObject({text:'',variable:''});
+    if(name==='Menu')expect(last().data.options).toMatchObject([{value:'1',label:''},{value:'2',label:''}]);
     if(name==='Script')expect(last().data.scriptV1).toMatchObject({op:'template'});
     if(name==='Avaliação de 1 a 5')expect(last().data.options).toHaveLength(5);
     if(name==='Coleta')expect(last().data).toMatchObject({inputConfigVersion:3,inputType:'file'});
@@ -102,7 +104,7 @@ it('não habilita inserção em leitura e oferece filtro de blocos configurávei
 it('preserva os tipos de origem sem associar um checkpoint, um bot ou um menu de IA a outro comportamento',()=>{
   const {region,block,search}=mount();
   for(const name of ['Menu IA','Pesquisa','Transfer de bot','Execução de IA']){
-    search(name);expect(block(name)).toBeDisabled();
+    search(name);expect(block(name)).toBeEnabled();expect(block(name)).toHaveAttribute('data-node-type','unsupported');
   }
   search('sc');
   expect(Array.from(region.querySelectorAll('[data-block-id] span'),s=>s.textContent)).toEqual(['Script','Buscar produtos do carrinho','Buscar produto']);
@@ -117,6 +119,7 @@ it('mantém a busca pelo tipo e todas as opções de criação mesmo com rótulo
   expect(panel).not.toHaveTextContent('Nome de outro bot');
   expect(panel).not.toHaveTextContent('Texto específico');
   const types=new Set(Array.from(panel.querySelectorAll('[data-node-type]'),b=>b.getAttribute('data-node-type')));
+  expect(types.delete('unsupported')).toBe(true);
   expect([...types].sort()).toEqual(catalog.filter(c=>c.availability==='AVAILABLE').map(c=>c.type).sort());
 });
 
@@ -125,6 +128,7 @@ it('permite ligar uma saída escolhida a um novo bloco e validar o grafo depois 
   fireEvent.change(screen.getByLabelText('Nome do bloco'),{target:{value:'Abrir conversa'}});
   search('texto');fireEvent.click(block('Texto'));
   const middle=last().id;
+  fireEvent.change(screen.getByLabelText('Mensagem'),{target:{value:'Bem-vindo'}});
   fireEvent.click(screen.getByRole('button',{name:'Conectar Texto Continuar'}));
   search('Encerrar');fireEvent.click(block('Encerrar'));
   const graph=change.mock.lastCall![0] as FlowGraph;
@@ -143,7 +147,7 @@ it('verifica individualmente a inserção dos 82 itens de chatbot contra a lista
   const harness=render(<FlowCanvas catalog={catalog} editable graph={start} onChange={onChange}/>);
   for(const [id,module,,label] of references){
     if(module!=='Chatbot')continue;
-    const type=expected[Number(id.slice(4))];
+    const type=expected[Number(id.slice(4))]??(id==='JRC-024'?undefined:'unsupported');
     const button=harness.container.querySelector<HTMLButtonElement>('[data-block-id="'+id+'"]')!;
     expect(button,id).toHaveAccessibleName(label);
     expect(button.disabled,id).toBe(!type);
@@ -153,6 +157,7 @@ it('verifica individualmente a inserção dos 82 itens de chatbot contra a lista
     if(!type)continue;
     const {nodes,edges}=onChange.mock.lastCall![0] as FlowGraph;
     expect(nodes[1],id).toMatchObject({type,label});
+    if(type==='unsupported')expect(nodes[1]!.data).toMatchObject({trial:{op:'blocked'},blockDraftV1:{id}});
     if(type==='annotation')expect(edges,id).toHaveLength(0);
     else expect(edges[0],id).toMatchObject({source:'start',target:nodes[1]!.id,port:'next'});
     expect(JSON.stringify(nodes[1]!.data)).not.toMatch(/@|https?:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/i);
