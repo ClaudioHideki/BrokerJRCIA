@@ -49,10 +49,19 @@ test('builds, saves and simulates a menu with a captured response using only the
   await palette.getByRole('button',{name:'Menu',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Escolher setor');
   await inspector.getByRole('textbox',{name:'Mensagem do menu'}).fill('Qual setor você deseja?');
+  const variable=inspector.getByRole('textbox',{name:'Variável',exact:true});
+  await expect(variable).toHaveValue('');
+  await variable.fill('setor');
+  for(const [number,text] of [['1','Comercial'],['2','Suporte']] as const){
+    const field=inspector.getByRole('textbox',{name:'Texto da opção '+number,exact:true});
+    await expect(field).toHaveValue('');
+    await field.fill(text);
+  }
   await inspector.getByRole('button',{name:'Adicionar opção'}).click();
   await inspector.getByRole('textbox',{name:'Texto da opção 3'}).fill('Financeiro');
   await inspector.getByRole('combobox',{name:'Número da opção 2'}).selectOption('8');
   await inspector.getByRole('button',{name:'Mover opção 8 para cima'}).click();
+  await expect(inspector.getByRole('textbox',{name:'Texto da opção 8',exact:true})).toHaveValue('Suporte');
   await palette.getByRole('button',{name:'Formulário',exact:true}).click();
   await inspector.getByRole('textbox',{name:'Nome do bloco'}).fill('Identificar cliente');
   await inspector.getByRole('textbox',{name:'Pergunta'}).fill('Como você se chama?');
@@ -88,6 +97,8 @@ test('builds, saves and simulates a menu with a captured response using only the
   await expect(output.getByText('Olá, Maria!',{exact:true})).toBeVisible();
   await expect(output.getByRole('textbox',{name:'Próxima resposta'})).toHaveCount(0);
   await selectNode('Escolher setor');
+  await expect(variable).toHaveValue('setor');
+  await expect(inspector.getByRole('textbox',{name:'Texto da opção 8',exact:true})).toHaveValue('Suporte');
   await expect(inspector.getByRole('combobox',{name:'Destino Opção 8',exact:true})).toHaveValue(/.+/);
   await test.info().attach('automation-menu-created',{body:await page.screenshot({path:`test-results/automation-menu-${isMobile?'mobile':'desktop'}.png`,fullPage:true}),contentType:'image/png'});
 });
