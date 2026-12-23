@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Levar o [simulador isolado ao Zero](docs/operations/flow-lab-zero.md) e conferir a continuação das conversas após respostas sintéticas do n8n.
+
 - [x] Incluir a [tradução estática e as regras de simulação](docs/adr/0016-flow-regras-isoladas.md) com revisão por bloco e trava de compatibilidade.
 
 - [x] Adicionar [revisão isolada do n8n no Flow](docs/operations/n8n-flow-imbridge.md) com validação de destino, dono e confirmação de transferência.

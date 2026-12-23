@@ -146,6 +146,7 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
   return undefined;
  }
  const index=new Map(sheets.map(s=>[s.root,s]));
+ const consumed=new Set<Sheet['nodes'][number]>();
  if(index.size!==sheets.length)return stop('blocked');
  walk: for(let step=0;step<240;step++){
   const sheet=index.get(root);
@@ -157,6 +158,13 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
   const event={root,id,title:n.label,text,detail:''};
   trace.push(event);
   if(!r)return stop('blocked');
+  if(n.data.labProjection===true){
+   provisional=true;
+   if(n.data.labSingle===true){
+    if(consumed.has(n))return stop('blocked');
+    consumed.add(n);
+   }
+  }
   const edges=sheet.edges.filter(e=>e.source===id);
   let port='next';
   switch(r.op){
@@ -180,6 +188,7 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
     Object.assign(vars,result.vars);
     event.detail='Simulação com dados fictícios';
     event.text=result.text;
+    if(n.data.labProjection===true&&n.data.labSelection===true&&result.vars.cobranca_escolha_valida!=='true')return stop('invalid');
     break;
    }
    case 'group':root=id;continue;
@@ -229,11 +238,26 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
      const current=position===0?event:{...event,detail:''};
      if(position>0)trace.push(current);
      current.text=field.prompt;
+     if(n.data.labProjection===true){
+      let missing=false;
+      current.text=field.prompt.replace(/\{(\w+)\}/g,(_,k:string)=>{
+       const v=vars[k];
+       if(!v?.trim()||v.includes('$$'))missing=true;
+       return v??'';
+      });
+      if(missing||current.text.length>2000||/[{}]/.test(current.text)){
+       current.text='';return stop('blocked');
+      }
+     }
      for(let attempt=0;attempt<3;attempt++){
       const raw=answer();
       if(raw===null)continue walk;
       if(!raw)return stop('waiting',[],attempt,attempt?field.format:undefined);
       const value=raw.slice(0,100);
+      if(n.data.labProjection===true&&Array.isArray(n.data.labFormats)){
+       const format=n.data.labFormats[position];
+       if((format==='cpf'||format==='cnpj')&&value!=='LAB_'+format.toUpperCase())return stop('blocked');
+      }
       if(accepts(field.format,value)){
        vars[field.variable]=last=value;
        current.detail=value;

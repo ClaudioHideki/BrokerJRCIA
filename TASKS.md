@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 22/12 · Laboratório de rascunhos no Zero
+
+- [x] Revalidar os 90 blocos em 189 verificações. Exercitar o [laboratório no Zero](docs/operations/flow-lab-zero.md) com 22 percursos e sete retornos sintéticos do n8n. Foram aprovados os 123 testes locais selecionados em 16 arquivos.
+- [ ] Dos 171 itens em revisão, concluir a equivalência dos 83 ensaios parciais e resolver os 88 bloqueios. Revisar as três divergências de rota, os formulários e os prestadores antes de qualquer vínculo.
+
 ## 22/12 · Decisões do n8n no Flow
 
 - [x] Conferir os 196 scripts e separar [178 blocos nativos, 90 em prévia local e 171 bloqueios](docs/operations/flow-regras-isoladas.md). Revalidar no servidor os rascunhos e o contrato sintético.
