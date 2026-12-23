@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { META_WEBHOOK_MAX_BODY_BYTES } from '@jrc/providers';
 
 import { registerMetaWebhookRoutes } from '../../src/http/routes/meta-webhooks.js';
+import {createMetaOnboardingWebhook} from '../../src/modules/meta-onboarding/webhook.js';
 
 const appSecret = 'server-app-secret';
 const verifyToken = 'server-verify-token';
@@ -23,6 +24,23 @@ async function createHarness(
 }
 
 describe('Meta webhook routes', () => {
+  it('only routes standby through the verified bytes and never hands it to live ingestion',async()=>{
+    const ingestStandby=vi.fn(async()=>{}),ingestMessages=vi.fn(async()=>{});
+    const app=await createHarness(createMetaOnboardingWebhook({
+      ingestStandby,ingestMessages,findWaba:async()=>[],managementUpdated:vi.fn(),refreshConnection:vi.fn()
+    }));
+    const value={messaging_product:'whatsapp',metadata:{phone_number_id:'67890'},standby:{messages:[]}};
+    const payload=JSON.stringify({object:'whatsapp_business_account',entry:[{id:'12345',changes:[{field:'standby',value}]}]});
+    const request=(body:string)=>app.inject({method:'POST',url:'/v1/webhooks/meta',payload:body,
+      headers:{'content-type':'application/json','x-hub-signature-256':signature(payload)}});
+    try {
+      expect((await request(payload+' ')).statusCode).toBeGreaterThanOrEqual(400);
+      expect(ingestStandby).not.toHaveBeenCalled();
+      expect((await request(payload)).statusCode).toBe(200);
+      expect(ingestStandby).toHaveBeenCalledExactlyOnceWith('12345',value);
+      expect(ingestMessages).not.toHaveBeenCalled();
+    }finally{await app.close()}
+  });
   it('returns the exact challenge for a valid subscription verification', async () => {
     const app = await createHarness();
 

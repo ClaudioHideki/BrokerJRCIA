@@ -11,6 +11,7 @@ function canonical(value:unknown):string {
 /** Must be invoked only by the existing raw-body HMAC-verified Meta webhook route. */
 export function createMetaOnboardingWebhook(options:{
  ingestMessages(payload:unknown):Promise<void>;
+ ingestStandby?(waba:string,value:unknown):Promise<void>;
  findWaba(wabaId:string):Promise<Array<{organizationId:string;id:string}>>;
  managementUpdated(organizationId:string,id:string,field:MetaManagementField,fingerprint:string):Promise<boolean|void>;
  refreshConnection(organizationId:string,id:string):Promise<unknown>;
@@ -35,6 +36,9 @@ export function createMetaOnboardingWebhook(options:{
   }
   // First commit every invalidation. Graph latency cannot leave a sibling number eligible.
   for(const entry of messageEntries) await options.ingestMessages({object:body.object,entry:[entry]});
+  if(options.ingestStandby)for(const entry of body.entry)for(const change of entry.changes){
+   if(change.field==='standby')await options.ingestStandby(entry.id,change.value);
+  }
   const bindings=[...rechecks.values()];
   for(let i=0;i<bindings.length;i+=4) await Promise.all(bindings.slice(i,i+4).map(async binding=>{
    try {await options.refreshConnection(binding.organizationId,binding.id);} catch {/* Durable PENDING; operator can retry safely. */}

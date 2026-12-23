@@ -86,6 +86,7 @@ import {
 } from "./http/routes/meta-onboarding.js";
 import { createMetaOnboardingService } from "./modules/meta-onboarding/service.js";
 import { createMetaOnboardingWebhook } from "./modules/meta-onboarding/webhook.js";
+import { createStandbyIngestor } from "./modules/meta-onboarding/standby.js";
 import {
   registerChannelRoutes,
   type ChannelRouteOptions,
@@ -790,6 +791,11 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
         appSecret: messagingEnvironment.META_APP_SECRET,
         verifyToken: messagingEnvironment.META_WEBHOOK_VERIFY_TOKEN,
         ingest: createMetaOnboardingWebhook({
+          ingestStandby: createStandbyIngestor({
+            scope: messagingEnvironment.META_STANDBY_TARGET,
+            transact: (organizationId, operation) =>
+              withOrganizationTransaction(pools.appPool, organizationId, operation),
+          }),
           managementUpdated: metaOnboardingService.managementUpdated,
           refreshConnection: metaOnboardingService.refresh,
           async findWaba(wabaId) {

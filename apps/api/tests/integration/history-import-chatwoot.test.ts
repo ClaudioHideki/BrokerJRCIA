@@ -2,14 +2,17 @@ import {randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
 import {ensureQrChannel} from '../../src/modules/messaging/qr-service.js';
+import {createStandbyIngestor} from '../../src/modules/meta-onboarding/standby.js';
+import {createMetaIngestor} from '../../src/modules/messaging/ingest.js';
+import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {persistQrHistoryPage} from '../../src/modules/history-import/qr-writer.js';
 import {createChatwootService,type ChatwootOptions} from '../../src/modules/integrations/chatwoot-service.js';
 import {createChatwootWorker} from '../../src/modules/integrations/chatwoot-worker.js';
 let db:Awaited<ReturnType<typeof attendanceDatabase>>;
 beforeAll(async()=>{db=await attendanceDatabase();});afterAll(async()=>{await db?.dispose();});
-async function fixture(supported=true){
+async function fixture(supported=true,meta=false){
  const tenant=await seedAttendanceTenant(db.database,false);
- const channel=await db.transact(tenant.org,async tx=>{
+ const channel=meta?tenant.channel:await db.transact(tenant.org,async tx=>{
   const provider=(await tx.query("INSERT INTO provider_accounts(organization_id,provider,name) VALUES($1,'BAILEYS','History') RETURNING id",[tenant.org])).rows[0].id;
   const instance=(await tx.query("INSERT INTO instances(organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1,$2,'History',$3,'CONNECTED') RETURNING id",[tenant.org,provider,randomUUID()])).rows[0].id;
   return(await ensureQrChannel(tx,tenant.org,instance)).id;
@@ -50,8 +53,85 @@ async function fixture(supported=true){
  const record=(id:string,fromMe=false)=>({ordinal:0,providerMessageId:id,remoteJid:'15550000001@s.whatsapp.net',fromMe,messageTimestamp:Math.floor(Date.now()/1000)-86400,text:'Archived synthetic text',displayName:'Synthetic'});
  const write=(id:string,fromMe=false)=>db.transact(tenant.org,tx=>persistQrHistoryPage(tx,tenant.org,channel,[record(id,fromMe)]));
  const jobs=()=>db.transact(tenant.org,tx=>tx.query('SELECT status,last_error,payload FROM integration_jobs WHERE integration_id=$1 ORDER BY created_at,id',[integration])).then(result=>result.rows);
- return{...tenant,channel,record,write,remote,calls,options,jobs,worker:()=>createChatwootWorker(options),loseNextResponse:()=>{loseResponse=true;},loseNextBootstrap:()=>{loseBootstrap=true;},raceLiveMapping:()=>{raceLiveMap=true;}};
+ return{...tenant,integration,channel,record,write,remote,calls,options,jobs,worker:()=>createChatwootWorker(options),loseNextResponse:()=>{loseResponse=true;},loseNextBootstrap:()=>{loseBootstrap=true;},raceLiveMapping:()=>{raceLiveMap=true;}};
 }
+async function metaFixture(supported=true){
+ const f=await fixture(supported,true);
+ const phone='1'+String(Math.floor(100000000+Math.random()*900000000));
+ const waba='2'+phone;
+ await db.database.pool.query('UPDATE messaging_channels SET phone_number_id=$2,waba_id=$3 WHERE id=$1',[f.channel,phone,waba]);
+ await db.transact(f.org,async tx=>{
+  await tx.query('SELECT claim_meta_waba($1)',[waba]);
+  await tx.query(`INSERT INTO meta_connections(id,organization_id,channel_id,waba_id,phone_number_id,encrypted_token,graph_version,status)
+    VALUES(gen_random_uuid(),$1,$2,$3,$4,'synthetic','v26.0','READY')`,[f.org,f.channel,waba,phone]);
+ });
+ const scope=[f.org,f.channel,f.integration,'31','1',waba,phone].join('/');
+ const message={from:'12025550123',timestamp:String(Math.floor(Date.now()/1000)),type:'text',text:{body:'synthetic'},id:'wamid.test'};
+ const metadata={phone_number_id:phone};
+ const passive=(target=scope)=>createStandbyIngestor({scope:target,transact:db.transact})(waba,{
+  messaging_product:'whatsapp',metadata,standby:{messages:[message,message],message_echoes:[message],statuses:[message]}
+ });
+ const live=()=>createMetaIngestor({transact:db.transact,bindings:{[phone]:{organizationId:f.org,channelId:f.channel}},
+   repository:createPostgresMessagingRepository()})({object:'whatsapp_business_account',entry:[{id:waba,
+    changes:[{field:'messages',value:{messaging_product:'whatsapp',metadata,messages:[message]}}]}]});
+ f.calls.length=0;
+ return {...f,passive,live,scope};
+}
+describe('Meta standby with the real PostgreSQL ledger and a synthetic central',()=>{
+ it('handles concurrent deliveries and a later normal copy once with no bot or outbox',async()=>{
+  const f=await metaFixture();
+  await Promise.all([f.passive(),f.passive(),f.passive()]);
+  await f.live();
+  expect(await f.jobs()).toMatchObject([{status:'HISTORY_PENDING',payload:{historical:true,metaStandby:{inbox:'31'}}}]);
+  await f.worker().runOnce(f.org);
+  await f.passive();await f.worker().runOnce(f.org);
+  expect(await f.jobs()).toMatchObject([{status:'SUCCEEDED'}]);
+  expect(f.remote.size).toBe(1);
+  expect(f.calls.filter(c=>c.method==='POST').map(c=>c.path.split('/').pop())).toEqual(['bootstrap','jrc_history_import']);
+  expect((await db.database.pool.query(`SELECT is_historical FROM messaging_messages WHERE organization_id=$1`,[f.org])).rows).toEqual([{is_historical:true}]);
+  for(const table of ['messaging_bot_jobs','messaging_outbox','chatwoot_attendance_controls']){
+   expect((await db.database.pool.query('SELECT 1 FROM '+table+' WHERE organization_id=$1',[f.org])).rows).toEqual([]);
+  }
+ });
+ it('does not mirror live messages again or import outside the authorized inbox and revision',async()=>{
+  const f=await metaFixture();
+  await f.passive(f.scope.replace('/31/1/','/32/1/'));await f.passive(f.scope.replace('/31/1/','/31/2/'));
+  expect(await f.jobs()).toEqual([]);
+  await f.live();await f.passive();
+  expect(await f.jobs()).toMatchObject([{status:'PENDING'}]);
+ });
+ it('never falls back to a live message when the central denies the capability',async()=>{
+  const f=await metaFixture(false);await f.passive();await f.worker().runOnce(f.org);
+  expect(await f.jobs()).toMatchObject([{last_error:'CHATWOOT_HISTORY_UNSUPPORTED'}]);
+  expect(f.calls.some(c=>c.method==='POST')).toBe(false);
+ });
+ it('does not send a queued copy to a changed destination',async()=>{
+  const f=await metaFixture();await f.passive();
+  await db.database.pool.query('UPDATE chatwoot_destinations SET revision=revision+1 WHERE organization_id=$1',[f.org]);
+  await f.worker().runOnce(f.org);
+  expect(f.calls.some(c=>c.method==='POST')).toBe(false);
+  expect(f.remote.size).toBe(0);
+  expect(await f.jobs()).toMatchObject([{status:'FAILED',last_error:'CHATWOOT_HISTORY_RECEIPT_CONFLICT'}]);
+ });
+ it('recovers a lost import receipt with the same ID and never authorizes a reply',async()=>{
+  const f=await metaFixture();await f.passive();f.loseNextResponse();
+  await f.worker().runOnce(f.org);
+  expect(await f.jobs()).toMatchObject([{status:'HISTORY_PENDING',payload:{metaStandby:{inbox:'31'}}}]);
+  await db.transact(f.org,tx=>tx.query('UPDATE integration_jobs SET available_at=now() WHERE organization_id=$1',[f.org]));
+  await f.worker().runOnce(f.org);
+  expect(f.remote.size).toBe(1);
+  expect(await f.jobs()).toMatchObject([{status:'SUCCEEDED'}]);
+  const repo=createPostgresMessagingRepository(),id=randomUUID();
+  await db.transact(f.org,async tx=>{
+   const convo=(await tx.query('SELECT conversation_id FROM messaging_messages WHERE organization_id=$1',[f.org])).rows[0].conversation_id;
+   await repo.enqueueOutgoing(tx,{organizationId:f.org,channelId:f.channel,conversationId:convo,id,source:'OPERATOR',
+    content:{type:'TEXT',text:'must stay local'},idempotencyKey:randomUUID(),bodyHash:'synthetic-hash',policy:{requireOptIn:false}});
+   expect(await repo.claimOutgoing(tx,{organizationId:f.org,workerId:randomUUID(),now:new Date(Date.now()+1000),leaseMs:30000,limit:1})).toEqual([]);
+   expect((await tx.query('SELECT canonical_error_code FROM messaging_messages WHERE id=$1',[id])).rows[0].canonical_error_code)
+    .toBe('CUSTOMER_SERVICE_WINDOW_CLOSED');
+  });
+ });
+});
 describe('historical central import without live message side effects',()=>{
  it('keeps new historical work out of the pending lane consumed by older deployed workers',async()=>{
   const f=await fixture();await f.write('rollback-fence');

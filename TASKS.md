@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 23/12 · Recepção passiva Meta
+
+- [x] Separar `standby` após a validação da assinatura, deduplicar com `messages` e importar pelo protocolo silencioso do JRC. Testar entregas concorrentes e a recusa do receptor em PostgreSQL isolado.
+- [ ] Confirmar a autorização da caixa para histórico, o observador da linha e um recebimento controlado de ponta a ponta antes de habilitar cópias contínuas. [Procedimento](docs/operations/meta-standby.md)
+
 ## 23/12 · URA da BRANEF
 
 - Revalidar a entrada de clientes após recuperação por histórico. O teste em permanent-reentry cobre divergência do ID remoto, falta de recibo e entrega ainda incerta. Manter os atendimentos humanos ativos protegidos.

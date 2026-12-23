@@ -1270,6 +1270,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
         throw new IntegrationError('CHATWOOT_LIVE_REQUEST_CONFLICT',409);
     }
     const historical=message.is_historical;
+    if(job.payload.metaStandby!==undefined){
+      const target=z.object({channel:z.uuid(),account:z.string(),inbox:z.string(),revision:z.string()}).safeParse(job.payload.metaStandby);
+      if(!target.success||!historical||job.payload.historical!==true||message.direction!=='INCOMING'
+        ||message.source!=='CONTACT'||message.content.type!=='TEXT'||message.channel_provider!=='META'
+        ||target.data.channel!==c.channel_id||target.data.account!==String(a.account_id)
+        ||target.data.inbox!==String(c.inbox_id)||target.data.revision!==String(a.destination.revision))
+        throw new IntegrationError('CHATWOOT_HISTORY_RECEIPT_CONFLICT',409);
+    }
     if(historical){
       const capability=await client.historyImportCapability(accountId,{organizationId:org,integrationId:c.id,inboxId});
       if(!context.map&&capability.supports_silent_bootstrap!==true)throw new IntegrationError('CHATWOOT_HISTORY_UNSUPPORTED');

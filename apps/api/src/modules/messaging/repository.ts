@@ -1255,6 +1255,7 @@ export function createPostgresMessagingRepository(): MessagingRepository {
                         WHERE inbound.organization_id = message.organization_id
                           AND inbound.conversation_id = message.conversation_id
                           AND inbound.direction = 'INCOMING'
+                          AND NOT inbound.is_historical
                           AND inbound.created_at <= $2
                           AND inbound.created_at > $2 - interval '24 hours'
                      )
@@ -1299,6 +1300,7 @@ export function createPostgresMessagingRepository(): MessagingRepository {
                    WHERE inbound.organization_id = message.organization_id
                      AND inbound.conversation_id = message.conversation_id
                      AND inbound.direction = 'INCOMING'
+                     AND NOT inbound.is_historical
                      AND inbound.created_at <= $3
                      AND inbound.created_at > $3 - interval '24 hours'
                 )
@@ -1414,6 +1416,7 @@ export function createPostgresMessagingRepository(): MessagingRepository {
                    WHERE inbound.organization_id = message.organization_id
                      AND inbound.conversation_id = message.conversation_id
                      AND inbound.direction = 'INCOMING'
+                     AND NOT inbound.is_historical
                      AND inbound.created_at <= COALESCE($4::timestamptz, now())
                      AND inbound.created_at > COALESCE($4::timestamptz, now()) - interval '24 hours'
                 )) AS "customerServiceWindowOpen"
