@@ -7,6 +7,8 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 ## Decisões deste bootstrap
 
+- [0015 · Prova isolada de contrato com n8n](0015-flow-laboratorio-n8n.md) (proposta)
+
 - [0001-governanca-operacional-init](0001-governanca-operacional-init.md): adoção do INIT solicitado pelo usuário.
 
 - [0013 | Login e revalidação da Operadora](0013-login-meta.md) (proposta)

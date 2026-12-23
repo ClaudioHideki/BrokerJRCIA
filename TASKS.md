@@ -3,6 +3,8 @@
 
 ## 22/12 · Decisões do n8n no Flow
 
+- [x] Validar rotas completas de menu e expediente, manter bloqueios explícitos e testar o contrato por [workflow isolado](docs/operations/n8n-flow-lab.md). Foram aprovados 99 testes locais em 12 arquivos e a prova de rede sem efeitos nos agentes ativos.
+
 - [x] Testar resposta, supressão, fila, perfil, correlação e repetição no [adaptador local](docs/operations/n8n-flow-imbridge.md). Quatro arquivos de testes com 49 casos aprovados.
 - [ ] Validar contexto, contrato de retorno e expiração no IMBridge. Implementar persistência e reconciliação antes de ativar no runtime.
 

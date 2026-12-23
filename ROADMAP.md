@@ -1,7 +1,9 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
-- [x] Adicionar [revisão isolada do n8n no Flow](docs/operations/n8n-flow-imbridge.md) com validação de destino, dono e confirmação de transferência. A integração de rede continua em homologação pendente.
+- [x] Adicionar [revisão isolada do n8n no Flow](docs/operations/n8n-flow-imbridge.md) com validação de destino, dono e confirmação de transferência.
+- [x] Verificar a [escuta de teste do n8n](docs/operations/n8n-flow-lab.md) a partir da API com eventos sintéticos e simular rascunhos agrupados sem vínculos.
+- [ ] Concluir regras de negócio, credenciais e homologação bidirecional antes de habilitar agentes e filas.
 
 - [x] Consolidar a linha de login/Meta, os ajustes operacionais de 22/12 e as filas interativas na linha de desenvolvimento da BRANEF. A [decisão 0014](docs/adr/0014-branef-workers.md) distingue a imagem do backend dos serviços que a executam.
 

@@ -2,6 +2,8 @@
 
 22/12/2026
 
+O [ensaio de rede posterior](n8n-flow-lab.md) usa as mesmas decisões com dados sintéticos e um workflow independente. O resultado local abaixo corresponde à primeira etapa.
+
 O módulo `apps/api/src/modules/automations/n8n-flow-review.ts` traduz as respostas observadas em decisões sem executar efeitos externos. `createN8nFlowReview` é uma instância descartável para um evento. `createHandoffStatusReview` representa uma transferência pendente. As duas funções são usadas em testes. Nenhum worker, webhook ou endpoint de produção chama este código.
 
 ## Limites de confiança
