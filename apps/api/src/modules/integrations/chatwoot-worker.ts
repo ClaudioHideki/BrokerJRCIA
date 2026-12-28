@@ -1310,8 +1310,10 @@ export function createChatwootWorker(options: ChatwootOptions) {
     const historical=message.is_historical;
     if(job.payload.metaStandby!==undefined){
       const target=z.object({channel:z.uuid(),account:z.string(),inbox:z.string(),revision:z.string()}).safeParse(job.payload.metaStandby);
-      if(!target.success||!historical||job.payload.historical!==true||message.direction!=='INCOMING'
-        ||message.source!=='CONTACT'||message.content.type!=='TEXT'||message.channel_provider!=='META'
+      const validCopy=(message.direction==='INCOMING'&&message.source==='CONTACT')||
+        (message.direction==='OUTGOING'&&externalObserved&&['SENT','DELIVERED','READ'].includes(message.state));
+      if(!target.success||!historical||job.payload.historical!==true||!validCopy
+        ||message.content.type!=='TEXT'||message.channel_provider!=='META'
         ||target.data.channel!==c.channel_id||target.data.account!==String(a.account_id)
         ||target.data.inbox!==String(c.inbox_id)||target.data.revision!==String(a.destination.revision))
         throw new IntegrationError('CHATWOOT_HISTORY_RECEIPT_CONFLICT',409);
@@ -1355,7 +1357,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
       await beforeExternal(job,'IMPORT_HISTORY');
       const receipt=await client.bootstrapHistoryConversation(accountId,{organizationId:org,integrationId:c.id,inboxId,
         brokerContactId:contact.id,brokerConversationId:message.conversation_id,phone:contact.external_id,
-        name:(contact.display_name??'+'+contact.external_id).slice(0,160),occurredAt:Math.floor(message.created_at.getTime()/1000)});
+        name:(contact.display_name??(contact.external_id.startsWith('bsuid_')?'WhatsApp · '+contact.external_id.slice(-8):'+'+contact.external_id)).slice(0,160),
+        ...(job.payload.metaStandby?{observed:true}:{}),occurredAt:Math.floor(message.created_at.getTime()/1000)});
       map=await tx(org,async t=>{
         await lockAttendanceChannel(t,org,c.channel_id);
         await t.query(`INSERT INTO chatwoot_conversations(organization_id,integration_id,conversation_id,contact_id,source_id,remote_conversation_id)
@@ -1504,6 +1507,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       await beforeExternal(job,'IMPORT_HISTORY');
       const importedId=await client.importHistoryMessage(accountId,Number(map.remote_conversation_id),{
         organizationId:org,integrationId:c.id,inboxId,brokerMessageId:message.id,text:message.content.text,incoming:message.direction==='INCOMING',
+        ...(job.payload.metaStandby&&externalObserved?{observed:true}:{}),
         occurredAt:Math.floor(message.created_at.getTime()/1000),status:message.state.toLowerCase() as 'sent'|'delivered'|'read'|'failed'});
       if(remoteMessageId&&remoteMessageId!==importedId)throw new IntegrationError('CHATWOOT_HISTORY_RECEIPT_CONFLICT');
       remoteMessageId=importedId;

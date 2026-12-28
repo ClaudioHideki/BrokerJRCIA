@@ -3,6 +3,7 @@ import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
 import {ensureQrChannel} from '../../src/modules/messaging/qr-service.js';
 import {createStandbyIngestor} from '../../src/modules/meta-onboarding/standby.js';
+import {canDispatch} from '../../src/modules/meta-onboarding/observation.js';
 import {createMetaIngestor} from '../../src/modules/messaging/ingest.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {persistQrHistoryPage} from '../../src/modules/history-import/qr-writer.js';
@@ -75,9 +76,72 @@ async function metaFixture(supported=true){
    repository:createPostgresMessagingRepository()})({object:'whatsapp_business_account',entry:[{id:waba,
     changes:[{field:'messages',value:{messaging_product:'whatsapp',metadata,messages:[message]}}]}]});
  f.calls.length=0;
- return {...f,passive,live,scope};
+ const observe=(standby:unknown)=>createStandbyIngestor({scope,transact:db.transact})(waba,{messaging_product:'whatsapp',metadata,standby});
+ return {...f,passive,live,scope,observe,message};
 }
 describe('Meta standby with the real PostgreSQL ledger and a synthetic central',()=>{
+ it('fails closed on loss of thread control and blocks even a template or an already claimed send while observing',async()=>{
+  const f=await metaFixture(),repo=createPostgresMessagingRepository();
+  const sender=f.message.from, [, , , , ,waba,phone]=f.scope.split('/');
+  const receive=createStandbyIngestor({scope:f.scope,transact:db.transact});
+  const notify=(type:string,offset:number)=>receive(waba!,{messaging_product:'whatsapp',
+    sender:{phone_number:sender},recipient:{phone_number_id:phone},type,timestamp:String(Number(f.message.timestamp)+offset),
+    [type]:{previous_owner_role:'utility',new_owner_role:'customer_service'}},'messaging_handovers');
+  await f.live();
+  const convo=(await db.database.pool.query('SELECT conversation_id FROM messaging_messages WHERE organization_id=$1',[f.org])).rows[0].conversation_id;
+  const allowed=()=>db.transact(f.org,tx=>canDispatch(tx,f.org,f.channel,convo,{META_HANDOVER_TARGET:f.scope}));
+  expect(await allowed()).toBe(false);
+  await notify('control_passed',-10);expect(await allowed()).toBe(true);
+  await notify('control_taken',-1);await notify('control_passed',-8);expect(await allowed()).toBe(false);
+  const input={organizationId:f.org,channelId:f.channel,conversationId:convo,id:randomUUID(),source:'OPERATOR' as const,
+   content:{type:'TEXT' as const,text:'local only'},idempotencyKey:randomUUID(),bodyHash:'synthetic-hash',policy:{requireOptIn:false}};
+  const claim=await db.transact(f.org,async tx=>{
+   await repo.enqueueOutgoing(tx,input);
+   return (await repo.claimOutgoing(tx,{organizationId:f.org,workerId:randomUUID(),now:new Date(Date.now()+1000),leaseMs:30000,limit:1}))[0]!;
+  });
+  const prior=process.env.META_OBSERVER_GUARD;
+  try{
+   process.env.META_OBSERVER_GUARD=f.scope;
+   await expect(db.transact(f.org,tx=>repo.enqueueOutgoing(tx,{...input,id:randomUUID(),idempotencyKey:randomUUID(),
+    content:{type:'TEMPLATE',name:'sample',language:'pt_BR',variables:[]}}))).rejects.toThrow('META_OBSERVER_READ_ONLY');
+   expect(await db.transact(f.org,tx=>repo.validateClaim(tx,{organizationId:f.org,messageId:input.id,leaseToken:claim.leaseToken})))
+     .toEqual({eligible:false,reason:'META_OBSERVER_READ_ONLY'});
+  }finally{if(prior===undefined)delete process.env.META_OBSERVER_GUARD;else process.env.META_OBSERVER_GUARD=prior}
+ });
+ it('limits the measuring window to the designated controlled sender including echoes and receipts',async()=>{
+  const f=await metaFixture(),scope=f.scope.split('/');
+  await createStandbyIngestor({scope:f.scope,only:'12025550121',transact:db.transact})(scope[5]!,{messaging_product:'whatsapp',
+   metadata:{phone_number_id:scope[6]},standby:{messages:[f.message],statuses:[{...f.message,recipient_id:f.message.from,status:'delivered'}],
+    message_echoes:[{...f.message,message:{...f.message,to:f.message.from}}]}});
+  expect(await f.jobs()).toEqual([]);
+  expect((await db.database.pool.query('SELECT id FROM messaging_inbox_events WHERE organization_id=$1',[f.org])).rows).toEqual([]);
+ });
+ it('imports an external reply once, handles out-of-order receipts without creating delivery jobs',async()=>{
+  const f=await metaFixture(),id='wamid.reply',to=f.message.from,timestamp=f.message.timestamp;
+  const echo=()=>f.observe({message_echoes:[{id,timestamp,message:{type:'text',to,text:{body:'External text'}}}]});
+  const ack=(status:string)=>f.observe({statuses:[{id,recipient_id:to,timestamp,status}]});
+  await f.passive();await f.worker().runOnce(f.org);
+  await ack('delivered');await Promise.all([echo(),echo(),echo()]);
+  await f.worker().runOnce(f.org);
+  await ack('read');await ack('sent');await echo();await f.worker().runOnce(f.org);
+  const output=f.calls.filter(x=>x.path.endsWith('/jrc_history_import')&&x.body.direction==='outgoing').map(x=>x.body);
+  expect(output.map(x=>x.status)).toEqual(['delivered','read']);
+  expect(output[0]).toMatchObject({content:'External text',observed:true});
+  expect(f.remote.size).toBe(2);
+  expect((await db.database.pool.query("SELECT source,state,is_historical FROM messaging_messages WHERE organization_id=$1 AND direction='OUTGOING'",[f.org])).rows)
+    .toEqual([{source:'EXTERNAL_OBSERVED',state:'READ',is_historical:true}]);
+  for(const table of ['messaging_bot_jobs','messaging_outbox','chatwoot_attendance_controls'])
+   expect((await db.database.pool.query('SELECT 1 FROM '+table+' WHERE organization_id=$1',[f.org])).rows).toEqual([]);
+ });
+ it('isolates non-phone identities and never links hidden sender numbers by guessing',async()=>{
+  const f=await metaFixture();
+  await f.observe({messages:[{...f.message,from:undefined,from_user_id:'BR.abcd123456789'}]});
+  await f.worker().runOnce(f.org);
+  const body=f.calls.find(c=>c.path.endsWith('/bootstrap'))?.body;
+  expect(body?.phone).toMatch(/^bsuid_[0-9a-f]{64}$/);
+  expect(JSON.stringify(body)).not.toContain('BR.abcd123456789');
+  expect(f.remote.size).toBe(1);
+ });
  it('handles concurrent deliveries and a later normal copy once with no bot or outbox',async()=>{
   const f=await metaFixture();
   await Promise.all([f.passive(),f.passive(),f.passive()]);

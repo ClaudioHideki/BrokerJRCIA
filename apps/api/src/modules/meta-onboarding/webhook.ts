@@ -11,7 +11,8 @@ function canonical(value:unknown):string {
 /** Must be invoked only by the existing raw-body HMAC-verified Meta webhook route. */
 export function createMetaOnboardingWebhook(options:{
  ingestMessages(payload:unknown):Promise<void>;
- ingestStandby?(waba:string,value:unknown):Promise<void>;
+ ingestStandby?(waba:string,value:unknown,field?:string):Promise<void>;
+ observeMessages?(waba:string,value:unknown):boolean;
  findWaba(wabaId:string):Promise<Array<{organizationId:string;id:string}>>;
  managementUpdated(organizationId:string,id:string,field:MetaManagementField,fingerprint:string):Promise<boolean|void>;
  refreshConnection(organizationId:string,id:string):Promise<unknown>;
@@ -31,13 +32,18 @@ export function createMetaOnboardingWebhook(options:{
      rechecks.set(`${binding.organizationId}:${binding.id}`,binding);
     seen.add(key);
    }
-   const messages=entry.changes.filter(change=>change.field==='messages');
+   const messages=entry.changes.filter(change=>change.field==='messages'&&!options.observeMessages?.(entry.id,change.value));
    if(messages.length) messageEntries.push({id:entry.id,changes:messages});
   }
   // First commit every invalidation. Graph latency cannot leave a sibling number eligible.
   for(const entry of messageEntries) await options.ingestMessages({object:body.object,entry:[entry]});
   if(options.ingestStandby)for(const entry of body.entry)for(const change of entry.changes){
    if(change.field==='standby')await options.ingestStandby(entry.id,change.value);
+   if(change.field==='messaging_handovers')await options.ingestStandby(entry.id,change.value,change.field);
+   if(change.field==='messages'&&options.observeMessages?.(entry.id,change.value)){
+    const v=change.value as Record<string,unknown>;
+    await options.ingestStandby(entry.id,{messaging_product:v.messaging_product,metadata:v.metadata,standby:{messages:v.messages}});
+   }
   }
   const bindings=[...rechecks.values()];
   for(let i=0;i<bindings.length;i+=4) await Promise.all(bindings.slice(i,i+4).map(async binding=>{

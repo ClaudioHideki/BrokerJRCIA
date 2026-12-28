@@ -275,9 +275,9 @@ export class ChatwootClient {
     return data;
   }
   async bootstrapHistoryConversation(accountId:number,input:{organizationId:string;integrationId:string;inboxId:number;
-    brokerContactId:string;brokerConversationId:string;phone:string;name:string;occurredAt:number}) {
+    brokerContactId:string;brokerConversationId:string;phone:string;name:string;occurredAt:number;observed?:true}) {
     const body=z.strictObject({organization_id:effectIdentity,integration_id:effectIdentity,broker_contact_id:effectIdentity,
-      broker_conversation_id:effectIdentity,phone:z.string().regex(/^[1-9][0-9]{7,14}$/),name:z.string().min(1).max(160),
+      broker_conversation_id:effectIdentity,phone:z.string().regex(input.observed?/^(?:[1-9][0-9]{7,14}|bsuid_[0-9a-f]{64})$/:/^[1-9][0-9]{7,14}$/),name:z.string().min(1).max(160),
       occurred_at:z.number().int().nonnegative().safe()}).parse({organization_id:input.organizationId,integration_id:input.integrationId,
         broker_contact_id:input.brokerContactId,broker_conversation_id:input.brokerConversationId,phone:input.phone,name:input.name,occurred_at:input.occurredAt});
     let raw:unknown;
@@ -291,11 +291,11 @@ export class ChatwootClient {
     return data;
   }
   async importHistoryMessage(accountId:number,conversationId:number,input:{organizationId:string;integrationId:string;inboxId:number;
-    brokerMessageId:string;text:string;incoming:boolean;occurredAt:number;status:'sent'|'delivered'|'read'|'failed'}) {
+    brokerMessageId:string;text:string;incoming:boolean;occurredAt:number;status:'sent'|'delivered'|'read'|'failed';observed?:true}) {
     const body=z.strictObject({organization_id:effectIdentity,integration_id:effectIdentity,inbox_id:integer,broker_message_id:effectIdentity,
-      content:z.string().min(1).max(4096),direction:z.enum(['incoming','outgoing']),occurred_at:z.number().int().nonnegative().safe(),
+      observed:z.literal(true).optional(),content:z.string().min(1).max(4096),direction:z.enum(['incoming','outgoing']),occurred_at:z.number().int().nonnegative().safe(),
       status:z.enum(['sent','delivered','read','failed'])}).parse({organization_id:input.organizationId,integration_id:input.integrationId,
-      inbox_id:input.inboxId,broker_message_id:input.brokerMessageId,content:input.text,direction:input.incoming?'incoming':'outgoing',occurred_at:input.occurredAt,status:input.status});
+      ...(input.observed?{observed:true}:{}),inbox_id:input.inboxId,broker_message_id:input.brokerMessageId,content:input.text,direction:input.incoming?'incoming':'outgoing',occurred_at:input.occurredAt,status:input.status});
     let raw:unknown;
     try{raw=await this.request('POST',`${this.account(accountId)}/conversations/${integer.parse(conversationId)}/jrc_history_import`,body);}
     catch(error){

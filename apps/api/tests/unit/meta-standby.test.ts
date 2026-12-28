@@ -2,10 +2,32 @@ import {randomUUID} from 'node:crypto';
 import {expect,it,vi} from 'vitest';
 import {createMetaOnboardingWebhook} from '../../src/modules/meta-onboarding/webhook.js';
 import {readStandby,createStandbyIngestor} from '../../src/modules/meta-onboarding/standby.js';
+import {observations, parseControl, observerChannel} from '../../src/modules/meta-onboarding/observation.js';
 
 const message={id:'wamid.test',type:'text',from:'12025550123',timestamp:'1700000000',text:{body:'teste'}};
 const value={messaging_product:'whatsapp',metadata:{phone_number_id:'67890'},standby:{messages:[message]}};
 const entry=(field:string)=>({id:'12345',changes:[{field,value}]});
+
+it('keeps the business side separate and does not expose media keys, tokens or form secrets',()=>{
+ const metadata={id:'wamid.external',timestamp:message.timestamp};
+ const build=(m:unknown)=>observations({message_echoes:[{...metadata,message:m}]},'test');
+ expect(build({to:message.from,type:'text',text:{body:'Business'}}).echoes[0]).toMatchObject({text:'Business',from:message.from});
+ expect(build({to:message.from,type:'document',document:{filename:'file.pdf',link:'private',id:'secret'}}).echoes[0]?.text).toContain('file.pdf');
+ expect(JSON.stringify(build({to:message.from,type:'image',image:{link:'private',id:'secret'}}))).not.toMatch(/secret|private/);
+ expect(build({to:'invalid',type:'text',text:{body:'invalid'}}).echoes).toHaveLength(0);
+ const form=observations({messages:[{...message,type:'interactive',interactive:{type:'nfm_reply',nfm_reply:{response_json:'secret'}}}]},'test');
+ expect(form.incoming[0]?.text).toContain('Formulário');expect(JSON.stringify(form)).not.toContain('secret');
+});
+it('pins a handover to the recipient asset and never accepts sender metadata as authority',()=>{
+ const c={messaging_product:'whatsapp',type:'control_taken',sender:{phone_number:message.from},recipient:{phone_number_id:'67890'},
+   timestamp:message.timestamp,control_taken:{new_owner_role:'escalation',previous_owner_role:'customer_service',metadata:'private'}};
+ expect(parseControl(c,'67890','org')).toMatchObject({kind:'control_taken'});
+ expect(parseControl(c,'12345','org')).toBeUndefined();
+ expect(JSON.stringify(parseControl(c,'67890','org'))).not.toContain('private');
+ const org=randomUUID(),channel=randomUUID(),target=[org,channel,randomUUID(),'31','2','12345','123456'].join('/');
+ expect(observerChannel(org,channel,{META_OBSERVER_GUARD:target})).toBe(true);
+ expect(observerChannel(org,randomUUID(),{META_OBSERVER_GUARD:target})).toBe(false);
+});
 
 it('dispatches passive changes separately, after all normal changes even across entries',async()=>{
  const calls:string[]=[];

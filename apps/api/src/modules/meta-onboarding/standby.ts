@@ -3,59 +3,13 @@ import {z} from 'zod';
 import type {OrganizationTransaction,TenantTransaction} from '../../db/tenant-transaction.js';
 import {createPostgresMessagingRepository} from '../messaging/repository.js';
 
-const asset=z.string().regex(/^[1-9]\d{4,63}$/);
-const scopeSchema=z.tuple([z.uuid(),z.uuid(),z.uuid(),z.string().regex(/^[1-9]\d{0,14}$/),
- z.string().regex(/^[1-9]\d{0,8}$/),asset,asset]);
-const change=z.object({
- messaging_product:z.literal('whatsapp'),metadata:z.object({phone_number_id:asset}),
- standby:z.object({messages:z.array(z.unknown()).max(100)})
-});
-const media={image:'Imagem',document:'Documento',audio:'Áudio',video:'Vídeo',sticker:'Figurinha'} as const;
-const base=z.object({
- id:z.string().min(1).max(256).regex(/^[!-~]+$/),
- from:z.string().regex(/^[1-9]\d{7,14}$/),timestamp:z.string().regex(/^[1-9]\d{0,11}$/)
-});
-const text=z.string().min(1).max(4096).refine(v=>!!v.trim()&&!v.includes('\0')&&Buffer.from(v).toString()===v);
-const title=z.object({title:text});
-const selection=z.discriminatedUnion('type',[
- z.object({type:z.literal('button_reply'),button_reply:title}),
- z.object({type:z.literal('list_reply'),list_reply:title})
-]);
-const inbound=base.and(z.discriminatedUnion('type',[
- z.object({type:z.literal('text'),text:z.object({body:text})}),
- z.object({type:z.literal('button'),button:z.object({text})}),
- z.object({type:z.literal('interactive'),interactive:selection}),
- z.object({type:z.enum(mediaTypes())}).passthrough()
-]));
-function mediaTypes(){return Object.keys(media) as Array<keyof typeof media>}
-function display(m:z.infer<typeof inbound>):string|undefined{
- switch(m.type){
-  case 'text':return m.text.body;
-  case 'button':return m.button.text;
-  case 'interactive':return m.interactive.type==='button_reply'?m.interactive.button_reply.title:m.interactive.list_reply.title;
-  default:{
-   const file=z.object({caption:text.optional()}).safeParse(m[m.type]);
-   if(file.success)return ('['+media[m.type]+'] '+(file.data.caption??'')).trimEnd();
-  }
- }
-}
+import {target as readTarget, observations, controlKey, parseControl, digest} from './observation.js';
 
-interface Copy {id:string;from:string;text:string;occurredAt:Date}
-// Explicit inbound allowlist. Never interpret an echo, status, BSUID, flow response or media ID as a customer message.
-export function readStandby(value:unknown):Copy[]{
- const parsed=change.safeParse(value);
- if(!parsed.success)return [];
- const copies=new Map<string,Copy>();
- for(const raw of parsed.data.standby.messages){
-  const m=inbound.safeParse(raw);
-  if(!m.success||copies.has(m.data.id))continue;
-  const {id,from,timestamp}=m.data;
-  const occurredAt=new Date(Number(timestamp)*1000);
-  const body=display(m.data);
-  if(!body||body.length>4096||occurredAt.getTime()>Date.now()+300_000)continue;
-  copies.set(id,{id,from,occurredAt,text:body});
- }
- return [...copies.values()];
+export function readStandby(value:unknown){
+ const result=z.object({messaging_product:z.literal('whatsapp'),metadata:z.object({phone_number_id:z.string().regex(/^[1-9]\d{4,63}$/)}),standby:z.unknown()}).safeParse(value);
+ if(!result.success)return [];
+ const copies=observations(result.data.standby,'preview').incoming;
+ return [...new Map(copies.filter(m=>!m.from.startsWith('bsuid_')).map(m=>[m.id,m])).values()];
 }
 
 // Never update consent, settle attendance, reopen an existing conversation or copy a bot assignment.
@@ -76,20 +30,23 @@ async function passiveConversation(tx:TenantTransaction,org:string,channel:strin
 }
 
 export function createStandbyIngestor(options:{
- scope:string|undefined;
+ scope:string|undefined; controlScope?:string|undefined; only?:string|undefined;
  transact<T>(organizationId:string,operation:OrganizationTransaction<T>):Promise<T>;
 }){
- const target=options.scope?scopeSchema.safeParse(options.scope.split('/')):undefined;
- if(target&&!target.success)throw Error('INVALID_META_STANDBY_TARGET');
+ const target=readTarget(options.scope),handover=readTarget(options.controlScope)??target;
+ if(options.only&&!/^[1-9]\d{7,14}$/.test(options.only))throw Error('INVALID_META_TEST_SENDER');
  const repository=createPostgresMessagingRepository();
- return async(waba:string,value:unknown)=>{
-  if(!target)return;
-  const [org,channel,integration,inbox,revision,allowedWaba,phone]=target.data;
+ return async(waba:string,value:unknown,field='standby')=>{
+  const scope=field==='messaging_handovers'?handover:target;
+  if(!scope)return;
+  const [org,channel,integration,inbox,revision,allowedWaba,phone]=scope;
   if(waba!==allowedWaba)return;
-  const event=change.safeParse(value);
-  if(!event.success||event.data.metadata.phone_number_id!==phone)return;
-  const copies=readStandby(event.data);
-  if(!copies.length)return;
+  const identity=[org,allowedWaba].join('/');
+  const control=field==='messaging_handovers'?parseControl(value,phone,identity):undefined;
+  const event=z.object({messaging_product:z.literal('whatsapp'),metadata:z.object({phone_number_id:z.literal(phone)}),standby:z.unknown()}).safeParse(value);
+  if(field==='messaging_handovers'?(!control||(options.only&&control.from!==options.only)):!event.success)return;
+  const {incoming,echoes,receipts}=observations(control?undefined:event.data?.standby,identity,options.only);
+  if(!control&&!incoming.length&&!echoes.length&&!receipts.length)return;
   await options.transact(org,async tx=>{
    // No static asset fallback. Pin the exact destination for this observer before taking any PII.
    const active=await tx.query<{account:string}>(`SELECT a.account_id::text AS account
@@ -108,20 +65,69 @@ export function createStandbyIngestor(options:{
     FOR SHARE OF mc,ch,c,a,d`,[org,channel,waba,phone,integration,inbox,revision]);
    const destination=active.rows[0];
    if(!destination)return;
-   for(const m of copies){
-    const key='meta:'+m.id;
-    if((await tx.query('SELECT 1 FROM messaging_inbox_events WHERE organization_id=$1 AND channel_id=$2 AND event_key=$3',[org,channel,key])).rowCount)continue;
-    const conversationId=await passiveConversation(tx,org,channel,m.from);
-    const recorded=await repository.recordIncoming(tx,{
-     id:randomUUID(),organizationId:org,channelId:channel,conversationId,webhookEventKey:key,
-     upstreamMessageId:m.id,content:{type:'TEXT',text:m.text},occurredAt:m.occurredAt,historical:true,scheduleBot:false
-    });
-    if(recorded.kind==='duplicate')continue;
+   const route=JSON.stringify({channel,inbox,revision,account:destination.account});
+   const stamp=async(message:string,state:string)=>{
     const queued=await tx.query(`UPDATE integration_jobs SET payload=payload||jsonb_build_object('metaStandby',$4::jsonb)
-     WHERE organization_id=$1 AND integration_id=$2 AND message_id=$3 AND kind='MIRROR_MESSAGE'
-     AND status='HISTORY_PENDING' AND payload->>'historical'='true'`,[org,integration,recorded.message.id,
-     JSON.stringify({channel,inbox,revision,account:destination.account})]);
-    if(queued.rowCount!==1||recorded.botScheduled)throw Error('META_STANDBY_UNSAFE_QUEUE');
+     WHERE organization_id=$1 AND integration_id=$2 AND message_id=$3::uuid AND kind='MIRROR_MESSAGE'
+     AND status='HISTORY_PENDING' AND payload->>'historical'='true' AND dedupe_key='message:'||$3::uuid::text||':'||$5`,
+     [org,integration,message,route,state]);
+    if(queued.rowCount!==1)throw Error('META_STANDBY_UNSAFE_QUEUE');
+   };
+   if(control){
+    const key=controlKey(control.from)+String(control.at.getTime()).padStart(15,'0')+':'+control.kind+':'+control.previous+':'+control.role;
+    await tx.query(`INSERT INTO messaging_inbox_events(organization_id,channel_id,event_key)
+      VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[org,channel,key]);
+    return;
+   }
+   const keys=new Set([...incoming,...echoes,...receipts].map(m=>m.id));
+   for(const id of [...keys].sort()){
+    const args=[org,channel,id];
+    // Status can precede its echo. Serialize only siblings of this WhatsApp ID.
+    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[args.join(':')]);
+    const prefix='meta:receipt:'+digest(id)+':';
+    for(const r of receipts.filter(x=>x.id===id)){
+     await tx.query(`INSERT INTO messaging_inbox_events(organization_id,channel_id,event_key)
+       VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[org,channel,prefix+r.state]);
+    }
+    const m=incoming.find(x=>x.id===id);
+    if(m){
+     const key='meta:'+id;
+     if((await tx.query('SELECT 1 FROM messaging_inbox_events WHERE organization_id=$1 AND channel_id=$2 AND event_key=$3',[org,channel,key])).rowCount)continue;
+     const conversationId=await passiveConversation(tx,org,channel,m.from);
+     const saved=await repository.recordIncoming(tx,{id:randomUUID(),organizationId:org,channelId:channel,conversationId,
+      webhookEventKey:key,upstreamMessageId:id,content:{type:'TEXT',text:m.text},occurredAt:m.occurredAt,historical:true,scheduleBot:false});
+     if(saved.kind!=='duplicate'){
+      if(saved.botScheduled)throw Error('META_STANDBY_UNSAFE_QUEUE');
+      await stamp(saved.message.id,'DELIVERED');
+     }
+     continue;
+    }
+    const echo=echoes.find(x=>x.id===id);
+    const states=await tx.query<{event_key:string}>(`SELECT event_key FROM messaging_inbox_events
+     WHERE organization_id=$1 AND channel_id=$2 AND event_key IN ($3,$4)`,[org,channel,prefix+'READ',prefix+'DELIVERED']);
+    const state=states.rows.some(r=>r.event_key===prefix+'READ')?'READ':states.rowCount?'DELIVERED':'SENT';
+    if(echo){
+     const conversation=await passiveConversation(tx,org,channel,echo.from);
+     const added=await tx.query<{id:string}>(`INSERT INTO messaging_messages
+      (organization_id,channel_id,upstream_message_id,conversation_id,direction,source,state,content,created_at,is_historical)
+      VALUES ($1,$2,$3,$4,'OUTGOING','EXTERNAL_OBSERVED',$5,$6::jsonb,$7,true)
+      ON CONFLICT (organization_id,channel_id,provider_scope,upstream_message_id) WHERE upstream_message_id IS NOT NULL
+      DO NOTHING RETURNING id`,[...args,conversation,state,JSON.stringify({type:'TEXT',text:echo.text}),echo.occurredAt]);
+     if(added.rows[0]){
+      await tx.query(`INSERT INTO messaging_inbox_events(organization_id,channel_id,event_key,message_id)
+       VALUES($1,$2,$3,$4)`,[org,channel,'meta:'+id,added.rows[0].id]);
+      await stamp(added.rows[0].id,state);continue;
+     }
+    }
+    if(state==='SENT')continue;
+    const changed=await tx.query<{id:string}>(`UPDATE messaging_messages m SET state=$4::messaging_message_state,updated_at=now()
+     WHERE organization_id=$1 AND channel_id=$2 AND upstream_message_id=$3 AND provider_scope=''
+       AND direction='OUTGOING' AND is_historical AND source='EXTERNAL_OBSERVED'
+       AND (state='SENT' OR (state='DELIVERED' AND $4::text='READ'))
+       AND EXISTS (SELECT 1 FROM integration_jobs j WHERE j.organization_id=m.organization_id AND j.message_id=m.id
+         AND j.integration_id=$5 AND j.payload->'metaStandby'=$6::jsonb)
+       RETURNING m.id`,[...args,state,integration,route]);
+    if(changed.rows[0])await stamp(changed.rows[0].id,state);
    }
   });
  };

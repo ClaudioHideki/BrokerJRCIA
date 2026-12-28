@@ -1,3 +1,4 @@
+import {canDispatch} from '../meta-onboarding/observation.js';
 import {ordinaryQrReceipt} from '../evolution-fleet/dispatch-trace.js';
 import {settleResolvedPhysicalCycles} from '../attendance/resolved-cycle.js';
 import { isOrganizationActive } from "../tenancy/operational-limits.js";
@@ -36,6 +37,7 @@ import type {
 } from "./types.js";
 
 export type MessagingRepositoryErrorCode =
+  | "META_OBSERVER_READ_ONLY"
   | "PROVIDER_ACCOUNT_NOT_FOUND"
   | "INVALID_BOT_CONFIGURATION"
   | "FLOW_INBOX_HAS_AUTOMATION"
@@ -806,6 +808,8 @@ export function createPostgresMessagingRepository(): MessagingRepository {
     },
 
     async enqueueOutgoing(transaction, input) {
+      if(!await canDispatch(transaction,input.organizationId,input.channelId,input.conversationId))
+        throw new MessagingRepositoryError("META_OBSERVER_READ_ONLY",409);
       const requireOptIn =
         input.content.type === "TEMPLATE" || input.policy.requireOptIn;
       const existingResult = await transaction.query<MessageDatabaseRow>(
@@ -1447,7 +1451,9 @@ export function createPostgresMessagingRepository(): MessagingRepository {
       if (!selected) return { eligible: false, reason: "INVALID_OUTBOX_CLAIM" };
       const claim = asClaim(selected);
       let reason: ClaimIneligibilityReason;
-      if ((selected as ClaimDatabaseRow & {campaignAuthorityAllowed?:boolean}).campaignAuthorityAllowed===false)
+      if(!await canDispatch(transaction,input.organizationId,claim.message.channelId,claim.message.conversationId))
+        reason='META_OBSERVER_READ_ONLY';
+      else if ((selected as ClaimDatabaseRow & {campaignAuthorityAllowed?:boolean}).campaignAuthorityAllowed===false)
         reason='CAMPAIGN_AUTHORITY_REVOKED';
       else if ((selected as ClaimDatabaseRow & {partnerAuthorityAllowed?:boolean}).partnerAuthorityAllowed===false)
         reason='PARTNER_CREDENTIAL_REVOKED';

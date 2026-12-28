@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Observação e recibos
+
+- [x] Cobrir eco externo, recibo fora de ordem, proteção de saída e entrega silenciosa com testes.
+- [ ] Homologar uma entrada controlada, comparar as duas caixas, confirmar o recebimento original e reverter a janela.
+
 ## 23/12 · Recepção passiva Meta
 
 - [x] Separar `standby` após a validação da assinatura, deduplicar com `messages` e importar pelo protocolo silencioso do JRC. Testar entregas concorrentes e a recusa do receptor em PostgreSQL isolado.
