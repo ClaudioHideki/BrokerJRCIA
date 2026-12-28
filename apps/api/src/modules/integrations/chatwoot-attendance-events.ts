@@ -24,7 +24,7 @@ export interface PersistedBrokerEcho extends ChatwootEventScope {
   remoteMessageId: number;
 }
 type Assignee = { kind: 'NONE' | 'UNKNOWN' } | { kind: 'HUMAN' | 'EXTERNAL_BOT' | 'BROKER_BOT'; id: number };
-type MessageKind = 'HUMAN_PUBLIC' | 'HUMAN_PRIVATE' | 'EXTERNAL_BOT' | 'AUTOMATED_REPLY' | 'NATIVE_CSAT' | 'N3_RETURN' |
+type MessageKind = 'HUMAN_PUBLIC' | 'HUMAN_PRIVATE' | 'EXTERNAL_BOT' | 'AUTOMATED_REPLY' | 'NATIVE_CSAT' |
   'UNVERIFIED_REPLY' | 'BROKER_ECHO' | 'CONTACT_MESSAGE' | 'SYSTEM_MESSAGE';
 export type ChatwootAttendanceEvent = {
   kind: MessageKind;
@@ -125,7 +125,7 @@ export function classifyChatwootAttendanceEvent(raw: unknown, scope: ChatwootEve
     if('jrc_branef_n3_notice' in attributes){
       const n3Notice=readBranefN3Notice(attributes);
       return !message.private&&n3Notice&&branefN3Scope(scope)
-        ? {...result('N3_RETURN',false,true,senderId.data),n3Notice}
+        ? {...result('AUTOMATED_REPLY',false,true,senderId.data),n3Notice}
         : result('SYSTEM_MESSAGE',false);
     }
     if (contentAttributes.automation_rule_id != null || attributes.campaign_id != null) {

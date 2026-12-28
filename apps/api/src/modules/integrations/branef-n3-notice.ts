@@ -45,8 +45,8 @@ export async function mayForwardSupersededN3(tx:TenantTransaction,input:EnqueueO
     WHERE j.organization_id=$1 AND j.id=$2 AND j.lease_token=$3 AND j.status='RUNNING' AND j.lease_expires_at>now()
       AND m.conversation_id=$4 AND c.channel_id=$5 AND j.kind='CHATWOOT_REPLY' AND j.payload->'content'=$6::jsonb
       AND concat_ws('/',c.organization_id,c.channel_id,c.id,a.account_id,c.inbox_id)=$7
-      AND j.payload->>'attendanceKind'='N3_RETURN' AND o.disposition='APPLIED'
-      AND o.event @> '{"kind":"N3_RETURN","mayForwardReply":true,"interruptsBot":false}'::jsonb
+      AND j.payload->>'attendanceKind'='AUTOMATED_REPLY' AND j.payload->>'n3Return'='true' AND o.disposition='APPLIED'
+      AND o.event @> '{"kind":"AUTOMATED_REPLY","mayForwardReply":true,"interruptsBot":false}'::jsonb
       AND o.event->>'remoteMessageId'=j.payload->>'messageId' AND m.remote_conversation_id::text=j.payload->>'conversationId'
       AND o.event->'n3Notice'->>'contact_id'=m.contact_id::text AND o.destination_revision::text=j.payload->>'destinationRevision'`,
   [input.organizationId,input.chatwootReplyProof.jobId,input.chatwootReplyProof.leaseToken,input.conversationId,input.channelId,

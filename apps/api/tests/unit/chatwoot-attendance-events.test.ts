@@ -15,7 +15,7 @@ describe('authenticated Chatwoot attendance event classification', () => {
       const notice={ticket_id:55,solution_id:66,protocol:'JRC-7-87',contact_id:4};
       const outgoing={...message,additional_attributes:{jrc_branef_n3_notice:notice}};
       expect(classifyChatwootAttendanceEvent(outgoing,fullScope))
-        .toMatchObject({kind:'N3_RETURN',n3Notice:notice,mayForwardReply:true,interruptsBot:false});
+        .toMatchObject({kind:'AUTOMATED_REPLY',n3Notice:notice,mayForwardReply:true,interruptsBot:false});
       expect(classifyChatwootAttendanceEvent(outgoing,{...fullScope,channelId:'channel-b'}))
         .toMatchObject({kind:'SYSTEM_MESSAGE',mayForwardReply:false,interruptsBot:false});
       const internal={...message,private:true,additional_attributes:{jrc_branef_n3_note:true}};
