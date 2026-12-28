@@ -1,4 +1,4 @@
-import {automationEntryConfig,matchesAutomationEntry,type AutomationGraphV1,type AutomationSubflowCatalogItem} from '@jrc/contracts';
+import {automationEntryConfig,AutomationInputMediaSchema,matchesAutomationEntry,type AutomationGraphV1,type AutomationSubflowCatalogItem} from '@jrc/contracts';
 import type { TenantTransaction } from '../../db/tenant-transaction.js';
 import type { RuntimeResult, RuntimeState } from './types.js';
 import {withQueueNotice} from './branef-queue-notice.js';
@@ -66,7 +66,7 @@ export interface AutomationRepository {
  insertBinding(tx:TenantTransaction,row:{org:string;id:string;automationId:string;version:number;channelId:string;humanDestinationId:string|null}):Promise<BindingRow>;
  setBindingStatus(tx:TenantTransaction,org:string,id:string,status:BindingRow['status'],revision:number):Promise<BindingRow|null>;
  insertEvent(tx:TenantTransaction,row:{org:string;id:string;eventKey:string;type:string;payload:Record<string,unknown>}):Promise<boolean>;
- routeEvent(tx:TenantTransaction,row:{org:string;eventId:string;executionId:string;correlationId:string;channelId:string;conversationId:string|null;eventKey:string;input:Record<string,unknown>}):Promise<{execution:ExecutionRow;resumed:boolean}|null>;
+ routeEvent(tx:TenantTransaction,row:{org:string;eventId:string;executionId:string;correlationId:string;channelId:string;conversationId:string|null;eventKey:string;input:Record<string,unknown>;centralTranscript?:string}):Promise<{execution:ExecutionRow;resumed:boolean}|null>;
  claimExecution(tx:TenantTransaction,org:string,leaseToken:string,leaseMs:number):Promise<ExecutionRow|null>;
  saveExecutionResult(tx:TenantTransaction,execution:ExecutionRow,result:RuntimeResult):Promise<void>;
  failExecution(tx:TenantTransaction,org:string,id:string,leaseToken:string,code:string,unknown:boolean):Promise<void>;
@@ -132,11 +132,17 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     // Historical duplicate sessions need explicit reconciliation; never choose an arbitrary survivor.
     if(active.length>1)throw new Error('AUTOMATION_SESSION_RECONCILIATION_REQUIRED');
     const current=active[0];
-    // Media is an opt-in reply to a V3 capture; it neither starts a Flow nor
-    // advances historical text/menu captures through a caption or empty text.
+    // Only the active published version may opt into a new audio conversation.
+    // A media event never advances an older menu or text capture.
+    let audioStart=false;
     if(Object.hasOwn(row.input,'inputMedia')&&current?.state.waiting?.inputConfigVersion!==3){
-      await tx.query("update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2 and status='PENDING'",[row.org,row.eventId,current?.id??null]);
-      return current?{execution:current,resumed:false}:null;
+      const media=AutomationInputMediaSchema.safeParse(row.input.inputMedia);
+      audioStart=!current&&binding.status==='ACTIVE'&&!!row.conversationId&&media.success&&
+        media.data.kind==='audio'&&media.data.source!=='SIMULATION_FIXTURE';
+      if(!audioStart){
+        await tx.query("update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2 and status='PENDING'",[row.org,row.eventId,current?.id??null]);
+        return current?{execution:current,resumed:false}:null;
+      }
     }
     if(current){
       await tx.query(`update automation_events set execution_id=$3,payload=$4,admitted_at=clock_timestamp() where organization_id=$1 and id=$2 and status='PENDING'`,
@@ -150,7 +156,7 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     const published=await this.getVersion(tx,row.org,binding.automationId,binding.version);
     if(!published)throw new Error('AUTOMATION_VERSION_NOT_FOUND');
     const entry=automationEntryConfig(published.graph);
-    const permitted=matchesAutomationEntry(entry,typeof row.input.text==='string'?row.input.text:'')&&
+    const permitted=(!audioStart||entry?.audioInputVersion===1)&&matchesAutomationEntry(entry,typeof row.input.text==='string'?row.input.text:'')&&
       (entry?.reentry!=='ONCE_PER_CONVERSATION'||row.conversationId!==null&&!(await tx.query(
         'select 1 from automation_executions where organization_id=$1 and automation_id=$2 and channel_id=$3 and conversation_id=$4 limit 1',
         [row.org,binding.automationId,row.channelId,row.conversationId])).rowCount);
@@ -158,7 +164,12 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
       await tx.query("update automation_events set status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2 and status='PENDING'",[row.org,row.eventId]);
       return null;
     }
-    const created=(await tx.query<ExecutionRow>(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,input,state) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'{}') returning ${executionColumns}`,[row.org,row.executionId,binding.automationId,binding.version,binding.id,row.channelId,row.conversationId,row.eventKey,row.correlationId,JSON.stringify(automationMessageInput(row.input))])).rows[0]!;
+    const initial=automationMessageInput(row.input);
+    if(audioStart){
+      const ref=AutomationInputMediaSchema.parse(initial.inputMedia);
+      initial.text=ref.source==='CENTRAL_ATTACHMENT_REFERENCE'&&entry?.audioTranscription==='JRC_READY'?row.centralTranscript??'':'';
+    }
+    const created=(await tx.query<ExecutionRow>(`insert into automation_executions(organization_id,id,automation_id,version,binding_id,channel_id,conversation_id,trigger_event_key,correlation_id,input,state) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'{}') returning ${executionColumns}`,[row.org,row.executionId,binding.automationId,binding.version,binding.id,row.channelId,row.conversationId,row.eventKey,row.correlationId,JSON.stringify(initial)])).rows[0]!;
     await tx.query(`update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now(),admitted_at=clock_timestamp() where organization_id=$1 and id=$2`,[row.org,row.eventId,created.id]);return {execution:created,resumed:false};
   },
   async claimExecution(tx,org,leaseToken,leaseMs){

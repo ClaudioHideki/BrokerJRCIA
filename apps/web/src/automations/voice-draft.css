@@ -25,6 +25,24 @@
 }
 .flows-inspector .flow-config.voice-design [role=alert] {color:#943c23}
 .flows-inspector .flow-config.voice-design [aria-invalid=true] {border-color:#bc531d}
+.flows-inspector .jrc-voice-trial,.jrc-voice-trial .voice-step {
+ display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;overflow-wrap:anywhere;
+}
+.flows-inspector .jrc-voice-trial {
+ margin:10px 0;padding:12px;border:1px solid #bcd7ea;border-radius:10px;
+ background:#f6fbff;color:#213d5e;font-size:14px;
+}
+.jrc-voice-trial .voice-step { background:white;padding:10px;border-radius:8px }
+.jrc-voice-trial .voice-keypad {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.flows-inspector .jrc-voice-trial .voice-keypad button {
+ min-height:36px;margin:0;padding:5px;border:1px solid #b6d0e9;border-radius:8px;
+ background:#eff7ff;color:#15538a;font-size:16px;font-weight:600;
+}
+.flows-inspector .jrc-voice-trial .voice-keypad button:is(:focus-visible,:hover) {background:#195aa2;color:white}
+.jrc-voice-trial summary { cursor:pointer }
+.jrc-voice-trial ol{max-height:140px;overflow:auto;padding-left:19px}
+.flows-inspector .jrc-voice-trial :is(button,p){margin:0;white-space:normal}
+.flows-inspector .voice-run { width:100%;margin:8px 0 }
 .flows-inspector .flow-config.voice-design .voice-insert {
  position:sticky;
  top:0;

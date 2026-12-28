@@ -167,6 +167,17 @@ describe('API JRC de mensageria', () => {
     expect(response.statusCode).toBe(400);
     expect(h.templateSubmissions).toHaveLength(0);
   });
+  it('valida exemplos posicionais por componente antes de encaminhar uma única submissão', async () => {
+    const h = await harness('ADMIN');
+    const request = { method: 'POST' as const, url: `/v1/messaging/channels/${channel}/templates`,
+      headers: { ...h.headers, 'idempotency-key': 'submit-456' } };
+    const payload = { name: 'revisao', language: 'pt_BR', category: 'MARKETING',
+      body: 'Olá, {{1}}! Seu produto {{2}} está na loja.', bodyExamples: ['Ana', 'Exemplo'],
+      buttons: [{ type: 'URL', text: 'Comprar', url: 'https://example.org/{{1}}', example: 'item-01' }] };
+    expect((await h.app.inject({ ...request, payload: { ...payload, bodyExamples: ['Ana'] } })).statusCode).toBe(400);
+    expect((await h.app.inject({ ...request, payload })).statusCode).toBe(202);
+    expect(h.templateSubmissions).toEqual([{ organizationId: org, channelId: channel, input: payload, idempotencyKey: 'submit-456' }]);
+  });
   it.each(['OPERATOR', 'VIEWER'] as const)('impede %s de criar template', async role => {
     const h = await harness(role);
     const response = await h.app.inject({ method: 'POST', url: `/v1/messaging/channels/${channel}/templates`, headers: { ...h.headers, 'idempotency-key': 'forbidden-key' },

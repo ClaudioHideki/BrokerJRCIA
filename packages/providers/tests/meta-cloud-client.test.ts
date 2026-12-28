@@ -196,6 +196,49 @@ describe('MetaCloudClient sends', () => {
 });
 
 describe('MetaCloudClient template creation', () => {
+  it.each([true, false])('sends ordered positional examples and two quick replies (footer=%s)', async footer => {
+    const fetch = vi.fn<MetaCloudFetch>().mockResolvedValue(jsonResponse({ id: '123456', status: 'PENDING' }));
+    const buttons = [{ type: 'QUICK_REPLY' as const, text: 'Tenho uma dúvida' }, { type: 'QUICK_REPLY' as const, text: 'Finalizar' }];
+    const body = 'Olá, {{1}}!\nO item {{2}} ainda está disponível para compra.';
+    await new MetaCloudClient({ ...options, fetch }).createTextTemplate({
+      name: 'lembrete', language: 'pt_BR', category: 'MARKETING', body, bodyExamples: ['Ana', 'Exemplo'],
+      ...(footer ? { footer: 'Responda SAIR para parar.' } : {}), buttons,
+    });
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      name: 'lembrete', language: 'pt_BR', category: 'MARKETING',
+      components: [
+        { type: 'BODY', text: body, example: { body_text: [['Ana', 'Exemplo']] } },
+        ...(footer ? [{ type: 'FOOTER', text: 'Responda SAIR para parar.' }] : []),
+        { type: 'BUTTONS', buttons },
+      ],
+    });
+  });
+  it('keeps the URL at index zero with its own sample, apart from header and body', async () => {
+    const fetch = vi.fn<MetaCloudFetch>().mockResolvedValue(jsonResponse({ id: '123456', status: 'PENDING' }));
+    const body = 'Olá, {{1}}! Para comprar {{2}}, use o cupom {{3}} na loja.';
+    await new MetaCloudClient({ ...options, fetch }).createTextTemplate({
+      name: 'continuar', language: 'pt_BR', category: 'MARKETING', body,
+      header: 'Oferta de {{1}}', headerExample: 'junho', bodyExamples: ['Ana', 'Produto', 'CUPOM'],
+      buttons: [{ type: 'URL', text: 'Comprar', url: 'https://example.org/{{1}}', example: 'loja-01' },
+        { type: 'QUICK_REPLY', text: 'Tenho uma dúvida' }],
+    });
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).components).toEqual([
+      { type: 'HEADER', format: 'TEXT', text: 'Oferta de {{1}}', example: { header_text: ['junho'] } },
+      { type: 'BODY', text: body, example: { body_text: [['Ana', 'Produto', 'CUPOM']] } },
+      { type: 'BUTTONS', buttons: [
+        { type: 'URL', text: 'Comprar', url: 'https://example.org/{{1}}', example: ['loja-01'] },
+        { type: 'QUICK_REPLY', text: 'Tenho uma dúvida' },
+      ] },
+    ]);
+  });
+  it('rejects incomplete buttons even when the body is fixed before any Graph request', async () => {
+    const fetch = vi.fn<MetaCloudFetch>();
+    await expect(new MetaCloudClient({ ...options, fetch }).createTextTemplate({
+      name: 'aviso', language: 'pt_BR', category: 'UTILITY', body: 'Veja seu pedido.',
+      buttons: [{ type: 'URL', text: 'Ver', url: 'https://example.org/{{1}}' }],
+    })).rejects.toMatchObject({ code: 'INVALID_META_INPUT' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it('submits a fixed text BODY to the channel WABA and reports review status', async () => {
     const fetch = vi.fn<MetaCloudFetch>().mockResolvedValue(jsonResponse({
       id: '1627019861106475', status: 'PENDING', category: 'UTILITY',

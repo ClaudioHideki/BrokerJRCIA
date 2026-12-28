@@ -145,6 +145,18 @@ it('never accepts a human message carrying a real reserved UUID as UNKNOWN send 
  expect((await db.transact(t.org,tx=>tx.query('SELECT state FROM chatwoot_attendance_controls'))).rows).toEqual([{state:'HUMAN'}]);
  expect(t.requests.filter(x=>x.startsWith('POST'))).toHaveLength(1);
 });
+it('can drain two ready messages in one bounded turn without duplicate submissions',async()=>{
+ const t=await fixture();
+ const event=await t.callback({id:202,conversation:{id:102,inbox_id:9,contact_inbox:{contact_id:301}}});
+ await t.ingress.process(t.org,event.eventId!);await t.worker().runOnce(t.org);await t.journeyEffects.runOnce(t.org);
+ const control=new AbortController();
+ await t.dispatcher().runOnce(t.org,control.signal);
+ expect(t.requests.filter(x=>x.startsWith('POST'))).toEqual([
+  'POST /api/v1/accounts/7/conversations/101/messages','POST /api/v1/accounts/7/conversations/102/messages',
+ ]);
+ await t.dispatcher().runOnce(t.org,control.signal);
+ expect(t.remote).toHaveLength(2);
+});
 it('backs off one failed preflight without starving another conversation in the same company',async()=>{
  const t=await fixture();const event=await t.callback({id:202,conversation:{id:102,inbox_id:9,contact_inbox:{contact_id:301}}});
  await t.ingress.process(t.org,event.eventId!);await t.worker().runOnce(t.org);await t.journeyEffects.runOnce(t.org);

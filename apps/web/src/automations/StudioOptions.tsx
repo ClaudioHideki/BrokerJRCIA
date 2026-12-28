@@ -1,5 +1,6 @@
 import {useId,useState} from 'react';
 import {z} from 'zod';
+import {ResponseMapper} from './ResponseMapper.js';
 import type {FlowGraph,FlowNode} from '@jrc/contracts';
 import './studio-options.css';
 
@@ -157,7 +158,21 @@ export function StudioOptions({node,graph,editable,names,onChange}:Props){
      <small>A versão 1 usa uma estrutura de retorno definida pela integração.</small>
      {flag('useReply','Usar mensagens da resposta da API')}
     </>}
-    {v.api==='API v2'&&<small>Mapeie os campos JSON da resposta para variáveis do fluxo.</small>}
+    {v.api==='API v2'&&<>
+     <small>Use um exemplo fictício para desenhar o mapeamento. O exemplo não é salvo. Estas saídas ficam em revisão, sem execução.</small>
+     <ResponseMapper editable={editable} output={String(data.target??'')}
+      mappings={value('outputMap').split('\n').flatMap(line=>{
+       const parts=line.split(/\s*(?:=>|->|=)\s*/);
+       return parts.length===2?[{path:parts[0]!.trim(),target:parts[1]!.trim()}]:[];
+      })}
+      add={({path,target})=>{
+       const current=value('outputMap');
+       const updated=current+(current&&!current.endsWith('\n')?'\n':'')+path+' = '+target;
+       if(updated.length>2500)return 'Limite de 2.500 caracteres nos mapeamentos.';
+       edit('outputMap',updated);
+       return '';
+      }}/>
+    </>}
     {line('processing','Mensagem durante o processamento','long',1000)}
     {flag('awaitResponse','Aguardar resposta da API')}
     {v.awaitResponse&&<>{line('waitMs','Prazo em milissegundos','num',600000)}

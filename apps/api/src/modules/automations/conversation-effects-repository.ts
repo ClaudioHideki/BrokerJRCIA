@@ -17,7 +17,10 @@ export function readConversationActionValue(config:Extract<ConversationEffectCon
  if(!row.definition)throw Error('AUTOMATION_RESOURCE_UNAVAILABLE');const value=config.valueSource.kind==='LITERAL'?config.valueSource.value:variables[config.valueSource.variable];return validateConversationAttribute(row.definition,value);
 }
 export function assertMediaAsset(org:string,root:string,channel:string,config:MediaEffectConfig,row:MediaAssetRow|null):MediaAssetRow{
- if(!row||row.organizationId!==org||row.rootAutomationId!==root||row.channelId!==channel||row.id!==config.mediaId||row.status!=='READY')throw Error('AUTOMATION_MEDIA_UNAVAILABLE');if(row.revision!==config.mediaRevision)throw Error('AUTOMATION_MEDIA_CHANGED');return row;
+ if(!row||row.organizationId!==org||row.rootAutomationId!==root||row.channelId!==channel||row.id!==config.mediaId||row.status!=='READY')throw Error('AUTOMATION_MEDIA_UNAVAILABLE');
+ if(row.revision!==config.mediaRevision)throw Error('AUTOMATION_MEDIA_CHANGED');
+ if(config.voice&&(row.kind!=='audio'||row.mimeType!=='audio/ogg'))throw Error('AUTOMATION_VOICE_FORMAT_UNSUPPORTED');
+ return row;
 }
 const resourceColumns=`id,organization_id as "organizationId",channel_id as "channelId",source,kind,name,key,revision,status,definition,remote_id as "remoteId"`;
 export async function readActionResource(tx:TenantTransaction,org:string,id:string,lock=false):Promise<ActionResourceRow|null>{

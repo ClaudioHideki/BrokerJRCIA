@@ -29,6 +29,7 @@ import {LocalAttendancePanel} from '../attendance/LocalAttendancePanel.js';
 import {QrOutboundObservations} from './QrOutboundObservations.js';
 import {QrDispatchAttempts} from './QrDispatchAttempts.js';
 import {ConversationFacts} from './ConversationFacts.js';
+import { TextTemplateEditor, emptyTemplateDraft, templateDraftFields } from './TextTemplateEditor.js';
 
 function safeError(error: unknown, fallback: string) {
   const apiError = error instanceof ApiClientError ? error : null;
@@ -127,7 +128,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateLanguage, setNewTemplateLanguage] = useState("pt_BR");
   const [newTemplateCategory, setNewTemplateCategory] = useState<"UTILITY" | "MARKETING">("UTILITY");
-  const [newTemplateBody, setNewTemplateBody] = useState("");
+  const [newTemplate, setNewTemplate] = useState(emptyTemplateDraft);
   const [templateSubmission, setTemplateSubmission] = useState<string | null>(null);
   const [submittingTemplate, setSubmittingTemplate] = useState(false);
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
@@ -171,7 +172,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
     setNewTemplateName("");
     setNewTemplateLanguage("pt_BR");
     setNewTemplateCategory("UTILITY");
-    setNewTemplateBody("");
+    setNewTemplate(emptyTemplateDraft());
     setTemplateSubmission(null);
     setSubmittingTemplate(false);
     setRefreshingTemplates(false);
@@ -268,7 +269,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
     locallySubmittedTemplateIds.current.clear();
     pendingTemplateSubmission.current = null;
     setNewTemplateName("");
-    setNewTemplateBody("");
+    setNewTemplate(emptyTemplateDraft());
     setConversations([]);
     setConversationId("");
     setMessages([]);
@@ -425,10 +426,10 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
     if (!canConfigureAutomation || selectedChannel?.provider !== "META" || templateSubmitLock.current) return;
     const parsed = CreateTextTemplateRequestSchema.safeParse({
       name: newTemplateName.trim(), language: newTemplateLanguage.trim(),
-      category: newTemplateCategory, body: newTemplateBody,
+      category: newTemplateCategory, ...templateDraftFields(newTemplate),
     });
     if (!parsed.success) {
-      setError({ text: "Informe nome em letras minúsculas, idioma e texto fixo sem variáveis." });
+      setError({ text: parsed.error.issues[0]?.message ?? "Revise os campos do modelo." });
       return;
     }
     templateSubmitLock.current = true;
@@ -452,12 +453,14 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
       setTemplateSubmission(response.data.status === "STATUS_NOT_RETURNED"
         ? `${response.data.name}: solicitação recebida pela Meta; status ainda não confirmado. Atualize a lista para acompanhar.`
         : `${response.data.name}: ${response.data.status}. Atualize a lista para acompanhar.`);
+      // Require an official catalog read before making a new template sendable.
+      // The submission receipt alone says nothing about supported parameters.
       setTemplates(current => current.some(item => item.id === response.data.id) ? current : [
-        ...current, { ...response.data, bodyVariableCount: 0 },
+        ...current, { ...response.data, bodyVariableCount: null },
       ]);
       locallySubmittedTemplateIds.current.add(response.data.id);
       setNewTemplateName("");
-      setNewTemplateBody("");
+      setNewTemplate(emptyTemplateDraft());
     } catch (caught) {
       if (generation !== tenantGeneration.current || submittedChannel !== activeChannelId.current) return;
       const apiError = caught instanceof ApiClientError ? caught : null;
@@ -822,10 +825,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
                       <option value="UTILITY">Utilidade</option>
                       <option value="MARKETING">Marketing</option>
                     </select>
-                    <label htmlFor="new-template-body">Texto do novo template</label>
-                    <textarea id="new-template-body" required maxLength={1024} value={newTemplateBody}
-                      onChange={event => setNewTemplateBody(event.target.value)} />
-                    <p>Esta primeira versão aceita texto fixo, sem variáveis, mídia ou botões.</p>
+                    <TextTemplateEditor value={newTemplate} onChange={setNewTemplate} />
                     <button className="button button--primary" type="submit" disabled={submittingTemplate}>
                       {submittingTemplate ? "Enviando à Meta…" : "Enviar para aprovação da Meta"}
                     </button>

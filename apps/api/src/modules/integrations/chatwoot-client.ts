@@ -17,6 +17,7 @@ import {
   mediaKind,
   safeMediaName,
   validateMedia,
+  validateVoiceNote,
   validateQrMedia,
   MAX_QR_MEDIA_BYTES,
   type BinaryMedia,
@@ -958,13 +959,19 @@ export class ChatwootClient {
     file: BinaryMedia,
     input: { incoming: boolean; brokerMessageId: string; messageOrigin?:'EXTERNAL_OBSERVED'; dispatchProof?:string;
       /** Internal mirror presentation, separate from the provider caption limit. */
-      presentationText?:string; qr?:boolean; delayedMirror?:boolean },
+      presentationText?:string; qr?:boolean; delayedMirror?:boolean; voice?:boolean },
   ): Promise<number> {
     (input.qr ? validateQrMedia : validateMedia)(file);
+    if (input.voice) {
+      if (input.incoming || input.qr || input.presentationText || input.delayedMirror)
+        throw new MediaError('VOICE_NOTE_REQUIRES_OUTGOING_AUDIO');
+      validateVoiceNote(file);
+    }
     if(input.presentationText!==undefined&&!z.string().min(1).max(4096).safeParse(input.presentationText).success)
       throw new ChatwootError('CHATWOOT_MEDIA_PRESENTATION_INVALID');
     const form = new FormData();
     form.set("content", input.presentationText ?? file.caption ?? "");
+    if (input.voice) form.set('is_voice_message', 'true');
     form.set("message_type", input.incoming ? "incoming" : "outgoing");
     form.set("private", "false");
     form.set(

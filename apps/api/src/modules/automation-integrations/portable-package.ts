@@ -9,7 +9,7 @@ export interface PreparedPackage {
 }
 const credentialTypes = new Set(['http', 'sql', 'ai-generate', 'ai-classify', 'ai-extract', 'ai-summarize', 'ai-agent']);
 
-/** Only executable reference fields are cleared. Business objects and text remain intact. */
+/** Clear executable references and private bot knowledge. Preserve other business text. */
 export function clearPortableReferences(graph: AutomationGraphV1, flowKey: string) {
   const copy: AutomationGraphV1 = structuredClone(graph), requirements: AutomationPackageRequirement[] = [];
   for (const node of copy.nodes) {
@@ -18,6 +18,7 @@ export function clearPortableReferences(graph: AutomationGraphV1, flowKey: strin
       for (const field of fields) delete node.data[field];
     };
     if (credentialTypes.has(node.type)) clear('CREDENTIAL', ['credentialId', 'credentialRevision']);
+    if (node.type === 'ai-generate') delete node.data.knowledge;
     if (node.type === 'handoff') {
       clear('HANDOFF', ['destination', 'target']);
       // Partial native configuration cannot fall back to the legacy handoff path.

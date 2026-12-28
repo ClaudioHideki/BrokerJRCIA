@@ -104,7 +104,7 @@ export function ConversationActionEditor({ node, editable, transport, onChange }
       const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : 'document';
       const result = await transport.uploadMedia(channel, file, kind, signal);
       if (!live()) return;
-      if (result.status === 'READY') { change({ mediaId: result.id, mediaRevision: result.revision }); setRevision(value => value + 1); }
+      if (result.status === 'READY') { change({ mediaId: result.id, mediaRevision: result.revision, ...(node.data.voice?{voice:false,caption:''}:{}) }); setRevision(value => value + 1); }
       else setNotice({ key, transport, value: 'Arquivo recebido; aguardando confirmação do armazenamento. Atualize o catálogo antes de selecioná-lo.' });
     });
   }
@@ -157,14 +157,19 @@ export function ConversationActionEditor({ node, editable, transport, onChange }
       {node.type === 'resolve' && <p>Resolver e encerrar termina o ciclo do bot após a confirmação. Nenhuma próxima mensagem é enviada por este ciclo.</p>}
       {node.type === 'media' && <>
         <label>Arquivo privado<select value={typeof node.data.mediaId === 'string' ? node.data.mediaId : ''} disabled={!supported} onChange={event => {
-          const file = files.find(item => item.id === event.target.value && item.status === 'READY'); if (file) change({ mediaId: file.id, mediaRevision: file.revision });
+          const file = files.find(item => item.id === event.target.value && item.status === 'READY'); if (file) change({ mediaId: file.id, mediaRevision: file.revision, ...(node.data.voice?{voice:false,caption:''}:{}) });
         }}><option value="">Selecione um arquivo</option>{Boolean(node.data.mediaId) && !selectedFile && <option value={String(node.data.mediaId)}>Arquivo salvo indisponível</option>}
           {files.map(file => <option key={file.id} value={file.id} disabled={file.status !== 'READY'}>{file.name}{file.status !== 'READY' ? ' · indisponível' : ''}</option>)}
         </select></label>
         <label>Enviar arquivo privado<input type="file" accept={accept} disabled={!supported} onChange={event => {
           const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = '';
         }} /></label><p>Até 16 MiB, com limites e verificação por tipo. O arquivo pertence à empresa, fluxo e caixa selecionados.</p>
-        <label>Legenda<input maxLength={1024} value={String(node.data.caption ?? '')} onChange={event => change({ caption: event.target.value })} /></label>
+        {selectedFile?.status==='READY' && selectedFile.kind==='audio' && selectedFile.mimeType==='audio/ogg' && <>
+          <label><input type="checkbox" checked={node.data.voice===true} disabled={!supported}
+            onChange={event=>change({voice:event.target.checked})}/>Usar como resposta de voz</label>
+          <p>Use OGG com Opus mono para WhatsApp. O bloco de início define quando usar a gravação ou o texto.</p>
+        </>}
+        <label>{node.data.voice?'Resposta alternativa em texto':'Legenda'}<input maxLength={1024} required={node.data.voice===true} value={String(node.data.caption ?? '')} onChange={event => change({ caption: event.target.value })} /></label>
         {selectedFile?.status === 'READY' && selectedFile.revision !== node.data.mediaRevision && <><p role="alert">A versão do arquivo mudou. Confirme o arquivo atual antes de publicar.</p>
           <button type="button" disabled={!supported} onClick={() => change({ mediaId: selectedFile.id, mediaRevision: selectedFile.revision })}>Usar versão atual do arquivo</button></>}
         {selectedFile?.status === 'READY' && <button type="button" onClick={() => {

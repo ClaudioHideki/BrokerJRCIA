@@ -6908,6 +6908,90 @@
         ]
       }
     },
+    "/v1/automations/authors": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/Pragma"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expectedRevision": {
+                    "maximum": 999999998,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "permission": {
+                    "enum": [
+                      "READ",
+                      "EDIT",
+                      "PUBLISH"
+                    ],
+                    "type": "string"
+                  },
+                  "userId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "permission",
+                  "expectedRevision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "Pragma": {
+                "$ref": "#/components/headers/Pragma"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/automations/ligo/history": {
       "get": {
         "responses": {
@@ -60666,11 +60750,160 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "bodyExamples": {
+                    "items": {
+                      "allOf": [
+                        {
+                          "pattern": "^[^\\r\\n\\t]+$",
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^[^{}]+$",
+                          "type": "string"
+                        }
+                      ],
+                      "maxLength": 1024,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "buttons": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "text": {
+                              "allOf": [
+                                {
+                                  "pattern": "^[^\\r\\n\\t]+$",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^[^{}]+$",
+                                  "type": "string"
+                                }
+                              ],
+                              "maxLength": 25,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": {
+                              "enum": [
+                                "QUICK_REPLY"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "text"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "example": {
+                              "allOf": [
+                                {
+                                  "pattern": "^[^\\r\\n\\t]+$",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^[^{}]+$",
+                                  "type": "string"
+                                }
+                              ],
+                              "maxLength": 2000,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "text": {
+                              "allOf": [
+                                {
+                                  "pattern": "^[^\\r\\n\\t]+$",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^[^{}]+$",
+                                  "type": "string"
+                                }
+                              ],
+                              "maxLength": 25,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": {
+                              "enum": [
+                                "URL"
+                              ],
+                              "type": "string"
+                            },
+                            "url": {
+                              "maxLength": 2000,
+                              "minLength": 1,
+                              "pattern": "^[^\\r\\n\\t]+$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "text",
+                            "url"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 10,
+                    "minItems": 1,
+                    "type": "array"
+                  },
                   "category": {
                     "enum": [
                       "UTILITY",
                       "MARKETING"
                     ],
+                    "type": "string"
+                  },
+                  "footer": {
+                    "allOf": [
+                      {
+                        "pattern": "^[^\\r\\n\\t]+$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^[^{}]+$",
+                        "type": "string"
+                      }
+                    ],
+                    "maxLength": 60,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "header": {
+                    "maxLength": 60,
+                    "minLength": 1,
+                    "pattern": "^[^\\r\\n\\t]+$",
+                    "type": "string"
+                  },
+                  "headerExample": {
+                    "allOf": [
+                      {
+                        "pattern": "^[^\\r\\n\\t]+$",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^[^{}]+$",
+                        "type": "string"
+                      }
+                    ],
+                    "maxLength": 60,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "language": {

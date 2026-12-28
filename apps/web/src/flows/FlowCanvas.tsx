@@ -357,7 +357,7 @@ export function FlowCanvas({studio,preferredChannel,graph:stored,onChange:store,
    {config==='draft'&&<BlockDraftEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='draft'&&<ConnectorPanel key={'connector-'+node.id} node={node} graph={graph} catalog={catalog}
     editable={editable} save={next=>{setConnecting(null);emitGraph(next)}}/>}
-   {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} nodes={graph.nodes} edges={graph.edges} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='review'&&<ReviewRuleEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
    {!config&&node.type!=='annotation'&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}

@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {AiKnowledgeSchema,knowledgeMessages,knowledgeResponseSchema} from './automation-ai-knowledge.js';
+export * from './automation-ai-knowledge.js';
 const bytes=(value:string)=>new TextEncoder().encode(value).byteLength;
 const integer=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const fieldName=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/u).refine(value=>!['__proto__','prototype','constructor'].includes(value));
@@ -8,7 +10,7 @@ export const AiModelPolicySchema=z.strictObject({name:z.string().regex(/^[A-Za-z
 export const AiCredentialPolicySchema=z.strictObject({models:z.array(AiModelPolicySchema).min(1).max(100).refine(values=>new Set(values.map(item=>item.name)).size===values.length),monthlyCostMicros:integer.refine(value=>value>0)});
 const common={aiConfigVersion:z.literal(1),credentialId:z.uuid(),credentialRevision:z.number().int().positive(),model:AiModelPolicySchema.shape.name,content:z.string().min(1).refine(value=>bytes(value)<=32768),target,timeoutMs:z.number().int().min(100).max(30000),maxOutputTokens:z.number().int().min(1).max(16384),maxResponseBytes:z.number().int().min(1024).max(65536),maxCostMicros:integer.refine(value=>value>0)};
 export const AiNodeConfigSchema=z.discriminatedUnion('operation',[
- z.strictObject({...common,operation:z.literal('generate')}),
+ z.strictObject({...common,operation:z.literal('generate'),knowledge:AiKnowledgeSchema.optional()}),
  z.strictObject({...common,operation:z.literal('summarize')}),
  z.strictObject({...common,operation:z.literal('classify'),categories:z.array(category).min(2).max(20).refine(values=>new Set(values).size===values.length)}),
  z.strictObject({...common,operation:z.literal('extract'),fields:z.array(z.strictObject({name:fieldName,type:z.enum(['string','number','boolean'])})).min(1).max(20).refine(values=>new Set(values.map(item=>item.name)).size===values.length)}),
@@ -33,11 +35,18 @@ export function estimateAiCost(model:AiModelPolicy,usage:{inputTokens:number;out
  const micro=(BigInt(usage.inputTokens)*BigInt(model.inputMicrosPerMillion)+BigInt(usage.outputTokens)*BigInt(model.outputMicrosPerMillion)+999999n)/1000000n;
  if(micro>BigInt(Number.MAX_SAFE_INTEGER))throw Error('AUTOMATION_AI_COST_OVERFLOW');return Number(micro);
 }
+export function maximumAiInputTokens(config:AiNodeConfig):number{
+ // Use the exact rendered input, including both messages for knowledge-enabled
+ // blocks. Preserve the original margin for protocol and bounded schema overhead.
+ const input=config.operation==='generate'&&config.knowledge
+  ? JSON.stringify(knowledgeMessages(config.knowledge,config.content)) : config.content;
+ return bytes(input)+8192;
+}
 export function maximumAiCost(config:AiNodeConfig,model:AiModelPolicy):number{
- // Conservative contract: one input token per UTF8 byte plus bounded server prompt/schema overhead.
- return estimateAiCost(model,{inputTokens:bytes(config.content)+8192,outputTokens:config.maxOutputTokens});
+ return estimateAiCost(model,{inputTokens:maximumAiInputTokens(config),outputTokens:config.maxOutputTokens});
 }
 export function aiStructuredResponse(config:AiNodeConfig):Record<string,unknown>|null{
+ if(config.operation==='generate'&&config.knowledge)return knowledgeResponseSchema;
  if(config.operation==='classify')return {type:'object',properties:{category:{type:'string',enum:config.categories}},required:['category'],additionalProperties:false};
  if(config.operation==='extract')return {type:'object',properties:Object.fromEntries(config.fields.map(field=>[field.name,{type:field.type}])),required:config.fields.map(field=>field.name),additionalProperties:false};
  return null;

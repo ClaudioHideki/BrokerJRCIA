@@ -1,3 +1,5 @@
+import {ResponseMapper} from '../ResponseMapper.js';
+import {ResponseFieldsSchema} from '@jrc/contracts';
 import {useEffect,useRef,useState} from 'react';
 import {HttpQueryNodeConfigSchema,type FlowNode,type HttpCredentialCatalogPage} from '@jrc/contracts';
 import {HttpPayloadEditor} from './HttpPayloadEditor.js';
@@ -33,6 +35,13 @@ export function HttpQueryEditor({node,editable,client,organizationId,rootAutomat
  const warning=error||localError||policyMessage||(!loading&&validation?'Revise os campos da consulta: '+validation:'');
  const replaceParameters=(values:Array<[string,unknown]>)=>patch({queryParameters:Object.fromEntries(values)});
  const writing=node.data.httpConfigVersion===2;
+ const parsedFields=ResponseFieldsSchema.safeParse(node.data.responseFields);
+ const fields=parsedFields.success?parsedFields.data:[];
+ function responseMode(mode:string){
+   if(mode==='selected'){patch({responseMode:mode,responseFields:[]});return}
+   if(fields.length&&!window.confirm('Remover o mapeamento dos campos da resposta?'))return;
+   const data={...node.data};delete data.responseFields;onChange({...data,responseMode:mode});
+ }
  const headers=(node.data.headers??{}) as Record<string,string>;
  const header=(name:string,value:string)=>{const next={...headers};if(value)next[name]=value;else delete next[name];patch({headers:next});};
  return <div><h4>API v2</h4><p>Use um endereço HTTPS autorizado. Configure a autenticação em Credenciais.</p>
@@ -60,8 +69,18 @@ export function HttpQueryEditor({node,editable,client,organizationId,rootAutomat
   {selected&&<p>Destinos permitidos: {selected.allowedOrigins.join(', ')||'configure em Credenciais'}</p>}
   {warning&&<p role="alert">{warning}</p>}
   <label>Endereço HTTPS da consulta<input disabled={!editable} maxLength={2048} value={String(node.data.url??'')} onChange={event=>patch({url:event.target.value})} placeholder="https://api.empresa.com/clientes"/></label>
-  <label>Conteúdo da resposta em caso de sucesso<select disabled={!editable} value={String(node.data.responseMode??'full')} onChange={e=>patch({responseMode:e.target.value})}><option value="full">Status, cabeçalhos e corpo</option><option value="body">Somente o corpo</option></select></label>
-  <label>Guardar resposta na variável<input disabled={!editable} value={String(node.data.target??'')} onChange={event=>patch({target:event.target.value})}/></label>
+  <label>Conteúdo da resposta em caso de sucesso<select disabled={!editable} value={String(node.data.responseMode??'full')} onChange={e=>responseMode(e.target.value)}><option value="full">Status, cabeçalhos e corpo</option><option value="body">Somente o corpo</option><option value="selected">Escolher campos do JSON</option></select></label>
+  {node.data.responseMode==='selected'&&<fieldset className="flow-http-fields" disabled={!editable}>
+   <legend>Campos da resposta</legend>
+   <p>Escolha até 16 valores simples. O Flow guarda apenas os campos escolhidos e o código HTTP. Uma escrita com resposta incompleta ou 202 fica em revisão para evitar repetição.</p>
+   {fields.map(f=><div key={f.path}><code>{f.path}</code> → <strong>{f.target}</strong> <button type="button" aria-label={'Remover '+f.target} onClick={()=>patch({responseFields:fields.filter(other=>other.path!==f.path)})}>Remover</button></div>)}
+   {editable&&fields.length<16&&<ResponseMapper key={key} scalarOnly mappings={fields} editable output={String(node.data.target??'')} add={field=>{
+      const parsed=ResponseFieldsSchema.safeParse([...fields,field]);
+      if(!parsed.success)return parsed.error.issues[0]?.message??'Verifique a variável.';
+      patch({responseFields:parsed.data});return '';
+   }}/>}
+  </fieldset>}
+  <label>{node.data.responseMode==='selected'?'Guardar código HTTP na variável':'Guardar resposta na variável'}<input disabled={!editable} value={String(node.data.target??'')} onChange={event=>patch({target:event.target.value})}/></label>
   <h4>Parâmetros de consulta</h4>{parameters.map(([name,value],index)=><div key={index}><label>Nome do parâmetro {index+1}<input disabled={!editable} maxLength={64} value={name} onChange={event=>{const next=event.target.value;if(parameters.some(([other],i)=>i!==index&&other===next)){setLocalError('Use nomes diferentes para os parâmetros.');return;}setLocalError('');replaceParameters(parameters.map((entry,i)=>i===index?[next,entry[1]]:entry));}}/></label><label>Valor do parâmetro {index+1}<input disabled={!editable} maxLength={2048} value={String(value??'')} onChange={event=>replaceParameters(parameters.map((entry,i)=>i===index?[entry[0],event.target.value]:entry))}/></label><button type="button" disabled={!editable} onClick={()=>replaceParameters(parameters.filter((_entry,i)=>i!==index))}>Remover parâmetro {index+1}</button></div>)}
   <button type="button" disabled={!editable||loading||parameters.length>=20} onClick={()=>{let index=1;while(parameters.some(([name])=>name==='parametro'+index))index++;replaceParameters([...parameters,['parametro'+index,'']]);}}>Adicionar parâmetro de consulta</button>
   <label>Tempo limite da consulta (ms)<input disabled={!editable} type="number" min={100} max={30000} value={String(node.data.timeoutMs??'')} onChange={event=>patch({timeoutMs:Number(event.target.value)})}/></label>

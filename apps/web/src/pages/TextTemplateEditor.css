@@ -1,0 +1,33 @@
+.text-template-editor,
+.text-template-editor fieldset,
+.text-template-editor label {
+  display: grid;
+  min-width: 0;
+  gap: .5rem;
+}
+.text-template-editor fieldset,
+.template-preview {
+  border: 1px solid var(--border, #d6e1ef);
+  border-radius: .75rem;
+  margin: .5rem 0;
+  padding: .85rem;
+}
+.text-template-editor .template-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.template-preview {
+  overflow-wrap: anywhere;
+}
+.template-preview p {
+  white-space: pre-wrap;
+}
+.template-preview > div {
+  text-align: center;
+  padding: .5rem;
+  border-top: 1px solid var(--border, #d6e1ef);
+}
+.template-preview small {
+  display: block;
+}

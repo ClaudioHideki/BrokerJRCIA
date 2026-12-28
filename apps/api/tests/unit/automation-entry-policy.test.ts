@@ -9,7 +9,7 @@ const ids={org:'11111111-1111-4111-8111-111111111111',flow:'22222222-2222-4222-8
 const config={entryConfigVersion:1,trigger:'MESSAGE_RECEIVED',reentry:'ONCE_PER_CONVERSATION',keywords:{mode:'CONTAINS',terms:['orçamento'],quantifier:'ANY',ignoreCase:true,ignoreAccents:true}};
 const graph=(data:Record<string,unknown>)=>({nodes:[{id:'start',type:'start',label:'Início',position:{x:0,y:0},data},{id:'end',type:'end',label:'Fim',position:{x:0,y:0},data:{}}],edges:[{id:'next',source:'start',target:'end',port:'next'}]});
 afterEach(()=>vi.restoreAllMocks());
-function fixture(data:Record<string,unknown>=config,prior=false){
+function fixture(data:Record<string,unknown>=config,prior=false,inputMedia?:Record<string,unknown>,centralTranscript?:string){
  vi.spyOn(attendance,'lockAttendanceChannelRead').mockResolvedValue(undefined);
  vi.spyOn(authority,'runtimeAuthorityAllows').mockResolvedValue(true);
  const binding={id:ids.flow,automationId:ids.flow,version:7,status:'ACTIVE'};
@@ -24,8 +24,27 @@ function fixture(data:Record<string,unknown>=config,prior=false){
   if(sql.startsWith('update automation_events'))return{rows:[],rowCount:1};
   throw Error(sql);
  });
- return {inserts,run:(text:string,conversationId:string|null=ids.conversation)=>createPostgresAutomationRepository().routeEvent({query} as unknown as TenantTransaction,{org:ids.org,eventId:ids.event,executionId:ids.execution,correlationId:ids.event,channelId:ids.channel,conversationId,eventKey:'fixture',input:{text,eventType:'MESSAGE'}})};
+ return {inserts,run:(text:string,conversationId:string|null=ids.conversation)=>createPostgresAutomationRepository().routeEvent({query} as unknown as TenantTransaction,{org:ids.org,eventId:ids.event,executionId:ids.execution,correlationId:ids.event,channelId:ids.channel,conversationId,eventKey:'fixture',input:{text,eventType:'MESSAGE',...(inputMedia?{inputMedia}:{})},...(centralTranscript?{centralTranscript}:{})})};
 }
+const audio={source:'CANONICAL_MESSAGE',messageId:ids.event,mediaId:ids.flow,kind:'audio',fileName:'recording.ogg'};
+const audioConfig={entryConfigVersion:1,trigger:'MESSAGE_RECEIVED',reentry:'ONCE_PER_CONVERSATION',audioInputVersion:1,audioReplyMode:'MATCH'};
+it.each([true,false])('retains canonical transcription only for an opted in published entry (%s)',async(enabled)=>{
+ const ref={source:'CENTRAL_ATTACHMENT_REFERENCE',referenceId:ids.event,kind:'audio',fileName:'audio'};
+ const f=fixture({...audioConfig,...(enabled?{audioTranscription:'JRC_READY'}:{})},false,ref,'Uma visita');
+ await f.run('');
+ expect(JSON.parse(String(f.inserts[0]![9])).text).toBe(enabled?'Uma visita':'');
+});
+it('admits a canonical audio as first input only on opt-in',async()=>{
+ const f=fixture(audioConfig,false,audio);
+ expect(await f.run('')).toMatchObject({execution:{id:ids.execution},resumed:false});
+ expect(f.inserts).toHaveLength(1);
+});
+it.each([[{},audio,false],[audioConfig,audio,true],[audioConfig,{...audio,kind:'image'},false],
+ [audioConfig,{source:'SIMULATION_FIXTURE',kind:'audio',fileName:'a'},false]] as const)('never bypasses media policy or prior execution',async(data,media,prior)=>{
+ const f=fixture(data,prior,media);
+ expect(await f.run('')).toBeNull();
+ expect(f.inserts).toHaveLength(0);
+});
 describe('versioned canonical entry policy',()=>{
  it('refuses events the canonical router does not implement instead of publishing an inert trigger',()=>{
   expect(getNodeDefinition('start',1)!.schema.safeParse({...config,trigger:'CONTACT_CREATED'}).success).toBe(false);

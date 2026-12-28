@@ -1,3 +1,4 @@
+import {FlowAuthorChangeSchema,type FlowAuthors} from '../../modules/automations/flow-authors.js';
 import { AttendanceError } from '../../modules/attendance/types.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -16,6 +17,7 @@ import { IdempotencyConflictError } from '../../modules/instances/idempotency.js
 import {BoxRoutingConfigSchema} from '@jrc/contracts';
 
 export interface AutomationRouteOptions extends AuthenticationOptions {
+  authors?:FlowAuthors;
   service:AutomationService;executions:ReturnType<typeof createExecutionService>;migration?:LegacyFlowMigrationService;
   resolveCurrentRole(userId:string,organizationId:string):Promise<Role|null>;
 }
@@ -33,6 +35,30 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     if(!role||(write&&!['OWNER','ADMIN'].includes(role)))return problem(reply,request,403,'FORBIDDEN');};
   const read=[auth,guard(false)],write=[auth,guard(true)],api=app.withTypeProvider<ZodTypeProvider>();
   const org=(request:FastifyRequest)=>request.authentication!.organizationId;
+  const requests=new WeakMap<FastifyRequest,AutomationService>();
+  const author=(required:'EDIT'|'PUBLISH')=>[auth,async(request:FastifyRequest,reply:FastifyReply)=>{
+    const who=request.authentication;
+    if(who?.kind!=='JWT')return problem(reply,request,403,'FORBIDDEN');
+    const role=await options.resolveCurrentRole(who.actorId,who.organizationId);
+    if(role==='OWNER'||role==='ADMIN'){requests.set(request,options.service);return}
+    if(role==='OPERATOR'&&options.authors){
+      const permission=await options.authors.get(who.organizationId,who.actorId);
+      if(permission==='PUBLISH'||(required==='EDIT'&&permission==='EDIT')){
+        requests.set(request,options.authors.scoped(who.organizationId,who.actorId,required));
+        return;
+      }
+    }
+    return problem(reply,request,403,'FORBIDDEN');
+  }];
+  const editing=author('EDIT'),publishing=author('PUBLISH');
+  const authoring=(req:FastifyRequest)=>{const service=requests.get(req);if(!service)throw new AutomationError('FORBIDDEN',403);return service};
+  if(options.authors){
+    const authors=options.authors;
+    api.get('/v1/automations/authors',{preHandler:write,schema:{querystring:empty}},
+      req=>authors.list(org(req),req.authentication!.actorId!));
+    api.put('/v1/automations/authors',{preHandler:write,schema:{querystring:empty,body:FlowAuthorChangeSchema}},
+      req=>authors.set(org(req),req.authentication!.actorId!,req.body));
+  }
   const catalogQuery=z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()});
   const catalogInput=(query:z.infer<typeof catalogQuery>)=>({...(query.pageSize===undefined?{}:{pageSize:query.pageSize}),...(query.cursor===undefined?{}:{cursor:query.cursor})});
   const resourceParams=params.extend({channelId:z.uuid()}),mediaParams=resourceParams.extend({mediaId:z.uuid()});
@@ -55,7 +81,15 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     await guard(true)(request,reply);if(reply.sent)return reply;
     return reply.code(201).send(uploaded);
   });
-  api.get('/v1/automations/status',{preHandler:read,schema:{querystring:empty}},async request=>options.service.status(org(request),(await options.resolveCurrentRole(request.authentication!.actorId!,org(request)))??'VIEWER'));
+  api.get('/v1/automations/status',{preHandler:read,schema:{querystring:empty}},async request=>{
+    const user=request.authentication!.actorId!,tenant=org(request);
+    const role=await options.resolveCurrentRole(user,tenant);
+    if(!role)throw new AutomationError('FORBIDDEN',403);
+    if(role!=='OPERATOR'||!options.authors)return options.service.status(tenant,role);
+    const grant=await options.authors.get(tenant,user);
+    const status=await options.service.status(tenant,role,grant);
+    return {...status,authorPermission:grant,canEdit:status.canEdit&&grant!=='READ',canSimulate:status.canSimulate&&grant!=='READ',canPublish:status.canPublish&&grant==='PUBLISH'};
+  });
   api.get('/v1/automation-nodes',{preHandler:read,schema:{querystring:empty}},()=>({schemaVersion:1,data:AUTOMATION_NODE_CATALOG_V1}));
   api.get('/v1/automations',{preHandler:read,schema:{querystring:z.strictObject({q:z.string().trim().max(120).optional(),status:z.enum(['DRAFT','PUBLISHED','ARCHIVED']).optional(),pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().min(1).max(256).optional()})}},request=>options.service.list(org(request),{
     ...(request.query.q?{q:request.query.q}:{}),...(request.query.status?{status:request.query.status}:{}),
@@ -72,7 +106,7 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   api.post('/v1/automations/ligo/import',{preHandler:write,bodyLimit:2000000,schema:{querystring:empty,body:z.strictObject({
     items:z.array(draft.extend({ligo:LigoOriginSchema})).min(1).max(100)
   })}},r=>options.service.importLigo(org(r),r.body.items));
-  api.post('/v1/automations',{preHandler:write,schema:{headers:IdempotencyHeadersSchema,querystring:empty,body:draft.extend({ligo:LigoOriginSchema.optional()})}},async(request,reply)=>reply.code(201).send(await options.service.create(org(request),request.body,request.headers['idempotency-key'])));
+  api.post('/v1/automations',{preHandler:editing,schema:{headers:IdempotencyHeadersSchema,querystring:empty,body:draft.extend({ligo:LigoOriginSchema.optional()})}},async(request,reply)=>reply.code(201).send(await authoring(request).create(org(request),request.body,request.headers['idempotency-key'])));
   api.get('/v1/automations/:id',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.get(org(request),request.params.id));
   api.get('/v1/automations/:id/ai-credentials',{preHandler:read,schema:{params,querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()})}},request=>options.service.aiCredentialCatalog(org(request),request.params.id,{
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
@@ -83,11 +117,11 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   api.get('/v1/automations/:id/subflow-catalog',{preHandler:read,schema:{params,querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()})}},request=>options.service.subflowCatalog(org(request),request.params.id,{
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
   }));
-  api.put('/v1/automations/:id',{preHandler:write,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},request=>options.service.save(org(request),request.params.id,request.body));
+  api.put('/v1/automations/:id',{preHandler:editing,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},request=>authoring(request).save(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/validate',{preHandler:read,schema:{params,querystring:empty,body:empty}},request=>options.service.validate(org(request),request.params.id));
   api.post('/v1/automations/:id/grouped-preview',{preHandler:read,bodyLimit:65536,schema:{params,querystring:empty,body:GroupedInputSchema}},request=>options.service.previewGrouped(org(request),request.params.id,request.body));
-  api.post('/v1/automations/:id/simulate',{preHandler:write,schema:{params,querystring:empty,body:SimulationInputSchema}},request=>options.service.simulate(org(request),request.params.id,request.body));
-  api.post('/v1/automations/:id/publish',{preHandler:write,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>options.service.publish(org(request),request.params.id,request.body.revision));
+  api.post('/v1/automations/:id/simulate',{preHandler:editing,schema:{params,querystring:empty,body:SimulationInputSchema}},request=>authoring(request).simulate(org(request),request.params.id,request.body));
+  api.post('/v1/automations/:id/publish',{preHandler:publishing,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>authoring(request).publish(org(request),request.params.id,request.body.revision));
   api.post('/v1/automations/:id/archive',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({archived:z.boolean()})}},request=>options.service.setArchived(org(request),request.params.id,request.body.archived,request.authentication!.actorId!));
   api.get('/v1/automations/:id/versions',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.versions(org(request),request.params.id));
   api.get('/v1/automations/:id/bindings',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.bindings(org(request),request.params.id));

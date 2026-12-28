@@ -165,7 +165,7 @@ export function createAutomationService(options:AutomationServiceOptions){
     uploadMedia:(org:string,id:string,channel:string,input:Parameters<typeof resources.uploadMedia>[3])=>resources.uploadMedia(org,id,channel,input),
     mediaCatalog:(org:string,id:string,channel:string)=>resources.mediaCatalog(org,id,channel),
     revokeMedia:(org:string,id:string,channel:string,assetId:string,revision:number)=>resources.revokeMedia(org,id,channel,assetId,revision),
-    status:async(org:string,role='OWNER')=>{const access=await options.transact(org,tx=>readAutomationAccess(tx,org));let ready=true;if(enabled&&options.runtimeReady)try{ready=await options.runtimeReady(org);}catch{ready=false;}return automationAvailability(access,enabled,role,ready);},
+    status:async(org:string,role='OWNER',authorPermission?:'EDIT'|'PUBLISH'|'READ')=>{const access=await options.transact(org,tx=>readAutomationAccess(tx,org));let ready=true;if(enabled&&options.runtimeReady)try{ready=await options.runtimeReady(org);}catch{ready=false;}return automationAvailability(access,enabled,role,ready,authorPermission);},
     aiCredentialCatalog:(org:string,id:string,input:{pageSize?:number;cursor?:string}={})=>options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const root=await getDefinition(tx,org,id);if(root.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);return readAiCredentialCatalog(tx,org,id,input);}),
     httpCredentialCatalog:(org:string,id:string,input:{pageSize?:number;cursor?:string}={})=>options.transact(org,async tx=>{
       await requireAutomationDraftAccess(tx,org);const root=await getDefinition(tx,org,id);if(root.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);return readHttpCredentialCatalog(tx,org,id,input);
@@ -324,21 +324,22 @@ export function createAutomationService(options:AutomationServiceOptions){
 }
 
 export type AutomationService=ReturnType<typeof createAutomationService>;
-export interface RouteAutomationEvent {channelId:string;conversationId?:string|null;eventKey:string;text:string;payload?:Record<string,unknown>;mediaMessageId?:string;centralMedia?:{type:'MEDIA';referenceId:string}}
+export interface RouteAutomationEvent {channelId:string;conversationId?:string|null;eventKey:string;text:string;payload?:Record<string,unknown>;mediaMessageId?:string;centralMedia?:{type:'MEDIA';referenceId:string};centralTranscript?:string}
 export function createEventRouter(options:AutomationServiceOptions){
   const repository=options.repository??createPostgresAutomationRepository();
   // Durable ingress already owns the channel lock. Reuse its transaction instead
   // of opening another connection which would wait on the caller's own lock.
   const routeWithinTransaction=async(tx:TenantTransaction,org:string,event:RouteAutomationEvent)=>{
     if(options.enabled===false)return {duplicate:false,execution:null};
-    const {inputMedia:_untrustedMedia,centralMediaReferenceId:_untrustedReference,...publicPayload}=event.payload??{};
+    const {inputMedia:_untrustedMedia,centralMediaReferenceId:_untrustedReference,centralTranscript:_untrustedTranscript,...publicPayload}=event.payload??{};
     if(event.centralMedia&&event.mediaMessageId)throw new AutomationError('AUTOMATION_INPUT_MEDIA_NOT_FOUND',404);
     const media=event.centralMedia?await readCanonicalCentralInputMedia(tx,org,event.channelId,event.conversationId??null,event.centralMedia):
       event.mediaMessageId===undefined?undefined:await readCanonicalInputMedia(tx,org,event.channelId,event.conversationId??null,event.mediaMessageId);
     const input={...publicPayload,text:media?'':event.text,eventType:'MESSAGE',...(media?{inputMedia:media,
       ...(event.centralMedia?{centralMediaReferenceId:event.centralMedia.referenceId}:{messageId:event.mediaMessageId})}:{})};
     const eventId=randomUUID();const inserted=await repository.insertEvent(tx,{org,id:eventId,eventKey:event.eventKey,type:'MESSAGE',payload:input});if(!inserted)return {duplicate:true,execution:null};
-    const routed=await repository.routeEvent(tx,{org,eventId,executionId:randomUUID(),correlationId:randomUUID(),channelId:event.channelId,conversationId:event.conversationId??null,eventKey:event.eventKey,input});
+    const routed=await repository.routeEvent(tx,{org,eventId,executionId:randomUUID(),correlationId:randomUUID(),channelId:event.channelId,conversationId:event.conversationId??null,eventKey:event.eventKey,input,
+      ...(media?.source==='CENTRAL_ATTACHMENT_REFERENCE'&&media.kind==='audio'&&event.centralTranscript?{centralTranscript:event.centralTranscript}:{})});
     return routed?{duplicate:false,execution:execution(routed.execution),resumed:routed.resumed}:{duplicate:false,execution:null};
   };
   return {settleResolved:(org:string)=>options.enabled===false?Promise.resolve(0):options.transact(org,tx=>settleResolvedPhysicalCycles(tx,org)),routeWithinTransaction,route:(org:string,event:RouteAutomationEvent)=>options.enabled===false?Promise.resolve({duplicate:false,execution:null}):options.transact(org,tx=>routeWithinTransaction(tx,org,event))};

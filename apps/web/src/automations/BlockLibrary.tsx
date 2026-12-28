@@ -1,6 +1,6 @@
 import {useRef, useState} from 'react';
 import {BlockGuide} from './BlockGuide.js';
-import {voiceBlocks,matchesBlock,normalizeBlockSearch,type LibraryBlock} from './block-library.js';
+import {basicBlocks,voiceBlocks,matchesBlock,normalizeBlockSearch,type LibraryBlock} from './block-library.js';
 import './block-library.css';
 
 const paths:Record<string,string>={
@@ -42,15 +42,24 @@ function icon(row:LibraryBlock) {
 }
 const colors:Record<string,string>={'TEXTO E MENU':'green','MÍDIA E ANEXO':'orange','INTELIGÊNCIA ARTIFICIAL':'teal','PROGRAMAÇÃO':'purple','ORGANIZAÇÃO':'slate','CANAIS':'blue','MAIS BLOCOS JRC':'blue'};
 const groupName=(value:string)=>value==='TEXTO E MENU'?'Texto e menu':value;
+const shortcutName:Record<string,string>={
+ 'JRC-004':'Pergunta','JRC-007':'Esperar','JRC-021':'Atendente','JRC-031':'Direcionar',
+ 'JRC-034':'Condição','native-media':'Mídia','native-schedule':'Horário',
+ 'JRC-085':'Variável','JRC-088':'Horário','JRC-090':'Desligar','JRC-112':'Captura TTS','JRC-129':'Fila'
+};
 export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
   rows:LibraryBlock[];editable:boolean;hasStart:boolean;atLimit:boolean;
   insert:(row:LibraryBlock)=>void;close?:(()=>void)|undefined;
 }) {
   const [guide,setGuide]=useState<{row:LibraryBlock;host?:ShadowRoot}|null>(null);
   const [voice,showVoice]=useState(false);
+  const [advanced,showAdvanced]=useState(false);
+  function resetView(next:boolean){
+    showAdvanced(next);setQuery('');showCategories([]);
+    const shelf=input.current?.closest('aside');if(shelf)shelf.scrollTop=0;
+  }
   function selectMode(next:boolean) {
-    showVoice(next);setQuery('');setOnly(false);showCategories([]);
-    input.current?.closest('aside')?.scrollTo?.(0,0);
+    showVoice(next);setOnly(false);resetView(false);
   }
   const [query,setQuery]=useState(''),[only,setOnly]=useState(false);
   const [opened,showCategories]=useState<string[]>([]);
@@ -59,25 +68,28 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
   const term=normalizeBlockSearch(query);
   const enabled=(b:LibraryBlock)=>Boolean(b.type)&&!(b.type==='start'&&hasStart);
   const all=voice?voiceBlocks:rows;
-  const results=all.filter(row=>(!only||(enabled(row)&&!row.draft))&&matchesBlock(row,term));
+  const results=all.filter(row=>(!only||(enabled(row)&&!row.draft&&!row.preview))&&matchesBlock(row,term));
+  const shortcuts=term||advanced?[]:basicBlocks(results,voice);
   const categories=Array.from(new Set(results.map(row=>row.category)));
   const collapsed=categories.every(c=>!opened.includes(c));
   function place(row:LibraryBlock){
     if(editable&&!atLimit&&enabled(row)){setQuery('');insert(row)}
   }
-  function pill(row:LibraryBlock){
+  function pill(row:LibraryBlock,quick=false){
     const disabled=!editable||atLimit||!enabled(row);
-    const reason=row.type==='start'&&hasStart?'O bot já tem um início.':row.hint;
-
-    return <div className="jrc-entry" key={row.id}><button type="button" data-tone={colors[row.category]??'rose'} className="jrc-block"
-      data-block-id={row.id} data-node-type={row.type} aria-description={reason} title={reason} disabled={disabled}
+    const reason=[!editable?'Somente leitura.':atLimit?'Limite de 150 blocos.':row.type==='start'&&hasStart?'O bot já tem um início.':'',
+      groupName(row.category),row.name,row.hint].filter(Boolean).join(' · ');
+    const action=<button type="button" key={row.id} data-tone={colors[row.category]??'rose'} className={quick?'jrc-shortcut':'jrc-block'}
+      data-shortcut={quick?row.id:undefined} data-block-id={quick?undefined:row.id} data-node-type={row.type} aria-description={reason} title={reason} disabled={disabled}
       draggable={!disabled} onDragStart={e=>{
         if(disabled){e.preventDefault();return}
         e.dataTransfer.setData('application/x-jrc-block',row.id);
       }} onClick={()=>place(row)}>
-      <Icon kind={icon(row)}/><span>{row.name}</span>
-      {row.draft?<em className="draft-flag" aria-hidden="true">Rascunho</em>:row.preview?<em aria-hidden="true">Prévia</em>:!row.type?<em aria-hidden="true">Consulta</em>:null}
-    </button>
+      <Icon kind={icon(row)}/><span>{quick?shortcutName[row.id]??row.name:row.name}</span>
+      {!quick&&(row.draft?<em className="draft-flag" aria-hidden="true">Rascunho</em>:row.preview?<em aria-hidden="true">Prévia</em>:!row.type?<em aria-hidden="true">Consulta</em>:null)}
+    </button>;
+    if(quick)return action;
+    return <div className="jrc-entry" key={row.id}>{action}
       <button type="button" className="jrc-manual" aria-label={'Manual de '+row.name}
         title={'Manual do Flow JRC · '+row.name} onClick={event=>{
           const root=event.currentTarget.getRootNode();
@@ -90,18 +102,22 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
     <div className="jrc-library-head">
       <button type="button" className="jrc-library-title" aria-label={close?'Fechar biblioteca':'Blocos'} aria-expanded={open}
         onClick={close??(()=>setOpen(!open))}>
-        <Icon kind="library"/><span><b>Blocos</b>{open&&'Adicione blocos ao fluxo'}</span><Icon kind="down"/>
+        <Icon kind="library"/><span><b>Blocos</b></span><Icon kind="down"/>
       </button>
       {open&&<>
         <div className="jrc-kind">
           <button type="button" aria-pressed={!voice} onClick={()=>selectMode(false)}>Chatbot</button>
           <button type="button" aria-pressed={voice} onClick={()=>selectMode(true)}>URA</button>
           {!term&&<button type="button" className="jrc-fold" onClick={()=>{
-            showCategories(collapsed?categories:[]);const shelf=input.current?.closest('aside');if(shelf)shelf.scrollTop=0;
+            showAdvanced(true);showCategories(collapsed?categories:[]);const shelf=input.current?.closest('aside');if(shelf)shelf.scrollTop=0;
           }}>{collapsed?'Abrir categorias':'Recolher categorias'}</button>}
         </div>
+        <div className="jrc-library-mode" role="group" aria-label="Modo da biblioteca">
+          <button type="button" aria-pressed={!advanced} onClick={()=>resetView(false)}>Essencial</button>
+          <button type="button" aria-pressed={advanced} onClick={()=>resetView(true)}>Avançado</button>
+        </div>
         <div className="jrc-block-search"><Icon kind="search"/>
-          <input type="search" ref={input} placeholder="Procurar" aria-label="Buscar bloco" value={query} maxLength={120}
+          <input type="search" ref={input} placeholder={voice?'Buscar em toda a URA':'Buscar em todo o chatbot'} aria-label="Buscar bloco" value={query} maxLength={120}
             onChange={e=>{setQuery(e.target.value);const shelf=e.target.closest('aside');if(shelf)shelf.scrollTop=0}}
             onKeyDown={e=>{
               if(e.key==='Escape'&&query){e.stopPropagation();e.preventDefault();setQuery('')}
@@ -110,25 +126,28 @@ export function BlockLibrary({rows,editable,hasStart,atLimit,insert,close}:{
           {query&&<button type="button" aria-label="Limpar busca de blocos" onClick={()=>{setQuery('');input.current?.focus()}}>×</button>}
         </div>
         <div className="jrc-library-filter">
-          {voice?<span>Voz · sem telefonia</span>:<label title="Ocultar os blocos apenas para rascunho"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
+          {voice?<span>Rascunho · sem telefonia</span>:<label title="Ocultar prévias, rascunhos e funções indisponíveis"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/>Só disponíveis</label>}
           <span aria-live="polite">{!editable?'Leitura':atLimit?'Limite de 150':term?results.length===1?'1 resultado':results.length+' resultados':''}</span>
         </div>
       </>}
     </div>
     {open&&<div className="jrc-block-list" key={term+'-'+String(only)}>
       {!results.length&&<span className="jrc-library-empty">Nenhum bloco encontrado</span>}
-      {term?results.map(pill):categories.map(category=>{
+      {shortcuts.length>0&&<div className="jrc-essentials" role="group" aria-label="Atalhos essenciais">
+        {shortcuts.map(row=>pill(row,true))}
+      </div>}
+      {term?results.map(row=>pill(row)):categories.map(category=>{
         const closed=!opened.includes(category);
         return <div className="jrc-block-group" key={category}>
           <button type="button" className="jrc-group-heading" aria-expanded={!closed}
             onClick={e=>{
               const heading=e.currentTarget;
-              showCategories(closed?[category]:opened.filter(name=>name!==category));
+              showAdvanced(true);showCategories(closed?[category]:opened.filter(name=>name!==category));
               if(closed)requestAnimationFrame(()=>heading.scrollIntoView?.({block:'nearest'}));
             }}>
             {groupName(category)}<Icon kind="down"/>
           </button>
-          {!closed&&results.filter(row=>row.category===category).map(pill)}
+          {!closed&&results.filter(row=>row.category===category).map(row=>pill(row))}
         </div>
       })}
     </div>}

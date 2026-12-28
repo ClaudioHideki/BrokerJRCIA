@@ -10,6 +10,8 @@ import {
 } from '../../src/http/openapi.js';
 
 const EXPECTED_OPERATIONS = [
+  'GET /v1/automations/authors',
+  'PUT /v1/automations/authors',
   'GET /v1/automations/ligo/history',
   'POST /v1/automations/ligo/import',
   'GET /v1/guided-setups/availability',

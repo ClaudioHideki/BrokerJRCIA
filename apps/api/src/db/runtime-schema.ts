@@ -18,7 +18,7 @@ import {centralMediaRuntimeSql} from './central-media-runtime-schema.js';
 import {guidedSetupRuntimeSql} from './guided-setup-runtime-schema.js';
 import {boxRoutingRuntimeSql} from './box-routing-runtime-schema.js';
 import {historySyncRuntimeSql} from './history-sync-runtime-schema.js';
-export const RUNTIME_SCHEMA_BASELINE = '0104_login_organization_share';
+export const RUNTIME_SCHEMA_BASELINE = '0105_flow_authors';
 
 type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean | null }> }>;
 
@@ -27,6 +27,7 @@ type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean 
 const requiredObjectsSql = `SELECT
   NOT EXISTS (
     SELECT 1 FROM (VALUES
+      ('flow_author_grants','flow_author_tenant','policy','flow_author_grants_pkey',false),
       ('meta_inboxes','meta_inboxes_tenant','connection_id','meta_inboxes_name',false),
       ('meta_flow_waits','meta_flow_tenant','receipt_hash','meta_flow_pending',true)
     ) AS v(tbl,policy_name,writable,index_name,can_delete)

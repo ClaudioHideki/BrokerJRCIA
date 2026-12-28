@@ -27,6 +27,7 @@ export interface TemplateMessageContent {
 
 export interface MediaMessageContent {
   type: "MEDIA";
+  voice?: true;
   mediaId: string;
   kind: "image" | "audio" | "video" | "document" | "sticker";
   fileName: string;

@@ -27,6 +27,7 @@ import { createLocalAttendanceCatalog } from './modules/attendance/local-catalog
 import { createLocalAttendanceDirectoryService } from './modules/attendance/local-directory-service.js';
 import { createAttendanceResumeService } from './modules/attendance/resume-service.js';
 import { registerObservabilityRoutes, type ObservabilityRouteOptions } from './http/routes/observability.js';
+import { createFlowAuthors } from './modules/automations/flow-authors.js';
 import { createAutomationService, createEventRouter, createExecutionService } from './modules/automations/service.js';
 import { createAutomationRuntimeReadiness } from './modules/automations/availability.js';
 import { createPostgresAutomationRepository } from './modules/automations/repository.js';
@@ -699,11 +700,13 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
     const automationRuntimeReady=createAutomationRuntimeReadiness({transact:automationOptions.transact,schemaCurrent:schemaObjectsReady,probeRedis:async()=>redisClient.isReady&&(await redisClient.ping())==='PONG'});
     attendanceResume={jwtSecret:config.jwtSecret,authenticateApiKey:apiKeys.authenticateApiKey,resolveCurrentRole:createMessagingMembershipResolver(pools.authPool),service:createAttendanceResumeService(automationOptions)};
     attendanceLocal={jwtSecret:config.jwtSecret,authenticateApiKey:apiKeys.authenticateApiKey,resolveCurrentRole:createMessagingMembershipResolver(pools.authPool),service:createLocalAttendanceCatalog(automationOptions),directory:createLocalAttendanceDirectoryService(automationOptions)};
+    const authoringOptions={...automationOptions,runtimeReady:automationRuntimeReady,handoffReadiness:createHandoffReadiness({transact:automationOptions.transact,...(integrationRuntime.chatwoot?{catalog:integrationRuntime.chatwoot.attendanceCatalog,validateTarget:integrationRuntime.chatwoot.validateHumanDestination}:{})})};
     automations={
       jwtSecret:config.jwtSecret,
       authenticateApiKey:apiKeys.authenticateApiKey,
       resolveCurrentRole:createMessagingMembershipResolver(pools.authPool),
-      service:createAutomationService({...automationOptions,runtimeReady:automationRuntimeReady,handoffReadiness:createHandoffReadiness({transact:automationOptions.transact,...(integrationRuntime.chatwoot?{catalog:integrationRuntime.chatwoot.attendanceCatalog,validateTarget:integrationRuntime.chatwoot.validateHumanDestination}:{})})}),
+      service:createAutomationService(authoringOptions),
+      authors:createFlowAuthors(authoringOptions),
       executions:createExecutionService(automationOptions),
       migration:createLegacyFlowMigrationService({...automationOptions,runtimeReady:automationRuntimeReady}),
     };

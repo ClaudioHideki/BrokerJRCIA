@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {DataVariableKeySchema} from './automation-data-v2.js';
+import {DataFieldPathSchema,DataVariableKeySchema} from './automation-data-v2.js';
 
 export const HTTP_QUERY_MAX_RESPONSE_BYTES=32768;
 const byteLength=(value:string)=>new TextEncoder().encode(value).byteLength;
@@ -12,8 +12,17 @@ function target(value:string,originOnly:boolean):boolean{
 }
 export const HttpAllowedOriginSchema=z.string().max(2048).refine(value=>target(value,true),'Informe apenas o origin HTTPS permitido, por exemplo https://api.empresa.com.');
 export const HttpCredentialPolicySchema=z.strictObject({allowedOrigins:z.array(HttpAllowedOriginSchema).min(1).max(20).refine(values=>new Set(values).size===values.length,'Os destinos devem ser únicos.')});
+const reserved=/authorization|cookie|token|password|senha|secret|api.?key|private.?key|credential|credencial/i;
+const fieldName=DataVariableKeySchema.refine(v=>!reserved.test(v)&&!/^(?:message|contact|destino|preferenciaResposta)(?:\.|$)/i.test(v),'Escolha uma variável sem função reservada.');
+export const ResponseFieldsSchema=z.array(z.strictObject({
+ path:DataFieldPathSchema.refine(v=>!reserved.test(v),'Escolha um campo sem dados de acesso.'),
+ target:fieldName,
+})).min(1).max(16).refine(fields=>new Set(fields.map(f=>f.path)).size===fields.length&&
+ new Set(fields.map(f=>f.target)).size===fields.length,'Cada campo e variável deve aparecer uma única vez.');
+export type ResponseField=z.infer<typeof ResponseFieldsSchema>[number];
 const getQuery=z.strictObject({
- responseMode:z.enum(['full','body']).optional(),
+ responseMode:z.enum(['full','body','selected']).optional(),
+ responseFields:ResponseFieldsSchema.optional(),
  httpConfigVersion:z.literal(1),method:z.literal('GET'),
  url:z.string().max(2048).refine(value=>target(value,false),'Use uma URL HTTPS fixa, sem credenciais, query, fragmento ou template.'),
  credentialId:z.uuid(),credentialRevision:z.number().int().positive(),
@@ -45,7 +54,10 @@ const writeQuery=getQuery.extend({
 }).refine(v=>v.requestProfile==='FORWARD_CONTACT'?!!v.forwardService===!!v.contextVariable:
  v.forwardService===undefined&&v.contextVariable===undefined,{path:['bodyJson'],message:'Verifique o modelo de encaminhamento.'})
  .refine(v=>!v.requestProfile||v.method==='POST',{path:['method'],message:'O perfil de consulta exige POST.'});
-export const HttpQueryNodeConfigSchema=z.discriminatedUnion('httpConfigVersion',[getQuery,writeQuery]);
+export const HttpQueryNodeConfigSchema=z.discriminatedUnion('httpConfigVersion',[getQuery,writeQuery])
+ .refine(v=>v.responseMode==='selected'
+   ?!!v.responseFields&&fieldName.safeParse(v.target).success&&v.responseFields.every(f=>f.target!==v.target)
+   :v.responseFields===undefined,{path:['responseFields'],message:'Selecione de 1 a 16 campos e use uma variável separada para o código HTTP.'});
 export type HttpQueryNodeConfig=z.infer<typeof HttpQueryNodeConfigSchema>;
 export function compatibleHttpQuerySchema(legacy:z.ZodType):z.ZodType{
  return z.unknown().superRefine((value,context)=>{

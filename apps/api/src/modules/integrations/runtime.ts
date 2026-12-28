@@ -28,7 +28,7 @@ import {
   readChatwootAccount,
   readChatwootConnection,
 } from "./chatwoot-service.js";
-import { MediaError, validateMedia, validateQrMedia, EvolutionWorkspaceClient, EvolutionGroupsClient, createEvolutionGroupTextSender, type MetaCloudClient } from "@jrc/providers";
+import { MediaError, validateMedia, validateQrMedia, validateVoiceNote, EvolutionWorkspaceClient, EvolutionGroupsClient, createEvolutionGroupTextSender, type MetaCloudClient } from "@jrc/providers";
 import { randomUUID } from 'node:crypto';
 import { createChatwootHealth } from './chatwoot-health.js';
 import { createChatwootControlService } from './chatwoot-control-service.js';
@@ -357,6 +357,10 @@ export function createIntegrationRuntime(
       }})),
       ...(content.caption ? { caption: content.caption } : {}),
     };
+    if (content.voice) {
+      if (claim.channel.provider !== 'META' || content.kind !== 'audio') throw new MediaError('VOICE_NOTE_TRANSPORT_UNSUPPORTED');
+      validateVoiceNote(file);
+    }
     if (claim.channel.provider === "BAILEYS") {
       (qrMedia20Organizations.has(claim.message.organizationId) ? validateQrMedia : validateMedia)(file);
       if (!qr) throw new MediaError("MEDIA_NOT_CONFIGURED");
@@ -374,6 +378,7 @@ export function createIntegrationRuntime(
         id,
         kind: file.kind,
         fileName: content.fileName,
+        ...(content.voice ? { voice: true } : {}),
         ...(file.caption ? { caption: file.caption } : {}),
       });
   }

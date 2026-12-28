@@ -4,7 +4,8 @@ import {
  scheduleIssue,selectedDays,timeField,validName,weekdays,
 } from './voice-draft-fields.js';
 import './voice-draft.css';
-import type {FlowNode} from '@jrc/contracts';
+import type {FlowGraph,FlowNode} from '@jrc/contracts';
+import {VoiceTrial} from './VoiceTrial.js';
 import {z} from 'zod';
 import {references} from './ligo-palette.js';
 
@@ -164,8 +165,8 @@ function Keys({rows,save,warn}:{rows:KeyRow[];save:(next:KeyRow[])=>void;warn:(m
 }
 
 type Input=HTMLInputElement|HTMLTextAreaElement;
-type Props={node:FlowNode;editable:boolean;onChange:(data:FlowNode['data'])=>void;names:string[];nodes?:readonly FlowNode[]};
-export function VoiceDraftEditor({node,editable,onChange,names,nodes=[]}:Props){
+type Props={node:FlowNode;editable:boolean;onChange:(data:FlowNode['data'])=>void;names:string[];nodes?:readonly FlowNode[];edges?:FlowGraph['edges']};
+export function VoiceDraftEditor({node,editable,onChange,names,nodes=[],edges}:Props){
  const v=read(node.data),id=useId();
  const [warning,warn]=useState('');
  const target=useRef<Input|null>(null);
@@ -202,7 +203,9 @@ export function VoiceDraftEditor({node,editable,onChange,names,nodes=[]}:Props){
   queueMicrotask(()=>{if(input.isConnected)input.setSelectionRange(cursor,cursor)});
  };
  const namesByKey=fields(v.id);
- return <fieldset disabled={!editable} className="flow-config voice-design">
+ return <>
+ {edges&&<VoiceTrial start={node.id} nodes={nodes} edges={edges} read={read}/>}
+ <fieldset disabled={!editable} className="flow-config voice-design">
   <legend>URA · {voiceName(node.data)}</legend>
   <p>Projeto de voz sem telefonia ativa. Use nomes de integração e variáveis. Não cole credenciais.</p>
   {variables.length>0&&<label className="voice-insert">Inserir variável
@@ -262,5 +265,5 @@ export function VoiceDraftEditor({node,editable,onChange,names,nodes=[]}:Props){
   })}
   {Object.keys(v.values).some(k=>!namesByKey.includes(k))&&<p>Os campos de outra versão foram preservados.</p>}
   {menu(v.id)&&<div onFocus={reset}><Keys rows={v.keys} save={keys=>save({keys})} warn={warn}/></div>}
- </fieldset>;
+ </fieldset></>;
 }

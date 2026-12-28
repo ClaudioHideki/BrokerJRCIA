@@ -8,12 +8,16 @@ export const AutomationEntryConfigSchema=z.object({
   resolvedHandoffRecoveryVersion:z.literal(1).optional(),
   nativeCsatAfterResolutionVersion:z.literal(1).optional(),
   menuNavigationVersion:z.literal(1).optional(),
+  audioInputVersion:z.literal(1).optional(),
+  audioReplyMode:z.enum(['MATCH','TEXT','PREFERENCE']).optional(),
+  audioTranscription:z.literal('JRC_READY').optional(),
   keywords:z.strictObject({
     mode:z.enum(['EXACT','CONTAINS','STARTS_WITH','ENDS_WITH']),
     terms:z.array(z.string().trim().min(1).max(200)).min(1).max(50),
     quantifier:z.enum(['ANY','ALL']),ignoreCase:z.boolean(),ignoreAccents:z.boolean(),
   }).optional(),
-}).passthrough();
+}).passthrough().refine(v=>!(v.audioReplyMode||v.audioTranscription)||v.audioInputVersion===1,'Ative a entrada por áudio para escolher a resposta.')
+  .refine(v=>!v.audioInputVersion||!v.keywords,'A entrada por áudio não permite filtrar palavras da primeira mensagem.');
 export type AutomationEntryConfig=z.infer<typeof AutomationEntryConfigSchema>;
 export function compatibleAutomationEntrySchema(legacy:z.ZodType):z.ZodType{
   return z.unknown().superRefine((value,context)=>{

@@ -17,7 +17,7 @@ describe('repository baseline', () => {
       .filter((name) => /manifest.*sha256|sha256.*manifest/iu.test(name))
       .sort();
 
-    expect(migrations.slice(-63)).toEqual([
+    expect(migrations.slice(-64)).toEqual([
       '0043_user_password_reset.sql',
       '0044_attendance_resume_operations.sql',
       '0045_local_attendance_directory.sql',
@@ -81,6 +81,7 @@ describe('repository baseline', () => {
       '0102_meta_inbox_lifecycle.sql',
       '0103_meta_flow_waits.sql',
       '0104_login_organization_share.sql',
+      '0105_flow_authors.sql',
     ]);
     expect(rootManifests).toEqual(['MANIFESTO_ARQUIVOS_SHA256.txt']);
   });

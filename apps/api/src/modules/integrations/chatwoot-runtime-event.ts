@@ -22,9 +22,10 @@ export type CentralRuntimeEcho = CentralRuntimeEventBinding & { remoteConversati
 const sameBinding = (left: CentralRuntimeEventBinding, right: CentralRuntimeEventBinding) =>
   (Object.keys(left) as (keyof CentralRuntimeEventBinding)[]).every(key => left[key] === right[key]);
 const scopedId = z.object({ id: eventId });
-const mediaAttachments=z.array(z.object({id:eventId,message_id:eventId,account_id:eventId,file_type:z.enum(['image','file'])})).min(1).max(10);
+const mediaAttachments=z.array(z.object({id:eventId,message_id:eventId,account_id:eventId,file_type:z.enum(['image','file','audio'])})).min(1).max(10);
 export const CentralMediaInputSchema=z.strictObject({version:z.literal(1),contactId:id,
-  attachments:z.array(z.strictObject({id,kind:z.enum(['image','document'])})).min(1).max(10)});
+  attachments:z.array(z.strictObject({id,kind:z.enum(['image','document','audio'])})).min(1).max(10)})
+  .refine(v=>v.attachments.length===1||v.attachments.every(a=>a.kind!=='audio'));
 const conversation = z.object({
   id: eventId, inbox_id: eventId, account: scopedId.optional(), account_id: eventId.optional(),
   meta: z.unknown().optional(),
@@ -94,12 +95,13 @@ export function decodeChatwootRuntimeEvent(input: {
     if (message.message_type === 'incoming' || message.message_type === 0) {
       const sender = record(message.sender), contactId = eventId.safeParse(sender.id);
       // A Rails AgentBot webhook can omit the sender type at the top level.
-      // Only accept a signed customer text if both nested identities match.
+      // Only accept signed customer text or one audio if both nested identities match.
       // The worker still fetches the original message and verifies its sender.
       const nested = record(record(conv.meta).sender);
       const nestedId = eventId.safeParse(nested.id);
+      const singleAudio=message.attachments?.length===1&&record(message.attachments[0]).file_type==='audio';
       const nestedContact = !Object.hasOwn(sender,'type') && message.content_type==='text' &&
-        !message.attachments?.length && contactId.success && nested.type==='contact' &&
+        (!message.attachments?.length||singleAudio) && contactId.success && nested.type==='contact' &&
         nestedId.success && nestedId.data===contactId.data &&
         conv.contact_inbox?.contact_id===contactId.data && conv.contact_inbox.inbox_id===scope.inboxId;
       if (message.private || (sender.type !== 'contact' && !nestedContact) || !contactId.success ||
@@ -108,8 +110,9 @@ export function decodeChatwootRuntimeEvent(input: {
       if(message.attachments?.length){
         const media=mediaAttachments.safeParse(message.attachments);
         if(!media.success||new Set(media.data.map(a=>a.id)).size!==media.data.length||media.data.some(a=>a.account_id!==scope.accountId||a.message_id!==message.id))return {...base,kind:'IGNORED'};
+        if(media.data.length!==1&&media.data.some(a=>a.file_type==='audio'))return {...base,kind:'IGNORED'};
         return {...base,kind:'CONTACT_MEDIA',mediaInputVersion:1,...identity,contactId:contactId.data,
-          attachments:media.data.map(a=>({id:a.id,kind:a.file_type==='file'?'document':'image'}))};
+          attachments:media.data.map(a=>({id:a.id,kind:a.file_type==='file'?'document':a.file_type}))};
       }
       if(!message.content?.trim())return {...base,kind:'IGNORED'};
       return { ...base, kind: 'CONTACT_TEXT', ...identity, contactId: contactId.data, text: message.content };

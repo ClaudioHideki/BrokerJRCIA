@@ -39,7 +39,8 @@ export function NewAutomationPage(){
   useEffect(()=>{generation.current++;const current=generation.current;setLigo(false);setHistory(null);setName('');setDescription('');setTemplate('BLANK');setFileFailed(false);setPreview(null);setError('');setBusy(false);setAvailability(null);pending.current=false;pendingImport.current=null;pendingCreation.current=null;
     if(session)void client.request<AutomationAvailability>('/v1/automations/status').then(status=>{if(current===generation.current)setAvailability(status);}).catch(reason=>{if(current===generation.current)setError(reason instanceof ApiClientError&&reason.code==='LIGO_REVISION_CONFLICT'?'Esta revisão já tem outro conteúdo. Informe uma nova revisão de origem.':reason instanceof ApiClientError?`${reason.message}${reason.requestId?` Solicitação: ${reason.requestId}`:''}`:'Não foi possível verificar a disponibilidade das automações. Recarregue a página.');});
     return()=>{generation.current++;pendingImport.current=null;pendingCreation.current=null;};},[client,session?.activeOrganization.id,tenantRevision]);
-  const writable=Boolean(session&&['OWNER','ADMIN'].includes(session.activeOrganization.role));
+  const manager=Boolean(session&&['OWNER','ADMIN'].includes(session.activeOrganization.role));
+  const writable=manager||(session?.activeOrganization.role==='OPERATOR'&&(availability?.authorPermission==='EDIT'||availability?.authorPermission==='PUBLISH'));
   const canCreate=writable&&Boolean(availability?.canEdit??availability?.enabled);
   const fail=(reason:unknown)=>setError(reason instanceof ApiClientError&&reason.code==='LIGO_REVISION_CONFLICT'?'Esta revisão já tem outro conteúdo. Informe uma nova revisão de origem.':reason instanceof ApiClientError?`${reason.message}${reason.requestId?` Solicitação: ${reason.requestId}`:''}`:reason instanceof Error?reason.message:'Não foi possível importar o arquivo.');
   async function importFile(file:File){
@@ -100,7 +101,7 @@ export function NewAutomationPage(){
     {error&&<p role="alert" className="flows-alert flows-alert--error">{error}</p>}
     <AutomationAvailabilityNotice status={availability}/>
     {availability===null&&!error&&<p>Verificando disponibilidade das automações…</p>}
-    {!writable?<p>Somente administradores da empresa podem criar automações.</p>:<>
+    {!writable?<p>Solicite acesso para criar automações ao administrador da empresa.</p>:<>
       {ligo?<>
         <button type="button" disabled={busy||!canCreate} onClick={()=>void loadHistory()}>Histórico de importações</button>
         {history&&<details open><summary>Diagramas recentes ({history.length})</summary>
@@ -120,10 +121,10 @@ export function NewAutomationPage(){
       {template==='OIA_BOX'&&<p>Modelo reutilizável com quatro departamentos. Revise textos e expediente, publique e configure times e atendentes em Flow → Caixas vinculadas. Os nomes virão da caixa JRC selecionada; não há destinatários de teste predefinidos.</p>}
       {template==='OIA_VISUAL_HML'&&<p>Português e inglês, quatro departamentos e 26 caminhos. Horários e nomes iniciais são dados de teste: confirme o expediente e selecione os 13 destinos no catálogo da HML antes de publicar. Tentativas: 3; prazo de cada menu: 300 segundos. Paridade integral depende dos exports e configurações originais.</p>}
       </div>}
-      <div className="bot-import"><label>Arquivo JSON<input type="file" accept="application/json,.json" disabled={busy||!canCreate} onChange={event=>{const file=event.target.files?.[0];if(file)void importFile(file);event.target.value='';}}/></label>
+      {manager&&<div className="bot-import"><label>Arquivo JSON<input type="file" accept="application/json,.json" disabled={busy||!canCreate} onChange={event=>{const file=event.target.files?.[0];if(file)void importFile(file);event.target.value='';}}/></label>
         <p>Use um arquivo exportado pelo Flow ou um grafo com <code>nodes</code> e <code>edges</code> de até 2 MB. Revise antes de criar o rascunho. <a href="/exemplo-bot-jrc.json" download>Baixar exemplo JSON</a></p>
         {fileFailed&&<button type="button" onClick={()=>{setFileFailed(false);setError('')}}>Descartar arquivo</button>}
-      </div>
+      </div>}
       {preview&&<ImportReview report={preview.report} graph={preview.graph}/>}
       <form onSubmit={event=>void submit(event)}><label>Nome da automação<input required maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></label>
         <BotDescription value={description} onChange={setDescription} disabled={busy}/>
@@ -131,7 +132,7 @@ export function NewAutomationPage(){
           {preview?<button type="button" disabled={busy} onClick={()=>{pendingImport.current=null;pendingCreation.current=null;setPreview(null);setName('');setDescription('');setError('');}}>Cancelar importação</button>:<Link to={`/automations${setup.suffix}`}>Cancelar</Link>}</div>
       </form>
       </>}
-      {!preview&&<button className="bot-switch" type="button" disabled={busy||!canCreate} onClick={()=>{setError('');setFileFailed(false);setLigo(!ligo);}}>
+      {manager&&!preview&&<button className="bot-switch" type="button" disabled={busy||!canCreate} onClick={()=>{setError('');setFileFailed(false);setLigo(!ligo);}}>
         {ligo?'Voltar à criação':'Revisar mapa da Ligo (R2)'}
       </button>}
     </>}

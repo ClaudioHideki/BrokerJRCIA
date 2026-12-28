@@ -1,3 +1,4 @@
+import {projectHttpResponse} from './http-projection.js';
 import { AutomationHttpError, type AutomationHttpRequest, type AutomationHttpResponse } from '../automation-integrations/safe-http.js';
 import type { CredentialType } from '../automation-integrations/credentials.js';
 import type { OutboxRow } from './repository.js';
@@ -60,6 +61,15 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         url, headers, ...(payload.body === undefined ? {} : { body: typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body) }),
         timeoutMs: Number(payload.timeoutMs ?? 15000), retryAttempts: Number(payload.retryAttempts ?? 0),
         ...(queryConfig?{allowedOrigins:queryPolicy!,redirectLimit:0,maxResponseBytes:queryConfig.maxResponseBytes}:{}) });
+      if(queryConfig?.responseMode==='selected'){
+        const output=response.outcome==='success'?projectHttpResponse(response,queryConfig.responseFields):null;
+        const uncertain=writing&&!output&&(response.outcome==='success'||response.status>=500||response.status===408);
+        phase='audit';
+        await options.audit(item,output?'success':uncertain?'unknown':'error',started,credentialId,{status:output?'completed':'incomplete'});
+        if(uncertain)return {kind:'UNKNOWN',error:'AUTOMATION_HTTP_CONFIRMATION_REQUIRED'};
+        return {kind:'SENT',remoteReference:'io:'+item.id,resumePayload:output?{outcome:'success',output}:
+          {outcome:'error',output:{status:response.status}}};
+      }
       phase = 'audit';
       await options.audit(item, response.outcome, started, credentialId, { status: 'completed' });
       return { kind: 'SENT', remoteReference: `io:${item.id}`, resumePayload: { outcome: response.outcome,

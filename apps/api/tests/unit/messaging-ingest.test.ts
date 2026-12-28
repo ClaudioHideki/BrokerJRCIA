@@ -4,6 +4,28 @@ import type { MessagingRepository } from '../../src/modules/messaging/repository
 import type { TenantTransaction } from '../../src/db/tenant-transaction.js';
 const payload = { object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: { metadata: { phone_number_id: 'phone' }, messages: [{ id: 'wamid.incoming', from: '15550000000', type: 'text', timestamp: '1700000000', text: { body: 'Oi' } }] } }] }] };
 describe('ingestão Meta', () => {
+  it('preserva nota de voz e mantém o recibo de reprodução no nível de leitura',async()=>{
+    const writes:unknown[]=[];
+    const repository={
+      async findChannel(){return {id:'channel',phoneNumberId:'phone',wabaId:'waba'};},
+      async upsertContact(){return {id:'contact'};},
+      async getOrCreateConversation(){return {id:'conversation'};},
+      async recordIncoming(_tx:unknown,input:unknown){writes.push(input);},
+      async recordStatusEvent(_tx:unknown,input:unknown){writes.push(input);},
+    } as unknown as MessagingRepository;
+    const tx={query:async()=>({rows:[{id:'media'}]})} as unknown as TenantTransaction;
+    const ingest=createMetaIngestor({repository,bindings:{phone:{organizationId:'tenant',channelId:'channel'}},
+      async transact(_org,work){return work(tx);}});
+    const original=payload.entry[0]!.changes[0]!.value.messages[0]!;
+    const voice={...original,type:'audio',audio:{id:'12345678',voice:true}};
+    await ingest({object:payload.object,entry:[{id:'waba',changes:[{field:'messages',value:{
+      metadata:{phone_number_id:'phone'},messages:[voice],statuses:[{id:'wamid.synthetic',status:'played',timestamp:original.timestamp}],
+    }}]}]});
+    expect(writes).toEqual([
+      expect.objectContaining({content:expect.objectContaining({type:'MEDIA',kind:'audio',voice:true,mediaId:'media'})}),
+      expect.objectContaining({state:'READ',upstreamMessageId:'wamid.synthetic'}),
+    ]);
+  });
   it('resolve tenant no servidor e preserva timestamp original da mensagem', async () => {
     const writes: unknown[] = [];
     const repository = {

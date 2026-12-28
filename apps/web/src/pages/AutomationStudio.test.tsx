@@ -509,13 +509,12 @@ it('creates and reconnects a script, then reopens two revisions without keeping 
   fill('Descrição do bot','Sem canal');
   await waitFor(() => expect(screen.getByRole('button',{name:'Criar e abrir editor'})).toBeEnabled());
   click('Criar e abrir editor');
-  fireEvent.click(await screen.findByText('Referência Ligo · 142 blocos'));
+  await screen.findByLabelText('Buscar bloco');
   expect(draft).toMatchObject({name:'Oficina de testes',description:'Sem canal',draft:{revision:1}});
   const start = draft.draft.graph.nodes.find(n => n.type === 'start')!;
   const first = draft.draft.graph.edges.find(e => e.source === start.id)!.target;
-  fill('Pesquisar referência','JRC-029');
-  const row = screen.getByText('Script').closest('li')!;
-  fireEvent.click(within(row).getByRole('button'));
+  fill('Buscar bloco','JRC-029');
+  click('Script');
   fill('Nome do bloco','Gerar saudação');
   openScript();
   fill('Salvar resultado em','2 invalida');

@@ -66,7 +66,7 @@ export function upgrade0104(target:UpgradeTarget,options:UpgradeOptions) {
 async function boundedUpgrade(target:UpgradeTarget,options:UpgradeOptions,version:98|105) {
   const manifest=await loadExpectedMigrations(folder);
   // Keep the historical command pinned to its original two SQL files.
-  const expected=version===98?manifest.slice(0,98):manifest;
+  const expected=manifest.slice(0,version);
   const plan=version===98?plan0098:plan0104;
   const steps=expected.slice(version===98?96:104);
   const hashes = steps.map(migration => migration.hash);

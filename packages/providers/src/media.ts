@@ -69,6 +69,18 @@ export function safeMediaName(value: string): string {
 export function validateMedia(media: BinaryMedia): void {
   validateMediaForTransport(media, MAX_MEDIA_BYTES);
 }
+/** Check the Opus identification packet before marking an attachment as a WhatsApp voice note. */
+export function validateVoiceNote(file: BinaryMedia): void {
+  validateMedia(file);
+  const b = file.bytes;
+  // Ogg BOS page, one complete mono OpusHead packet with channel mapping family 0.
+  if (file.kind !== 'audio' || canonicalMediaMime(file.mimeType) !== 'audio/ogg' || file.caption ||
+      b.length < 47 || String.fromCharCode(...b.subarray(0, 4)) !== 'OggS' ||
+      b[4] !== 0 || b[5] !== 2 || b[26] !== 1 || b[27] !== 19 ||
+      String.fromCharCode(...b.subarray(28, 36)) !== 'OpusHead' ||
+      b[36] !== 1 || b[37] !== 1 || b[46] !== 0)
+    throw new MediaError('VOICE_NOTE_REQUIRES_MONO_OGG_OPUS');
+}
 export function validateQrMedia(media: BinaryMedia): void {
   validateMediaForTransport(media, MAX_QR_MEDIA_BYTES);
 }

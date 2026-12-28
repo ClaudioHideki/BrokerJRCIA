@@ -1,0 +1,7 @@
+.jrc-response-mapper,.jrc-map-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0 }
+.jrc-response-mapper .jrc-map-fields { padding:10px; border:1px solid #ccdeed; border-radius:9px; background:#fff }
+.jrc-response-mapper .jrc-map-fields :is(input,select,button,label) { box-sizing:border-box; max-width:100%; min-width:0; margin:0; overflow-wrap:anywhere }
+.jrc-response-mapper .jrc-map-fields label { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; font-size:13px }
+.jrc-response-mapper .jrc-map-fields [role=status] { color:#8b3125 }
+.jrc-response-mapper [role=status] { overflow-wrap:anywhere }
+.jrc-response-mapper textarea { box-sizing:border-box; resize:vertical; min-height:78px; max-width:100%; width:100% }

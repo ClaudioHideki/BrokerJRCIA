@@ -8,6 +8,7 @@ import {
   type BinaryMedia,
   type MediaKind,
 } from "../media.js";
+import { CreateTextTemplateRequestSchema, textTemplateComponents, type CreateTextTemplateRequest } from "@jrc/contracts";
 /**
  * HTTP contract source reviewed 2026-09-14:
  * https://www.postman.com/meta/whatsapp-business-platform/documentation/wlk6lh4/whatsapp-cloud-api
@@ -69,12 +70,7 @@ export interface MetaMessageTemplate {
   components: readonly unknown[];
 }
 
-export interface MetaTextTemplateInput {
-  name: string;
-  language: string;
-  category: "UTILITY" | "MARKETING";
-  body: string;
-}
+export type MetaTextTemplateInput = CreateTextTemplateRequest;
 
 export interface MetaSubmittedTemplate {
   id: string;
@@ -438,22 +434,14 @@ export class MetaCloudClient {
   }
 
   async createTextTemplate(input: MetaTextTemplateInput): Promise<MetaSubmittedTemplate> {
-    if (
-      !isRecord(input) ||
-      !validTemplateName(input.name) ||
-      !validLanguage(input.language) ||
-      !["UTILITY", "MARKETING"].includes(input.category) ||
-      typeof input.body !== "string" ||
-      input.body.trim().length < 1 ||
-      input.body.length > 1_024 ||
-      /\{\{|\}\}/u.test(input.body)
-    ) throw metaCloudError("INVALID_META_INPUT");
+    const parsed = CreateTextTemplateRequestSchema.safeParse(input);
+    if (!parsed.success) throw metaCloudError("INVALID_META_INPUT");
 
     const body = serializeRequestBody({
-      name: input.name,
-      language: input.language,
-      category: input.category,
-      components: [{ type: "BODY", text: input.body }],
+      name: parsed.data.name,
+      language: parsed.data.language,
+      category: parsed.data.category,
+      components: textTemplateComponents(parsed.data),
     });
     const signal = AbortSignal.timeout(this.#timeoutMs);
     try {
@@ -639,11 +627,12 @@ export class MetaCloudClient {
   }
   async sendMedia(
     to: string,
-    input: { id: string; kind: MediaKind; caption?: string; fileName?: string },
+    input: { id: string; kind: MediaKind; caption?: string; fileName?: string; voice?: boolean },
   ): Promise<MetaAcceptedMessage> {
     if (
       !validRecipient(to) ||
       !validMetaId(input.id) ||
+      (input.voice === true && (input.kind !== 'audio' || Boolean(input.caption))) ||
       !["image", "audio", "video", "document", "sticker"].includes(
         input.kind,
       ) ||
@@ -657,6 +646,7 @@ export class MetaCloudClient {
       type: input.kind,
       [input.kind]: {
         id: input.id,
+        ...(input.voice === true ? { voice: true } : {}),
         ...(["image", "video", "document"].includes(input.kind) && input.caption
           ? { caption: input.caption }
           : {}),

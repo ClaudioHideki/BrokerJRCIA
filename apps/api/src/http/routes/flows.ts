@@ -2,7 +2,7 @@ import { AttendanceError } from '../../modules/attendance/types.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { FlowGraphSchema, executeFlow, importFlow, validateFlow, welcomeFlow, triageFlow } from '@jrc/contracts';
+import { FlowGraphSchema, executeFlow, graphWithoutAiKnowledge, importFlow, validateFlow, welcomeFlow, triageFlow } from '@jrc/contracts';
 import { FlowError, type createFlowService } from '../../modules/flows/service.js';
 import { authenticateRequest, type AuthenticationOptions } from '../plugins/authentication.js';
 import type { Role } from '../plugins/authorization.js';
@@ -68,7 +68,7 @@ export async function registerFlowRoutes(app:FastifyInstance,options:FlowRouteOp
   api.get('/v1/flows/:id',{preHandler:read,schema:{params,querystring:empty}},req=>service.get(tenant(req),req.params.id));
   api.put('/v1/flows/:id',{preHandler:write,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},req=>service.save(tenant(req),req.params.id,req.body));
   api.get('/v1/flows/:id/export',{preHandler:read,schema:{params,querystring:empty}},async req=>{
-    const flow=await service.get(tenant(req),req.params.id);return {format:'jrc-broker-flows/1',flow:{name:flow.name,graph:flow.graph}};
+    const flow=await service.get(tenant(req),req.params.id);return {format:'jrc-broker-flows/1',flow:{name:flow.name,graph:graphWithoutAiKnowledge(flow.graph)}};
   });
   api.post('/v1/flows/:id/validate',{preHandler:read,schema:{params,querystring:empty,body:empty}},async req=>{
     const flow=await service.get(tenant(req),req.params.id);return {errors:validateFlow(flow.graph)};

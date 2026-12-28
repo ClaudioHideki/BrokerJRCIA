@@ -1,9 +1,10 @@
+import {centralTurn} from './central-turn.js';
 import { createHash,randomBytes,randomUUID } from 'node:crypto';
 import type { OrganizationTransaction,TenantTransaction } from '../../db/tenant-transaction.js';
 import type { OutboxRow } from '../automations/repository.js';
 import type { Message,MessageContent } from './types.js';
 import type {MediaStore} from './media-store.js';
-import type {BinaryMedia} from '@jrc/providers';
+import {validateVoiceNote,type BinaryMedia} from '@jrc/providers';
 import {assertQueuedMediaAuthority,confirmQueuedMedia} from '../automations/conversation-media.js';
 import { readCentralTransportBinding,readCentralTransportContext } from './central-transport.js';
 import { lockAttendanceChannel } from '../attendance/repository.js';
@@ -93,7 +94,8 @@ export function createCentralDispatcher(options:Options) {
    const {binding}=await readCentralTransportBinding(tx,org,r.integration_id,true);
    if(!matches(r,binding))throw new Error('CENTRAL_CONTEXT_CHANGED');
    const current=(await tx.query<Receipt>('SELECT * FROM chatwoot_mirror_attempts WHERE organization_id=$1 AND id=$2 FOR UPDATE',[org,r.id])).rows[0];
-   if(!current||current.state==='CONFIRMED')return;
+   if(!current)throw new Error('CENTRAL_RECEIPT_NOT_PROVEN');
+   if(current.state==='CONFIRMED')return;
    if(!['DISPATCHED','UNKNOWN'].includes(current.state)||current.ack_message_id!==null&&Number(current.ack_message_id)!==remoteId)throw new Error('CENTRAL_RECEIPT_CONFLICT');
    const message=(await tx.query<{content:{type:string;text:string}}>('SELECT content FROM messaging_messages WHERE organization_id=$1 AND id=$2 FOR UPDATE',[org,r.message_id])).rows[0];
    if(canonical.id!==remoteId||canonical.message_type!=='outgoing'||canonical.private||canonical.content_type!==undefined&&canonical.content_type!=='text'||
@@ -153,6 +155,10 @@ export function createCentralDispatcher(options:Options) {
      if(!await assertQueuedMediaAuthority(tx as TenantTransaction,org,r.message_id))throw Error('AUTOMATION_MEDIA_UNAVAILABLE');
     }});
    }
+   if (c.content.type==='MEDIA' && c.content.voice) {
+     if (!file || c.content.kind!=='audio' || c.text) throw Error('CENTRAL_INVALID_VOICE_NOTE');
+     validateVoiceNote(file);
+   }
    const senderId=await client.centralSender(c.binding.accountId);
    const inboxBot=await client.inboxFlowBot(c.binding.accountId,c.binding.inboxId);
    if((inboxBot?.id??null)!==c.botId||c.botId!==null&&(!c.botCallback||inboxBot?.outgoing_url!==c.botCallback))throw new Error('CENTRAL_REMOTE_BOT_CHANGED');
@@ -191,11 +197,12 @@ export function createCentralDispatcher(options:Options) {
    if(c.content.type==='MEDIA'){
     if(!file)throw Error('CENTRAL_MEDIA_UNAVAILABLE');
     ack=await client.sendMedia(c.binding.accountId,Number(r.remote_conversation_id),{...file,...(c.text?{caption:c.text}:{})},
-     {incoming:false,brokerMessageId:r.message_id,dispatchProof:r.dispatch_proof});
+     {incoming:false,brokerMessageId:r.message_id,dispatchProof:r.dispatch_proof,...(c.content.voice?{voice:true}:{})});
    }else ack=await client.sendMessage(c.binding.accountId,Number(r.remote_conversation_id),{text:c.text,incoming:false,brokerMessageId:r.message_id,dispatchProof:r.dispatch_proof});
    await transact(org,tx=>tx.query('UPDATE chatwoot_mirror_attempts SET ack_message_id=$3 WHERE organization_id=$1 AND id=$2 AND state=\'DISPATCHED\'',[org,r.id,ack]));
    const remote=await client.canonicalMessage(c.binding.accountId,c.binding.inboxId,Number(r.remote_conversation_id),ack);
    await confirm(org,r,ack,remote);
+   return 'CONFIRMED' as const;
   }catch(error){
    if(ack===undefined&&error instanceof ChatwootError&&!error.uncertain){
     try{await transact(org,async tx=>{const {binding}=await readCentralTransportBinding(tx,org,r.integration_id,true);if(!matches(r,binding))throw new Error('CENTRAL_CONTEXT_CHANGED');
@@ -207,9 +214,9 @@ export function createCentralDispatcher(options:Options) {
   }
   return true;
  }
- return {async runOnce(org:string){if(!options.enabled)return {processed:false};
+ return {async runOnce(org:string,interactive?:AbortSignal){if(!options.enabled||interactive?.aborted)return {processed:false};
   await transact(org,tx=>tx.query(`UPDATE chatwoot_mirror_attempts a SET state='REJECTED',error_code='CENTRAL_MESSAGE_CANCELED',updated_at=now()
    FROM messaging_messages m WHERE a.organization_id=$1 AND a.transport='CENTRAL_TRANSPORT' AND a.state='RESERVED'
    AND m.organization_id=a.organization_id AND m.id=a.message_id AND m.state='FAILED'`,[org]));
-  const reconciled=await reconcile(org);const dispatched=await dispatch(org);return {processed:reconciled||dispatched};}};
+  const reconciled=await reconcile(org);const dispatched=await centralTurn(()=>dispatch(org),interactive);return {processed:reconciled||dispatched};}};
 }

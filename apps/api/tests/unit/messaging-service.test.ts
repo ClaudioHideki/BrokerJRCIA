@@ -213,6 +213,45 @@ describe('serviço de mensageria', () => {
       name: 'aviso', language: 'pt_BR', category: 'UTILITY', body: 'Olá',
     }, 'submit-2')).resolves.toMatchObject({ id: '20002', status: 'STATUS_NOT_RETURNED', category: 'UTILITY' });
   });
+  it('reconcilia um modelo rico pela definição publicada e recusa botões, cabeçalho ou rodapé diferentes sem novo POST', async () => {
+    let posts = 0;
+    const draft = { name: 'aviso', language: 'pt_BR', category: 'MARKETING' as const,
+      body: 'Olá, {{1}}! Veja o item {{2}} na loja.', bodyExamples: ['Ana', 'Exemplo'],
+      header: 'Itens disponíveis', footer: 'Responda SAIR',
+      buttons: [{ type: 'URL' as const, text: 'Comprar', url: 'https://example.org/{{1}}', example: 'teste' },
+        { type: 'QUICK_REPLY' as const, text: 'Ajuda' }] };
+    const service = createMessagingService({
+      repository: { async findChannel() { return { id: 'channel', organizationId: 'tenant', provider: 'META', wabaId: '10001' }; } } as unknown as MessagingRepository,
+      async runInOrganizationTransaction(_org, operation) { return operation(activeTemplateTransaction()); },
+      async resolveMetaClient() { return {
+        async listTemplates() { return []; },
+        async findTemplateByName() { return {
+          id: '20123', name: 'aviso', language: 'pt_BR', status: 'PENDING', category: 'MARKETING',
+          components: [
+            { type: 'HEADER', format: 'TEXT', text: 'Itens disponíveis' },
+            { type: 'BODY', text: draft.body, example: { body_text: [['Nome', 'Item']] } },
+            { type: 'FOOTER', text: 'Responda SAIR' },
+            { type: 'BUTTONS', buttons: [
+              { type: 'URL', text: 'Comprar', url: 'https://example.org/{{1}}', example: ['outra-amostra'] },
+              { type: 'QUICK_REPLY', text: 'Ajuda' },
+            ] },
+          ],
+        }; },
+        async createTextTemplate() { posts++; throw Error('unexpected'); },
+      }; },
+      async resolveTypebotClient() { throw new Error('unexpected'); },
+    });
+    await expect(service.createTextTemplate('tenant', 'channel', draft, 'retry1')).resolves.toMatchObject({ id: '20123' });
+    for (const change of [
+      { footer: 'Outro rodapé' }, { header: 'Outro título' }, { buttons: draft.buttons.slice().reverse() },
+      { buttons: [{ type: 'URL' as const, text: 'Comprar', url: 'https://example.net/{{1}}', example: 'teste' },
+        { type: 'QUICK_REPLY' as const, text: 'Ajuda' }] },
+    ]) {
+      await expect(service.createTextTemplate('tenant', 'channel', { ...draft, ...change }, 'retry2'))
+        .rejects.toMatchObject({ code: 'META_TEMPLATE_NAME_CONFLICT', status: 409 });
+    }
+    expect(posts).toBe(0);
+  });
   it('rejeita canal QR e outro tenant antes de resolver credenciais Meta', async () => {
     let providerCalls = 0;
     const service = createMessagingService({

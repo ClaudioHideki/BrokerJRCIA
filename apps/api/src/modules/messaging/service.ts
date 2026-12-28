@@ -4,6 +4,8 @@ import { createPartnerMediaService } from './partner-media.js';
 import {
   ConfigureBotRequestSchema,
   CreateTextTemplateRequestSchema,
+  textTemplateComponents,
+  type CreateTextTemplateRequest,
   SendTemplateRequestSchema,
   type MessageView,
   type TemplateView,
@@ -90,12 +92,28 @@ const TEMPLATE_RESERVATION_MS = 7 * 24 * 60 * 60 * 1000;
 function templateError(code: string, status: number) {
   return Object.assign(new Error(code), { code, status });
 }
-function fixedTextBodyMatches(template: MetaMessageTemplate, body: string): boolean {
-  return template.components.length === 1 && template.components.some(component =>
-    typeof component === "object" && component !== null &&
-    (component as Record<string, unknown>).type === "BODY" &&
-    (component as Record<string, unknown>).text === body,
-  );
+function textTemplateMatches(template: MetaMessageTemplate, input: CreateTextTemplateRequest): boolean {
+  // Graph may omit samples or return different review metadata. Only compare
+  // the customer-visible definition, preserving the order of the buttons.
+  const expected = textTemplateComponents(input);
+  if (template.name !== input.name || template.language !== input.language ||
+      template.components.length !== expected.length) return false;
+  return expected.every(component => {
+    const observed = template.components.find((value): value is Record<string, unknown> =>
+      typeof value === "object" && value !== null && (value as Record<string, unknown>).type === component.type);
+    if (!observed) return false;
+    if (component.type !== "BUTTONS") {
+      return observed.text === component.text && (component.type !== "HEADER" || observed.format === "TEXT");
+    }
+    const buttons = observed.buttons;
+    return Array.isArray(buttons) && buttons.length === input.buttons?.length &&
+      input.buttons.every((button, index) => {
+        const actual: unknown = buttons[index];
+        if (!actual || typeof actual !== "object" || !("type" in actual) || !("text" in actual)) return false;
+        return actual.type === button.type && actual.text === button.text &&
+          (button.type !== "URL" || ("url" in actual && actual.url === button.url));
+      });
+  });
 }
 export function createMessagingService(
   options: MessagingServiceOptions,
@@ -303,7 +321,7 @@ export function createMessagingService(
           }
         });
       if (observed) {
-        if (!fixedTextBodyMatches(observed, input.body))
+        if (!textTemplateMatches(observed, input))
           throw templateError("META_TEMPLATE_NAME_CONFLICT", 409);
         await storeOutcome("COMPLETED", { templateId: observed.id });
         return { id: observed.id, name: observed.name, language: observed.language,

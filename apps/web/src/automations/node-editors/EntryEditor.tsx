@@ -17,7 +17,29 @@ export function EntryEditor({node,editable,onChange}:Props){
    <label><input type="checkbox" checked={data.menuNavigationVersion===1} onChange={event=>{if(!editable)return;const next={...data};if(event.target.checked)next.menuNavigationVersion=1;else delete next.menuNavigationVersion;onChange(next);}}/>Permitir voltar ao menu anterior (0 ou voltar)</label>
    <label><input type="checkbox" checked={data.restartAfterResolution===true} disabled={data.reentry!=='ALWAYS'} onChange={event=>patch({restartAfterResolution:event.target.checked})}/>Novo atendimento após resolver no JRC</label>
    <p>Na conexão Broker, a próxima mensagem após a resolução confirmada inicia um novo atendimento. Atendimentos humanos em andamento são preservados.</p>
-   <label><input type="checkbox" checked={Boolean(keywords)} onChange={event=>{if(!editable)return;if(event.target.checked)keyword({mode:'CONTAINS',terms:[''],quantifier:'ANY',ignoreCase:true,ignoreAccents:true});else{const next={...data};delete next.keywords;onChange(next);}}}/>Filtrar primeira mensagem da execução</label>
+   <label><input type="checkbox" checked={data.audioInputVersion===1} disabled={Boolean(keywords)}
+     onChange={event=>{
+       if(!editable)return;
+       if(event.target.checked)patch({audioInputVersion:1,audioReplyMode:'TEXT'});
+       else { const next={...data};delete next.audioInputVersion;delete next.audioReplyMode;delete next.audioTranscription;onChange(next); }
+     }}/>Iniciar conversa com áudio</label>
+   {data.audioInputVersion===1&&<>
+     <label>Resposta com gravação<select value={String(data.audioReplyMode??'TEXT')} onChange={event=>patch({audioReplyMode:event.target.value})}>
+       <option value="TEXT">Sempre em texto</option>
+       <option value="MATCH">Acompanhar o formato recebido</option>
+       <option value="PREFERENCE">Usar a preferência do cliente</option>
+     </select></label>
+     <p>Configure uma gravação e um texto alternativo em Enviar mídia. Os blocos de texto continuam em texto.</p>
+     <label><input type="checkbox" checked={data.audioTranscription==='JRC_READY'} onChange={event=>{
+       if(!editable)return;
+       if(event.target.checked)patch({audioTranscription:'JRC_READY'});
+       else { const next={...data};delete next.audioTranscription;onChange(next); }
+     }}/>Usar transcrição disponível no JRC Conversas</label>
+     {data.audioTranscription==='JRC_READY'&&<p>O Flow usa o texto já pronto na central em <code>message</code>. Sem transcrição, o áudio inicia a conversa com a variável vazia.</p>}
+     {data.audioReplyMode==='PREFERENCE'&&<p>Salve a escolha do cliente na variável <code>preferenciaResposta</code>. Use “áudio” para a gravação ou “texto” para a alternativa. Sem escolha, a resposta será em texto.</p>}
+   </>}
+   {keywords&&<p>Desative o filtro de palavras para permitir o início por áudio.</p>}
+   <label><input type="checkbox" disabled={data.audioInputVersion===1} checked={Boolean(keywords)} onChange={event=>{if(!editable)return;if(event.target.checked)keyword({mode:'CONTAINS',terms:[''],quantifier:'ANY',ignoreCase:true,ignoreAccents:true});else{const next={...data};delete next.keywords;onChange(next);}}}/>Filtrar primeira mensagem da execução</label>
    {keywords&&<>
     <label>Palavras-chave (uma por linha)<textarea rows={4} value={Array.isArray(keywords.terms)?keywords.terms.join('\n'):''} onChange={event=>keyword({terms:event.target.value.split('\n')})}/></label>
     <label>Correspondência<select value={String(keywords.mode)} onChange={event=>keyword({mode:event.target.value})}>

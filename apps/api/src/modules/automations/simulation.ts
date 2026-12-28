@@ -55,7 +55,14 @@ export async function simulateConversation(root:PublishedAutomation,input:Simula
     outputBytes+=Buffer.byteLength(JSON.stringify({effects:turn.effects,trace:turn.trace}),'utf8');
     if(outputBytes+Buffer.byteLength(JSON.stringify(turn.state),'utf8')>AUTOMATION_SIMULATION_MAX_OUTPUT_BYTES)
       throw new Error('AUTOMATION_SIMULATION_OUTPUT_LIMIT');
-    effects.push(...turn.effects);trace.push(...turn.trace);
+    for(const effect of turn.effects){
+      if(effect.kind==='IO_AI'&&effect.payload.knowledge!==undefined){
+        // Keep the complete internal wait for validation, never echo its private
+        // reference material or runtime variables into simulation results.
+        effects.push({...effect,payload:{nodeType:effect.payload.nodeType,operation:effect.payload.operation}});
+      }else effects.push(effect);
+    }
+    trace.push(...turn.trace);
   };
   append(result);
   const events=parsed.events??parsed.replies?.map(text=>({type:'MESSAGE' as const,text}))??[];

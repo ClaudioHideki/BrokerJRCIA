@@ -1,5 +1,7 @@
 import {useMemo,useState} from 'react';
-import {DataFieldPathSchema,DataJsonSchema,type FlowGraph,type FlowNode} from '@jrc/contracts';
+import {DataFieldPathSchema,type FlowGraph,type FlowNode} from '@jrc/contracts';
+import {readExample,ResponseMapper,type Mapping} from './ResponseMapper.js';
+import {readBlockDraft} from './block-draft.js';
 import {available,type CatalogBlock} from './block-library.js';
 import {planConnector,connectorIntentPort,type ConnectorPlan} from './connector-contract.js';
 import {prepareConnectorHttp} from './connector-http.js';
@@ -8,16 +10,12 @@ import './connector-panel.css';
 
 type Props={node:FlowNode;graph:FlowGraph;catalog:readonly CatalogBlock[];editable:boolean;save:(next:FlowGraph)=>void};
 type Sample={error:string}|{values:[string,string][]};
-const sensitive=/^(__proto__|prototype|constructor)$|authorization|cookie|token|senha|password|secret|api.?key|credential|credencial|private.?key/i;
-
 export function inspectSample(raw:string,fields:ConnectorPlan['mappings'],intentData?:FlowNode['data']):Sample{
- if(new TextEncoder().encode(raw).length>32768)return {error:'Limite de 32 KiB por exemplo.'};
- let body:unknown;
- try{body=JSON.parse(raw)}catch{return {error:'JSON inválido. Confira as aspas e as chaves.'}}
- if(!body||typeof body!=='object'||Array.isArray(body)||!DataJsonSchema.safeParse(body).success)
-  return {error:'Informe um objeto JSON com campos válidos.'};
- const safe=(v:unknown):boolean=>!v||typeof v!=='object'||Object.entries(v).every(([k,x])=>!sensitive.test(k)&&safe(x));
- if(!safe(body))return {error:'Remova dados de acesso do exemplo.'};
+ const result=readExample(raw);
+ if('error' in result)return result;
+ return inspectObject(result.body,fields,intentData);
+}
+function inspectObject(body:Record<string,unknown>,fields:ConnectorPlan['mappings'],intentData?:FlowNode['data']):Sample{
  const values:[string,string][]=[];
  if(intentData){
   const key=(body as Record<string,unknown>).intent;
@@ -36,21 +34,31 @@ export function inspectSample(raw:string,fields:ConnectorPlan['mappings'],intent
  return {values};
 }
 
-function ResponsePreview({plan,node}:{plan:ConnectorPlan;node:FlowNode}){
- const [sample,setSample]=useState('');
- const result=sample&&inspectSample(sample,plan.mappings,plan.id==='JRC-003'?node.data:undefined);
- return <>
-  <details><summary>Dados da requisição</summary><pre>{JSON.stringify(plan.body,null,2)}</pre></details>
-  <p>O retorno completo ficará em <code>{plan.target}</code>. Use apenas dados fictícios. Esta simulação fica nesta tela.</p>
-  <label>Resposta fictícia em JSON
-   <textarea rows={3} maxLength={32768} value={sample} spellCheck={false} autoComplete="off"
-    placeholder={plan.id==='JRC-003'?'{"intent":"intent_1"}':'{"data":{"status":"ok"}}'}
-    onChange={e=>setSample(e.currentTarget.value)}/>
-  </label>
-  {result&&<div aria-live="polite">{'error' in result?<p>{result.error}</p>:<>
+function ResponsePreview({plan,node,graph,editable,save}:Omit<Props,'catalog'>&{plan:ConnectorPlan}){
+ function add({path,target}:Mapping){
+  const draft=readBlockDraft(node.data);
+  if(!editable||!draft)return 'Confira a permissão de edição.';
+  const old=draft.groups.outputs??[];
+  if(old.length>=20)return 'Limite de 20 mapeamentos. Remova um campo para continuar.';
+  const outputs=[...old,{id:crypto.randomUUID(),values:{path,target}}];
+  const data={...node.data,blockDraftV1:{...draft,groups:{...draft.groups,outputs}}};
+  const updated=planConnector(data);
+  if(!updated||updated.errors.length)return updated?.errors[0]??'Confira o caminho e o nome da variável.';
+  save({...graph,nodes:graph.nodes.map(n=>n.id===node.id?{...n,data}:n)});
+  return '';
+ }
+ function preview(body:Record<string,unknown>){
+  const result=inspectObject(body,plan.mappings,plan.id==='JRC-003'?node.data:undefined);
+  return <div aria-live="polite">{'error' in result?<p>{result.error}</p>:<>
    <p>Exemplo válido para os campos mapeados.</p>
    <dl>{result.values.map(([name,value],i)=><div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-  </>}</div>}
+  </>}</div>;
+ }
+ return <>
+  <details><summary>Dados da requisição</summary><pre>{JSON.stringify(plan.body,null,2)}</pre></details>
+  <p>O retorno completo ficará em <code>{plan.target}</code>. Use dados fictícios. Só os nomes dos campos e das variáveis ficam no rascunho.</p>
+  <ResponseMapper output={plan.target} mappings={plan.mappings} editable={editable}
+   intent={plan.id==='JRC-003'} add={add} preview={preview}/>
  </>;
 }
 const info={
@@ -80,7 +88,7 @@ function Review({node,graph,catalog,editable,save}:Props){
   {!local&&plan.mode!=='deferred'&&<code>{plan.operation}</code>}
   {!!notes.length&&<ul>{notes.map(note=><li key={note}>{note}</li>)}</ul>}
   {!plan.errors.length&&(plan.mode==='read'||plan.mode==='write')&&
-    <ResponsePreview key={plan.operation} node={node} plan={plan}/>}
+    <ResponsePreview key={node.id+plan.operation} node={node} plan={plan} graph={graph} editable={editable} save={save}/>}
   {next&&!allowed&&<p>O catálogo desta empresa ainda não permite todos os blocos necessários.</p>}
   {editable&&next&&allowed&&(reviewed===next?<div className="connector-confirm">
    <p>O rascunho será substituído por {next.nodes.length-graph.nodes.length+1} bloco(s) editáveis. Use Desfazer para recuperar o original. Esta ação não publica o fluxo.</p>

@@ -28,7 +28,7 @@ const incomingSchema = z.discriminatedUnion("type", [
     text: z.object({ body: z.string().min(1).max(4096) }),
   }),
   incomingBase.extend({ type: z.literal("image"), image: mediaSchema }),
-  incomingBase.extend({ type: z.literal("audio"), audio: mediaSchema }),
+  incomingBase.extend({ type: z.literal("audio"), audio: mediaSchema.extend({ voice: z.boolean().optional() }) }),
   incomingBase.extend({ type: z.literal("video"), video: mediaSchema }),
   incomingBase.extend({ type: z.literal("document"), document: mediaSchema }),
   incomingBase.extend({ type: z.literal("sticker"), sticker: mediaSchema }),
@@ -64,7 +64,7 @@ const envelopeSchema = z.object({
                     z.object({
                       id: z.string().min(1).max(256),
                       timestamp: z.string().regex(/^\d{1,12}$/),
-                      status: z.enum(["sent", "delivered", "read", "failed"]),
+                      status: z.enum(["sent", "delivered", "read", "played", "failed"]),
                     }),
                   )
                   .max(100)
@@ -214,6 +214,7 @@ export function createMetaIngestor(options: MetaIngestOptions) {
                 mediaId,
                 kind: message.type,
                 fileName,
+                ...(message.type==='audio' && message.audio.voice ? {voice:true as const} : {}),
                 ...(media.caption ? { caption: media.caption } : {}),
               };
             }
@@ -240,6 +241,9 @@ export function createMetaIngestor(options: MetaIngestOptions) {
               sent: "SENT",
               delivered: "DELIVERED",
               read: "READ",
+              // The current status model tops out at READ. A playback receipt
+              // is at least that strong and must not reject the rest of a batch.
+              played: "READ",
               failed: "FAILED",
             } as const;
             await options.repository.recordStatusEvent(tx, {

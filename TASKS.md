@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Flow para múltiplas empresas
+
+- [x] Desenvolver biblioteca compacta, permissões de autoria, escolha de campos HTTP, conhecimento por bot, modelos de texto com botões e entrada opcional de áudio. [Validação local](docs/validation/flow-multiempresa-142.md).
+- [ ] Homologar transcrição, geração de fala, transferência com operador indisponível, callback autenticado e janela de entrega real por caixa.
+- [ ] Aprovar migração, revisão de segurança e piloto. Confirmar todas as opções ainda em desenho antes de considerá-las disponíveis.
+
 ## 28/12 · Evento de texto da central
 
 - [x] Aceitar remetente sem tipo no nível superior apenas com identidade de contato e caixa confirmadas. Preservar assinatura, deduplicação e releitura da mensagem original.

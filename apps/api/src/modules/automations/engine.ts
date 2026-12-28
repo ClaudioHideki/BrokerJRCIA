@@ -1,8 +1,11 @@
+import {projectHttpResponse} from './http-projection.js';
+import {ResponseFieldsSchema} from '@jrc/contracts';
 import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
 import { FlowGraphSchema, AutomationHandoffConfigSchema, hasNativeHandoffConfig, automationNodePorts, menuOptions,InputCaptureConfigSchema,parseInputCapture,parseMediaInputCapture,
   ConversationEffectConfigSchema, MediaEffectConfigSchema, ConversationEffectWaitSchema,MenuAttemptConfigSchema,IntakeHandoffCaptureSchema,
   type AutomationGraphV1, type FlowNode } from '@jrc/contracts';
+import { AiKnowledgeSchema, automationEntryConfig } from '@jrc/contracts';
 import type { PublishedAutomation, RuntimeInput, RuntimeResult, RuntimeState } from './types.js';
 import { executeDataNode } from './data-nodes.js';
 import {BoxDirectorySnapshotSchema,RouteHandoffV3Schema} from '@jrc/contracts';
@@ -59,7 +62,9 @@ function compareAnswer(operator:string, actual:string, expected:string) {
 export async function executeAutomation(
   root:PublishedAutomation,input:RuntimeInput,resolve:(automationId:string,version:number)=>Promise<PublishedAutomation>,previous?:RuntimeState,
 ):Promise<RuntimeResult>{
-  if(input.media&&!previous?.waiting)throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
+  const voiceEntry=automationEntryConfig(root.graph);
+  const audioStart=!previous&&input.eventType==='MESSAGE'&&voiceEntry?.audioInputVersion===1&&input.media?.kind==='audio';
+  if(input.media&&!previous?.waiting&&!audioStart)throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
   const dependencyPolicy=publishedDependencyPolicy(root.graph);
   const menuNavigation=root.graph.nodes.find(node=>node.type==='start')?.data.menuNavigationVersion===1;
   const backHint=menuNavigation?'Digite 0 ou voltar para retornar ao menu anterior.':'';
@@ -71,9 +76,11 @@ export async function executeAutomation(
   const admitted=inputWaiting&&envelope!==undefined&&envelope.waitId===inputWaiting.waitId&&Number.isFinite(envelope.admittedAt)
     &&(inputWaiting.deadlineAt===undefined||envelope.admittedAt!<=inputWaiting.deadlineAt);
   const acceptsMessage=input.eventType==='MESSAGE'&&(!previous?.waiting||previous.waiting.kind==='EVENT')&&(!inputWaiting||admitted);
-  if(stateVersion===1&&!inputWaiting||!previous||acceptsMessage)variables.message=runtimeJson(input.text);
+  const approvedTranscript=voiceEntry?.audioTranscription==='JRC_READY'&&input.media?.source==='CENTRAL_ATTACHMENT_REFERENCE';
+  if(stateVersion===1&&!inputWaiting||!previous||acceptsMessage)variables.message=runtimeJson(audioStart&&!approvedTranscript?'':input.text);
   const state:RuntimeState=previous?{...previous,runtimeStateVersion:stateVersion,variables,stack:[...previous.stack]}:{runtimeStateVersion:stateVersion,automationId:root.automationId,version:root.version,
     nodeId:root.graph.nodes.find(node=>node.type==='start')!.id,variables,steps:0,stack:[]};
+  if(voiceEntry?.audioInputVersion===1&&acceptsMessage)state.lastInputFormat=input.media?.kind==='audio'?'audio':'text';
   const freshStart=!previous||previous.steps===0&&!previous.waiting&&previous.stack.length===0&&previous.nodeId===root.graph.nodes.find(n=>n.type==='start')?.id;
   if(freshStart&&!state.boxDirectory&&input.boxDirectory)state.boxDirectory=BoxDirectorySnapshotSchema.parse(runtimeJson(input.boxDirectory));
   assertRuntimeState(state);
@@ -142,10 +149,22 @@ export async function executeAutomation(
       }
       if(input.eventType!=='RESUME')return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:waiting.id}});
       const target=string(waiting.data.target),rawOutput=input.payload?.output;
-      const output=waiting.type==='http'&&waiting.data.httpConfigVersion!==undefined&&waiting.data.responseMode==='body'&&input.payload?.outcome==='success'
+      let outcome=string(input.payload?.outcome)||'unknown';
+      let output=waiting.type==='http'&&waiting.data.httpConfigVersion!==undefined&&waiting.data.responseMode==='body'&&input.payload?.outcome==='success'
         ?(rawOutput&&typeof rawOutput==='object'&&'body' in rawOutput?rawOutput.body:null):rawOutput;
+      if(waiting.type==='http'&&waiting.data.httpConfigVersion!==undefined&&waiting.data.responseMode==='selected'){
+        const fields=ResponseFieldsSchema.parse(waiting.data.responseFields);
+        const selected=outcome==='success'?projectHttpResponse(rawOutput,fields):null;
+        // A failed lookup must not expose data left by a previous iteration.
+        for(const field of fields){
+          if(!selected)delete variables[field.target];
+          else variables[field.target]=stateVersion===1?runtimeText(selected.fields[field.target]):runtimeJson(selected.fields[field.target]);
+        }
+        if(!selected&&outcome==='success')outcome=waiting.data.httpConfigVersion===2?'unknown':'error';
+        output=selected?.status??null;
+      }
       if(safeKey(target))variables[target]=stateVersion===1?runtimeJson(runtimeText(runtimeJson(output??null))):runtimeJson(output);
-      const outcome=string(input.payload?.outcome)||'unknown',allowed=automationNodePorts(waiting);
+      const allowed=automationNodePorts(waiting);
       current=next(published.graph,waiting.id,allowed.includes(outcome)?outcome:allowed.at(-1))??null;
     }else if(waiting.type==='whatsapp-flow'){
       if(!input.flowSimulation)throw Error('AUTOMATION_FLOW_TRANSPORT_DISABLED');
@@ -437,6 +456,19 @@ export async function executeAutomation(
     }
     if(node.data.conversationEffectVersion===2||node.data.mediaEffectVersion===2){
       const config=node.type==='media'?MediaEffectConfigSchema.parse(node.data):ConversationEffectConfigSchema.parse(node.data);
+      if('voice' in config&&config.voice){
+        const mode=voiceEntry?.audioReplyMode;
+        const preferAudio=mode==='MATCH'?state.lastInputFormat==='audio':
+          mode==='PREFERENCE'&&/^[aá]udio$/iu.test(string(variables.preferenciaResposta).trim());
+        if(!preferAudio){
+          const text=renderFlowText(config.caption,variables);
+          if(!text.trim())throw Error('AUTOMATION_VOICE_TEXT_REQUIRED');
+          record.output={format:'text'};
+          effects.push({nodeId:node.id,ordinal:effects.length,kind:'SEND_TEXT',payload:{text}});
+          current=next(published.graph,node.id,'success')??null;
+          continue;
+        }
+      }
       if(node.type!=='media'&&(!('operation' in config)||config.operation!==node.type))throw new Error('AUTOMATION_EFFECT_CONFIG_INVALID');
       const waitId=input.effectWaitId?.({automationId:state.automationId,version:state.version,nodeId:node.id,step:state.steps})??randomUUID();
       ConversationEffectWaitSchema.parse({nodeId:node.id,operation:node.type,waitId});
@@ -448,6 +480,11 @@ export async function executeAutomation(
       return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:node.id,waitId}});
     }
     if(ioTypes.has(node.type)){
+      if(node.type==='ai-generate'&&node.data.knowledge!==undefined){
+        const profile=AiKnowledgeSchema.safeParse(node.data.knowledge);
+        if(node.data.aiConfigVersion!==1||!profile.success||profile.data.automationId!==state.automationId)
+          throw Error('AUTOMATION_AI_KNOWLEDGE_SCOPE');
+      }
       const kind=node.type==='http'?'IO_HTTP':node.type==='sql'?'IO_SQL':node.type==='code'?'IO_CODE':'IO_AI';
       const payload={...node.data,nodeType:node.type,runtimeStateVersion:stateVersion,variables};record.output={queued:true,kind};effects.push({nodeId:node.id,ordinal:effects.length,kind,payload});
       state.nodeId=node.id;state.waiting={kind:'IO',nodeId:node.id};return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:node.id}});

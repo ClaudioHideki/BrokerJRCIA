@@ -5,6 +5,8 @@ import type {SubflowSnapshot} from './subflow-dependencies.js';
 import {AutomationError} from './errors.js';
 export interface AiCredentialMetadata{id:string;organizationId:string;type:string;status:string;revision:number;metadata:Record<string,unknown>}
 export function assertAiCredentialPolicy(org:string,config:AiNodeConfig,current:AiCredentialMetadata|null){
+ if(config.operation==='generate'&&config.knowledge&&config.knowledge.organizationId!==org)
+  throw new AutomationError('AUTOMATION_AI_KNOWLEDGE_SCOPE',409);
  if(!current||current.organizationId!==org||current.id!==config.credentialId||current.type!=='AI_PROVIDER'||current.status!=='ACTIVE')throw new AutomationError('AUTOMATION_AI_CREDENTIAL_UNAVAILABLE',409);
  if(current.revision!==config.credentialRevision)throw new AutomationError('AUTOMATION_AI_CREDENTIAL_CHANGED',409);
  const parsed=AiCredentialPolicySchema.safeParse(current.metadata.aiPolicy);if(!parsed.success)throw new AutomationError('AUTOMATION_AI_POLICY_REQUIRED',409);
@@ -18,9 +20,17 @@ export async function assertAiPolicies(tx:TenantTransaction,org:string,snapshot:
   for(const node of current.graph.nodes){
    if(node.type.startsWith('ai-')&&node.data.aiConfigVersion!==undefined)try{
     const config=AiNodeConfigSchema.parse(node.data);if('ai-'+config.operation!==node.type)throw Error('invalid');
+    if(config.operation==='generate'&&config.knowledge&&config.knowledge.automationId!==current.automationId)
+      throw new AutomationError('AUTOMATION_AI_KNOWLEDGE_SCOPE',409);
     const row=(await tx.query<AiCredentialMetadata>(`select id,organization_id as "organizationId",type,status,revision,jsonb_build_object('aiPolicy',metadata->'aiPolicy') as metadata from automation_credentials where organization_id=$1 and id=$2 for share`,[org,config.credentialId])).rows[0]??null;
     assertAiCredentialPolicy(org,config,row);
-   }catch(error){const code=error instanceof AutomationError?error.code:'AUTOMATION_AI_CONFIG_INVALID';throw new AutomationError(code,409,[{nodeId:caller??node.id,field:'data.credentialId',code,message:'IA indisponível. Atualize a credencial e o modelo por nome; confira os preços estimados e o orçamento em Credenciais.'}]);}
+   }catch(error){
+    const code=error instanceof AutomationError?error.code:'AUTOMATION_AI_CONFIG_INVALID';
+    const scope=code==='AUTOMATION_AI_KNOWLEDGE_SCOPE';
+    throw new AutomationError(code,409,[{nodeId:caller??node.id,field:scope?'data.knowledge':'data.credentialId',code,
+      message:scope?'A base pertence a outro bot ou empresa. Remova-a e configure uma base própria.':
+        'IA indisponível. Confira a credencial, o modelo, os preços estimados e o orçamento em Credenciais.'}]);
+   }
    if(node.type==='subflow')await visit(await snapshot.resolve(String(node.data.automationId),Number(node.data.version)),caller??node.id);
   }
  };await visit(snapshot.root);

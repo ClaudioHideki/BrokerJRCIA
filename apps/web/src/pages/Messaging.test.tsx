@@ -384,6 +384,50 @@ describe('MessagingPage', () => {
     expect(await screen.findByText(/status ainda não confirmado/i)).toBeVisible();
     expect(screen.queryByText(/aviso_entrega.*APPROVED/i)).not.toBeInTheDocument();
   });
+  it('edita cabeçalho, rodapé, botões e exemplos sem somar o sufixo ao corpo ou permitir envio incompleto', async () => {
+    const submissions: unknown[] = [];
+    const request = loadedRequest({ onMutation(_path, init) {
+      submissions.push(JSON.parse(String(init?.body)));
+      return { id: '123456789012345', name: 'compra', language: 'pt_BR', category: 'MARKETING', status: 'APPROVED' };
+    } });
+    renderPage(clientFor(request, 'ADMIN'));
+    await screen.findByText('Olá, preciso de ajuda');
+    const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    change('Nome do novo template', 'compra');
+    change('Categoria do novo template', 'MARKETING');
+    change('Cabeçalho de texto', 'Oferta de {{1}}');
+    change('Exemplo do cabeçalho {{1}}', 'junho');
+    change('Texto do novo template', 'Olá, {{1}}! Para o item {{2}}, use o cupom {{3}} no site.');
+    change('Exemplo do corpo {{1}}', 'Ana');
+    change('Exemplo do corpo {{2}}', 'Livro');
+    change('Exemplo do corpo {{3}}', 'CUPOM');
+    change('Rodapé', 'Responda SAIR');
+    click('Adicionar resposta rápida');
+    click('Adicionar link');
+    change('Texto do botão 1', 'Ajuda');
+    change('Texto do botão 2', 'Finalizar');
+    change('URL do botão 2', 'https://example.org/{{1}}');
+    click('Mover botão 2 para cima');
+    expect(screen.queryByLabelText('Exemplo do corpo {{4}}')).not.toBeInTheDocument();
+    click('Enviar para aprovação da Meta');
+    expect(submissions).toHaveLength(0);
+    change('Exemplo de sufixo do botão 1', 'teste');
+    expect(screen.getByText('Olá, Ana! Para o item Livro, use o cupom CUPOM no site.')).toBeVisible();
+    click('Enviar para aprovação da Meta');
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0]).toEqual({
+      name: 'compra', category: 'MARKETING', language: 'pt_BR',
+      header: 'Oferta de {{1}}', headerExample: 'junho', footer: 'Responda SAIR',
+      body: 'Olá, {{1}}! Para o item {{2}}, use o cupom {{3}} no site.', bodyExamples: ['Ana', 'Livro', 'CUPOM'],
+      buttons: [{ type: 'URL', text: 'Finalizar', url: 'https://example.org/{{1}}', example: 'teste' },
+        { type: 'QUICK_REPLY', text: 'Ajuda' }],
+    });
+    expect(await screen.findByText(/compra.*APPROVED/)).toBeVisible();
+    expect(screen.queryByRole('option', { name: /compra/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Texto do botão 1')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Rodapé')).toHaveValue('');
+  });
   it('consulta a revisão oficial do template e distingue aprovação de ID ainda não observado', async () => {
     const submittedId = '123456789012346';
     const base = loadedRequest({ onMutation() {

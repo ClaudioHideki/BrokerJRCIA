@@ -1,0 +1,10 @@
+.flow-authors { margin-block: .45rem }
+.flow-authors > button, .flow-author-card > button { background: transparent; border: 0; color: #1454a4; cursor: pointer; padding: .5rem .5rem .5rem 0; font: inherit; font-weight: 600 }
+.flow-author-card { padding: 1rem; border: 1px solid #ccd9ed; background: white; border-radius: .65rem }
+.flow-author-card h2 { font-size: 1.05rem; margin: 0 }
+.flow-author-card p { max-width: 75ch; font-size: .9rem; color: #475569 }
+.flow-author-fields { display: flex; align-items: end; gap: .8rem; flex-wrap: wrap }
+.flow-author-fields label { display: grid; gap: .35rem; font-weight: 600; overflow-wrap: anywhere; min-width: 0; max-width: 100% }
+.flow-author-fields select { background: white; border: 1px solid #b9c7db; border-radius: .38rem; padding: .5rem; min-width: 0; color: #142947; font: inherit; font-weight: 400 }
+.flow-author-card button:disabled { cursor: default; opacity: .55 }
+.flow-author-card [role="status"] { font-size: .9rem }

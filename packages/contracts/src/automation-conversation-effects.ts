@@ -37,7 +37,8 @@ function mediaSchema<V extends 1 | 2>(version: V) {
     mediaRevision: positiveVersion, caption: boundedText(1024) });
 }
 export const MediaEffectConfigV1Schema = mediaSchema(1);
-export const MediaEffectConfigSchema = mediaSchema(2);
+export const MediaEffectConfigSchema = mediaSchema(2).extend({ voice:z.boolean().optional() })
+  .refine(value=>!value.voice||Boolean(value.caption.trim()),'Informe uma alternativa em texto para a nota de voz.');
 export type MediaEffectConfig = z.infer<typeof MediaEffectConfigSchema>;
 
 export function validateConversationAttribute(raw: ConversationAttributeDefinition, value: unknown): string | number | boolean {

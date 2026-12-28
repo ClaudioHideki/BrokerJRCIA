@@ -59,8 +59,9 @@ const help:Record<string,string>={
   'JRC-034':'Compare uma variável e ligue as saídas Sim e Não.',
 };
 const aliases:Record<string,string> = {
-  http:'webhook https api v2 payload json post integração n8n', condition:'condição', variable:'variável variáveis', handoff:'atendente atendimento fila',
-  input:'pergunta resposta', message:'mensagem enviar texto', subflow:'subfluxo', switch:'decidir',
+  http:'webhook https api v2 apiv2 payload json post get patch put integração n8n requisição consulta', condition:'condição regra se então', variable:'variável variáveis transformar', handoff:'transferir transferência atendente atendimento fila suporte',
+  input:'pergunta resposta capturar salvar', message:'mensagem enviar texto saudação', subflow:'subfluxo subgrupo', switch:'decidir',
+  delay:'esperar pausa aguardar',schedule:'horário expediente calendário',end:'finalizar terminar',media:'arquivo anexo',
 };
 export function available(item:CatalogBlock) {
   return (item.version??1)===1 && (!item.availability||item.availability==='AVAILABLE')
@@ -122,8 +123,13 @@ export function basicBlocks(rows:LibraryBlock[],voice:boolean) {
 }
 
 export function matchesBlock(block:LibraryBlock,term:string) {
+  if(!term)return true;
   if(block.id.startsWith('native-')&&term.length<3)return normalizeBlockSearch(block.name).startsWith(term);
+  if(/^jrc\s*[- ]?\d+$/.test(term))return block.id.toLowerCase().replace('-','')===term.replace(/[ -]/g,'');
   const primary=[block.name,block.id,block.category];
+  if(block.category==='RECONHECIMENTO DE DTMF')primary.push('teclas teclado dígitos');
+  if(/ticket|chamado/i.test(block.name))primary.push('ticket chamado');
   if(term.length>=3)primary.push(block.aliases);
-  return normalizeBlockSearch(primary.join(' ')).includes(term);
+  const index=normalizeBlockSearch(primary.join(' '));
+  return term.split(/\s+/).every(word=>index.includes(word));
 }

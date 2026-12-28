@@ -1,6 +1,9 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Integrar localmente as revisões do editor e dos eventos da central para [autoria e respostas configuráveis](docs/adr/0018-flow-autoria-e-respostas.md).
+- [ ] Validar permissões em clientes de teste, chamadas, sincronização documental e conectores com recibos antes da ativação por empresa.
+
 - [x] Separar histórico observado e controle de saída conforme a [decisão 0016](docs/adr/0016-meta-observacao.md).
 - [x] Organizar a [biblioteca por categoria](docs/operations/flow-blocos-editaveis.md) e conferir os [caminhos e contextos de fila](docs/operations/flow-rotas-e-filas.md) em simulação.
 

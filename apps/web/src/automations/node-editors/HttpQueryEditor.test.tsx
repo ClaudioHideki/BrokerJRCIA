@@ -138,3 +138,19 @@ describe('API v2 · corpo e prévia com valores fictícios',()=>{
   expect(screen.getByRole('button',{name:'Inserir variável'})).toBeDisabled();
  });
 });
+it('usa uma resposta de exemplo sem salvar os valores ou repetir a chamada',async()=>{
+ const request=vi.fn().mockResolvedValue(page());
+ const {changed}=harness(request,{...config,credentialId:id,credentialRevision:3});
+ await screen.findByRole('option',{name:/ERP da empresa/});
+ const choose=(name:string,value:string)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
+ choose('Conteúdo da resposta em caso de sucesso','selected');
+ choose('Resposta fictícia em JSON','{"pedido":{"status":"VALOR_PRIVADO"}}');
+ choose('Campo do retorno','pedido.status');
+ choose('Salvar campo em','situacao');
+ fireEvent.click(screen.getByRole('button',{name:'Adicionar ao mapeamento'}));
+ expect(changed.mock.lastCall?.[0]).toMatchObject({responseMode:'selected',responseFields:[{path:'pedido.status',target:'situacao'}]});
+ expect(JSON.stringify(changed.mock.calls)).not.toContain('VALOR_PRIVADO');
+ expect(request).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole('button',{name:'Remover situacao'}));
+ expect(changed.mock.lastCall?.[0]).toMatchObject({responseFields:[]});
+});

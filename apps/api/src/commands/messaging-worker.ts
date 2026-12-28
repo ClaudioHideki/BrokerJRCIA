@@ -1,3 +1,4 @@
+import {centralTurnTenants} from '../modules/messaging/central-turn.js';
 import {createEvolutionFleetRuntime} from '../modules/evolution-fleet/runtime.js';
 import {createCentralCatalogMaintenance} from './central-catalog-maintenance.js';
 import {createInteractiveTurns,interactiveReady,mirrorReady,singleTurn} from './branef-interactive.js';
@@ -118,6 +119,7 @@ export async function runMessagingWorker(
   preDispatch?:'preview'|'apply',
 ): Promise<void> {
   const config = loadWorkerConfig(environment);
+  const centralTenants=centralTurnTenants(environment.FLOW_CENTRAL_BURST_ORGS);
   if(queueSnapshot&&(config.lane!=='live-mirrors'||watch))throw new Error('MIRROR_QUEUE_SNAPSHOT_REQUIRES_SCOPED_ONE_SHOT');
   if(preDispatch&&(config.lane!=='live-mirrors'||watch||queueSnapshot))throw new Error('PRE_DISPATCH_REQUIRES_SCOPED_ONE_SHOT');
   if(config.lane==='individual-mirrors'){
@@ -317,7 +319,8 @@ export async function runMessagingWorker(
             await integrations.chatwoot?.initialIdentity?.runOnce(organizationId);
             await integrations.media?.runOnce(organizationId);
             await integrations.centralIngress?.runOnce(organizationId);
-            await integrations.centralDispatcher?.runOnce(organizationId);
+            if(watch&&centralTenants.has(organizationId))await integrations.centralDispatcher?.runOnce(organizationId,shutdown.signal);
+            else await integrations.centralDispatcher?.runOnce(organizationId);
             if(realtime&&environment.BRANEF_PERMANENT_REENTRY_SCOPE?.startsWith(organizationId+'/'))await deliver(organizationId);
             else await worker.runOnce(organizationId);
             await mirror(organizationId);

@@ -43,6 +43,14 @@ export function createChatwootRuntimeIngress(options:Options) {
    if(current.encryptedWebhookSecret!==snapshot.encryptedWebhookSecret)throw new Error('CENTRAL_CONTEXT_CHANGED');
    const event=decodeChatwootRuntimeEvent({...input,secret,binding:snapshot.binding,current:current.binding});
    if(event.kind==='IGNORED'||!event.dedupeKey)return {duplicate:false,eventId:null,conversationId:null,disposition:'IGNORED' as const};
+   if(event.kind==='CONTACT_MEDIA'&&event.attachments[0]?.kind==='audio'){
+     // No contact, conversation, media or callback changes for a legacy binding.
+     const enabled=await tx.query(`SELECT 1 FROM automation_bindings b
+       JOIN automation_versions v ON v.organization_id=b.organization_id AND v.automation_id=b.automation_id AND v.version=b.version
+       WHERE b.organization_id=$1 AND b.channel_id=$2 AND b.status='ACTIVE'
+       AND v.graph->'nodes' @> '[{"type":"start","data":{"entryConfigVersion":1,"audioInputVersion":1}}]'::jsonb LIMIT 1`,[org,event.scope.channelId]);
+     if(!enabled.rowCount)return {duplicate:false,eventId:null,conversationId:null,disposition:'IGNORED' as const};
+   }
    await tx.query('UPDATE central_transport_bindings SET callback_verified_at=now(),callback_credential_version=$3,callback_destination_revision=$4 WHERE organization_id=$1 AND integration_id=$2',[org,id,current.binding.credentialVersion,current.binding.destinationRevision]);
    const prior=(await tx.query<{id:string;conversation_id:string|null;disposition:string}>(`SELECT id,conversation_id,disposition FROM central_runtime_events
     WHERE organization_id=$1 AND channel_id=$2 AND event_key=$3`,[org,event.scope.channelId,event.dedupeKey])).rows[0];
@@ -133,6 +141,15 @@ export function createChatwootRuntimeIngress(options:Options) {
    let routed=false;
    if(allowed&&media){
     for(const attachment of media.attachments){
+     // One signed, canonical audio event is one utterance. Do not grant download
+     // authority by inserting it as a generic file into the document catalogue.
+     if(attachment.kind==='audio'){
+       const result=await router.routeWithinTransaction(tx,org,{channelId:event.channel_id,conversationId:event.conversation_id,
+         eventKey:`${event.event_key}:a${attachment.id}`,text:'',centralMedia:{type:'MEDIA',referenceId:event.id},
+         ...(media.transcript?{centralTranscript:media.transcript}:{})});
+       routed=Boolean(result.execution);
+       continue;
+     }
      const reference=(await tx.query<{id:string}>(`INSERT INTO central_flow_input_media(organization_id,channel_id,integration_id,conversation_id,event_id,origin,account_id,inbox_id,contact_id,
        remote_conversation_id,remote_message_id,attachment_id,destination_revision,credential_version,owner_revision,kind,file_name)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,[org,event.channel_id,event.integration_id,event.conversation_id,event.id,

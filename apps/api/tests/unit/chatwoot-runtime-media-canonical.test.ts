@@ -1,5 +1,15 @@
 import {expect,it} from 'vitest';
 const expected={version:1,contactId:301,attachments:[{id:401,kind:'image'},{id:402,kind:'document'}]};
+it('checks audio identity without trusting the sender-supplied MIME or URL',async()=>{
+ const {canonicalCentralMedia}=await import('../../src/modules/integrations/chatwoot-runtime-media.js');
+ const audio={...message,attachments:[attachment(401,'audio')]};
+ const scope={accountId:7,conversationId:101,messageId:201,expected:{version:1,contactId:301,attachments:[{id:401,kind:'audio'}]}};
+ expect(canonicalCentralMedia(audio,scope).attachments).toEqual([{id:401,kind:'audio',fileName:'anexo-401'}]);
+ const spoken=(transcribed_text:unknown)=>canonicalCentralMedia({...audio,attachments:[{...audio.attachments[0],transcribed_text}]},scope);
+ expect(spoken('  Quero agendar uma visita. ').transcript).toBe('Quero agendar uma visita.');
+ for(const bad of [' ','texto'.repeat(2000),'não\0usar',{}])expect(spoken(bad).transcript).toBeUndefined();
+ expect(()=>canonicalCentralMedia({...audio,attachments:[attachment(401)]},scope)).toThrow();
+});
 const attachment=(id=401,file_type='image')=>({id,message_id:201,account_id:7,file_type,data_url:'https://private.invalid/file',filename:'private.png'});
 const message={id:201,conversation_id:101,message_type:0,private:false,content:'NEVER_CAPTURE_CAPTION',content_type:'text',sender:{id:301,type:'contact'},created_at:1800000000,attachments:[attachment(),attachment(402,'file')]};
 async function parse(value:unknown=message){const path='../../src/modules/integrations/chatwoot-runtime-media.js';const module=await import(path).catch(()=>null);expect(module,'canonical central media validator').not.toBeNull();return module!.canonicalCentralMedia(value,{accountId:7,conversationId:101,messageId:201,expected});}

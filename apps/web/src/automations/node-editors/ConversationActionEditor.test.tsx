@@ -23,6 +23,16 @@ const node = (type = 'tag', data: Record<string, unknown> = {}): FlowNode => ({ 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 
 describe('scoped conversation action editor', () => {
+  it('offers a recorded reply only with an eligible OGG and a text alternative',async()=>{
+    const api=transport(),change=vi.fn();
+    vi.mocked(api.mediaCatalog).mockResolvedValue([{...asset,kind:'audio',mimeType:'audio/ogg',name:'voz.ogg'}]);
+    const source=node('media',{mediaEffectVersion:2,mediaId:resource,mediaRevision:2,caption:'Olá'});
+    const view=render(<ConversationActionEditor node={source} editable transport={api} onChange={change}/>);
+    fireEvent.click(await view.findByLabelText('Usar como resposta de voz'));
+    expect(change).toHaveBeenCalledWith(expect.objectContaining({voice:true}));
+    view.rerender(<ConversationActionEditor node={{...source,data:{...source.data,voice:true}}} editable transport={api} onChange={change}/>);
+    expect(view.getByLabelText('Resposta alternativa em texto')).toBeTruthy();
+  });
   it('collects Service Desk intake without a CRM owner and shows only advertised actions',async()=>{
     const api=transport(),change=vi.fn();
     vi.mocked(api.actionCatalog).mockResolvedValue({...catalog,profile:'CENTRAL',capabilities:{...catalog.capabilities,

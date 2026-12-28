@@ -14,16 +14,17 @@ export async function readAutomationAccess(tx:TenantTransaction,org:string):Prom
   from organizations o left join flow_features f on f.organization_id=o.id where o.id=$1`,[org]);
  return result.rows[0]??null;
 }
-export function automationAvailability(access:AutomationAccess|null,enabled:boolean,role:string,dependenciesReady=true){
+export function automationAvailability(access:AutomationAccess|null,enabled:boolean,role:string,dependenciesReady=true,authorPermission?:'EDIT'|'PUBLISH'|'READ'){
+ const author=role==='OPERATOR'&&(authorPermission==='EDIT'||authorPermission==='PUBLISH');
  const reasons:AutomationAvailabilityReason[]=[];
  if(access?.status!=='ACTIVE')reasons.push('ORGANIZATION_NOT_ACTIVE');
  if(!access?.moduleEnabled)reasons.push('AUTOMATION_MODULE_DISABLED');
- if(!['OWNER','ADMIN'].includes(role))reasons.push('AUTOMATION_PERMISSION_REQUIRED');
+ if(!author&&!['OWNER','ADMIN'].includes(role))reasons.push('AUTOMATION_PERMISSION_REQUIRED');
  const canEdit=reasons.length===0;
  if(!enabled)reasons.push('AUTOMATION_RUNTIME_DISABLED');
  if(enabled&&!dependenciesReady)reasons.push('AUTOMATION_DEPENDENCY_UNAVAILABLE');
  return {schemaVersion:1,engine:'AUTOMATION_RUNTIME_V2' as const,enabled,canRead:access!==null,
-  canEdit,canSimulate:canEdit,canPublish:canEdit&&enabled&&dependenciesReady,reasons};
+  canEdit,canSimulate:canEdit,canPublish:canEdit&&enabled&&dependenciesReady&&(!author||authorPermission==='PUBLISH'),reasons};
 }
 /** Production defaults to paused, matching API configuration. Never coerce the string "false" to true. */
 export function automationRuntimeEnabled(environment:NodeJS.ProcessEnv):boolean{

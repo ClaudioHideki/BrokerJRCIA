@@ -92,13 +92,7 @@ export const TemplateStatusResponseSchema = z.discriminatedUnion("observation", 
     checkedAt: z.iso.datetime(),
   }),
 ]);
-/** First commercial submission supports a fixed text BODY without variables. */
-export const CreateTextTemplateRequestSchema = z.strictObject({
-  name: z.string().regex(/^[a-z0-9_]{1,512}$/),
-  language: z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/),
-  category: z.enum(["UTILITY", "MARKETING"]),
-  body: z.string().trim().min(1).max(1024).refine(value => !/\{\{|\}\}/u.test(value)),
-});
+export * from './text-template.js';
 export const SubmittedTemplateSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
@@ -159,7 +153,6 @@ export type ConfigureBotRequest = z.infer<typeof ConfigureBotRequestSchema>;
 export type MessagingChannelView = z.infer<typeof MessagingChannelViewSchema>;
 export type TemplateView = z.infer<typeof TemplateViewSchema>;
 export type TemplateStatusResponse = z.infer<typeof TemplateStatusResponseSchema>;
-export type CreateTextTemplateRequest = z.infer<typeof CreateTextTemplateRequestSchema>;
 export type SubmittedTemplate = z.infer<typeof SubmittedTemplateSchema>;
 export type ConversationView = z.infer<typeof ConversationViewSchema>;
 export type MessageView = z.infer<typeof MessageViewSchema>;
