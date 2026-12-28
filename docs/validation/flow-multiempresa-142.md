@@ -4,6 +4,12 @@ Candidata de desenvolvimento em `codex/flow-multiempresa-142`, com base nas revi
 
 A [matriz de aceite das 142 opções](flow-142-aceite.csv) separa o que foi exercitado localmente do que precisa de homologação. Cada cenário é uma proposta de teste e não representa aprovação automática.
 
+## Conferência no editor compilado
+
+A central sintética carregou o editor incorporado da revisão `c2571c7`. Para cada código do catálogo, a rotina selecionou Chatbot ou URA, preencheu a busca, conferiu a opção, inseriu o bloco com o teclado, leu o nome no painel e desfez a inserção. Os 142 códigos passaram. A sessão só consultou dados fictícios, sem gravação remota ou chamada externa. Os arquivos da aplicação permanecem iguais nas revisões posteriores que atualizam testes e evidências.
+
+O editor reconheceu **18 opções nativas, 63 de preparação ou simulação, uma prévia de WhatsApp Flow e 60 rascunhos de voz**. Inserir um bloco testa a navegação. A homologação de cada função ainda exige conferir seus campos, executar o caso de aceite e testar o fornecedor quando houver.
+
 ## O que está disponível para verificar
 
 | Área | Comportamento e limite |
@@ -41,6 +47,7 @@ A medição abrange apenas o cálculo inicial em memória, da chamada ao motor a
 - No Edge local, o editor incorporado de `dd96c23` passou nos oito cenários da central sintética sem requisições externas, incluindo caixa, nota privada, decisão tipada, permissões de publicação e fechamento da sessão. A correção posterior do atalho de teste do operador foi verificada em componentes React.
 - A rodada final com isolamento padrão passou nos 147 testes de 13 arquivos. Um ensaio sem isolamento havia apresentado quatro falhas nos testes com substituição de dependências do recibo de mídia. Os quatro casos passaram individualmente e na repetição do lote com o isolamento do projeto.
 - Na [segunda execução no GitHub](https://github.com/ClaudioHideki/BrokerJRCIA/actions/runs/52388163476), o build, o editor incorporado e as migrações em banco vazio passaram. A suíte de unidade, contrato e HTTP teve 5.453 testes aprovados e uma divergência entre o inventário histórico e as permissões atuais. A comparação agora exige as concessões exatas em quatro ações de autoria e reconhece a validação de um fluxo como consulta. O registro histórico ficou intacto. Os 34 testes locais de auditoria, concessões e conhecimento passaram após o ajuste.
+- A [terceira execução](https://github.com/ClaudioHideki/BrokerJRCIA/actions/runs/52389621136) aprovou os 5.454 testes unitários, de contrato e HTTP e os 1.186 da suíte web. A etapa de integração teve 2.299 aprovações, 8 casos ignorados e duas falhas nos testes que comparavam o histórico e as políticas do PostgreSQL antes da migração 0105. Atualizei as expectativas para conferir a nova política, o hash da migração e os privilégios por coluna. Os dois arquivos completos passaram no PostgreSQL 16 local, com 28 testes. A alteração não modifica o SQL instalado. A aprovação da suíte remota completa precisa ser conferida na revisão final.
 - A revisão acrescentou proteção das referências da IA nas rotas de leitura do console, do editor incorporado e das versões antigas. Cobriu também a confirmação de mídia sem legenda, os destinos de erros HTTP, o código numérico de falha e a pausa no simulador para escritas com recibo inconclusivo.
 - A compilação web local sinalizou um pacote principal acima de 500 kB. Avaliar separação do editor e dos simuladores sob demanda antes de promover a candidata.
 - Rever as migrações com os demais desenvolvedores, homologar navegação e consistência do catálogo, verificar as permissões em ambiente isolado e confirmar a imagem por revisão antes de qualquer piloto. Sem habilitação por padrão do processamento em lote.

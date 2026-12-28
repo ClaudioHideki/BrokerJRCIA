@@ -242,6 +242,7 @@ describe('migrations PostgreSQL', () => {
       'whatsapp_group_automation_controls',
       'whatsapp_group_automation_sessions',
       'whatsapp_group_transport_facts',
+      'flow_author_grants',
       'flow_delegation_credentials',
       'flow_delegation_sessions',
       'flow_delegation_session_grants',
@@ -280,6 +281,7 @@ describe('migrations PostgreSQL', () => {
       ['jrc_app:whatsapp_group_automation_controls', ['SELECT','INSERT','UPDATE']],
       ['jrc_app:whatsapp_group_automation_sessions', ['SELECT','INSERT','UPDATE']],
       ['jrc_app:whatsapp_group_transport_facts', ['SELECT','INSERT','UPDATE']],
+      ['jrc_app:flow_author_grants', ['SELECT','INSERT']],
       ['jrc_app:flow_delegation_credentials', ['SELECT','INSERT','UPDATE']],
       ['jrc_app:flow_delegation_sessions', ['SELECT','INSERT','UPDATE']],
       ['jrc_app:flow_delegation_session_grants', ['SELECT','INSERT','UPDATE','DELETE']],
@@ -338,6 +340,7 @@ describe('migrations PostgreSQL', () => {
       'whatsapp_group_automation_controls',
       'whatsapp_group_automation_sessions',
       'whatsapp_group_transport_facts',
+      'flow_author_grants',
       'flow_delegation_credentials',
       'flow_delegation_sessions',
       'flow_delegation_session_grants',
@@ -388,6 +391,14 @@ describe('migrations PostgreSQL', () => {
       relrowsecurity: true,
       relforcerowsecurity: true,
     })));
+  });
+
+  it('permite atualizar somente a política da concessão no Flow', async () => {
+    const grants = await oneRow<{policy:boolean;actor:boolean;organization:boolean}>(database.pool,
+      `select has_column_privilege('jrc_app','flow_author_grants','policy','UPDATE') as policy,
+              has_column_privilege('jrc_app','flow_author_grants','user_id','UPDATE') as actor,
+              has_column_privilege('jrc_app','flow_author_grants','organization_id','UPDATE') as organization`);
+    expect(grants).toEqual({policy:true,actor:false,organization:false});
   });
 
   it('mantém policies limitadas aos comandos previstos', async () => {
@@ -447,6 +458,7 @@ describe('migrations PostgreSQL', () => {
         'evolution_history_maintenance','evolution_cleanup_history_maintenance','evolution_cleanup_io_maintenance','evolution_io_history_maintenance']
         .map(policyname=>({policyname,roles:['jrc_migrator'],cmd:'ALL'})),
       {policyname:'evolution_binding_tenant',roles:['jrc_app'],cmd:'SELECT'},
+      {policyname:'flow_author_tenant',roles:['jrc_app'],cmd:'ALL'},
       {policyname:'flow_origins_tenant_read',roles:['jrc_app'],cmd:'SELECT'},
       {policyname:'flow_origins_platform',roles:['jrc_platform'],cmd:'ALL'},
       {policyname:'flow_origins_migrator',roles:['jrc_migrator'],cmd:'ALL'},
