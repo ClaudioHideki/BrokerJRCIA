@@ -5,14 +5,14 @@ type Remote = {id:number;account_id:number;inbox_id:number;status:string;
   branef_resolution?:{enabled?:boolean|undefined;menu_reentry?:boolean|undefined}|null|undefined;
   meta:{sender:{id:number};assignee:unknown;team:unknown;assignee_type?:string|null|undefined}};
 
-function configured(config:string|undefined,s:Scope) {
-  return config===[s.organizationId,s.channelId,s.integrationId,s.accountId,s.inboxId].join('/');
+export function matchesPermanentReentryScope(config:string|undefined,s:Omit<Scope,'channelId'> & { channelId?:string }) {
+  return Boolean(s.channelId)&&config===[s.organizationId,s.channelId,s.integrationId,s.accountId,s.inboxId].join('/');
 }
 
 export function canLookUpRoute(config:string|undefined,s:Scope,entry:{
   kind:string;payload:Record<string,unknown>;direction:string;source:string;attempted:boolean;owned:boolean
 }):boolean {
-  return configured(config,s)&&entry.owned&&!entry.attempted&&entry.kind==='MIRROR_MESSAGE'&&
+  return matchesPermanentReentryScope(config,s)&&entry.owned&&!entry.attempted&&entry.kind==='MIRROR_MESSAGE'&&
     entry.direction==='INCOMING'&&entry.source==='CONTACT'&&
     !['operation','contactId','sourceId','conversationId','remoteMessageId','liveIngressProof','mirrorProtocol',
       'reviewedInboxTarget','preDispatchRecovery'].some(key=>key in entry.payload);
@@ -100,7 +100,7 @@ export function retainedClosure(r:Remote):boolean {
   return agent===null||typeof agent==='object'&&('type' in agent?agent.type==='user':r.meta.assignee_type==='User');
 }
 export function canReuse(config:string|undefined,s:Scope,r:Remote,id:number,contact:number,reviewed?:string,next?:string):boolean {
-  return configured(config,s) &&
+  return matchesPermanentReentryScope(config,s) &&
     r.id === id && r.account_id === s.accountId && r.inbox_id === s.inboxId && r.meta.sender.id === contact &&
     (retainedClosure(r) || (r.status === 'pending' || r.status === 'resolved' || (r.status==='open' && !!next && reviewed===next+'/'+id)) &&
       r.meta.team === null && r.meta.assignee === null && r.meta.assignee_type==null);

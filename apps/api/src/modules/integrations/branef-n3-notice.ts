@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { TenantTransaction } from '../../db/tenant-transaction.js';
 import type { EnqueueOutgoingInput } from '../messaging/repository.js';
+import { matchesPermanentReentryScope } from './permanent-reentry.js';
 
 const identifier = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const notice = z.strictObject({
@@ -13,8 +14,7 @@ export type BranefN3Notice = z.infer<typeof notice>;
 
 type Scope = { organizationId: string; channelId?: string; integrationId: string; accountId: number; inboxId: number };
 export function branefN3Scope(scope:Scope): boolean {
-  return Boolean(scope.channelId) &&
-    process.env.BRANEF_PERMANENT_REENTRY_SCOPE === [scope.organizationId,scope.channelId,scope.integrationId,scope.accountId,scope.inboxId].join('/');
+  return matchesPermanentReentryScope(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,scope);
 }
 
 export function readBranefN3Notice(attributes:Record<string,unknown>):BranefN3Notice|undefined {

@@ -12,6 +12,7 @@ import { lockAttendanceChannel,resolveAttendanceScope } from './repository.js';
 import { AttendanceError } from './types.js';
 import {classificationScope} from '../integrations/chatwoot-attendance-store.js';
 import {supportsAttendanceInbox} from '../integrations/chatwoot-attendance-service.js';
+import {matchesPermanentReentryScope} from '../integrations/permanent-reentry.js';
 
 type Options=ResumeServiceOptions & {client?(account:AccountRow):ChatwootClient};
 const safeError=(error:unknown,fallback:string)=>error instanceof AttendanceError?error.code:fallback;
@@ -150,7 +151,9 @@ export function createAttendanceResumeWorker(options:Options) {
         await phase(op,lease,'CLEAR_AGENT');dispatched=true;await client.clearAttendanceAssignment(scope.accountId,remote,'AGENT');
         await phase(op,lease,'CLEAR_TEAM');await client.clearAttendanceAssignment(scope.accountId,remote,'TEAM');
         await phase(op,lease,'PENDING_STATUS');
-        await client.pendingAttendanceConversation(scope.accountId,remote,s.target.kind==='NEW_SESSION'&&transport==='BROKER_TRANSPORT');
+        const restartUra=s.target.kind==='NEW_SESSION'&&transport==='BROKER_TRANSPORT'&&
+          matchesPermanentReentryScope(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,scope);
+        await client.pendingAttendanceConversation(scope.accountId,remote,restartUra);
         await phase(op,lease,'READBACK');
         const after=await client.attendanceConversation(scope.accountId,remote);
         if(after.inbox_id!==scope.inboxId||after.status!=='pending'||after.meta.assignee!==null||after.meta.team!==null||after.updated_at===undefined||after.updated_at<before.updated_at)
