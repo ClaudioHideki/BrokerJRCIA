@@ -1,4 +1,4 @@
-import { afterAll,beforeAll,describe,expect,it } from 'vitest';
+import { afterAll,afterEach,beforeAll,describe,expect,it,vi } from 'vitest';
 import { attendanceDatabase } from './helpers/attendance.js';
 import { resumeFixture } from './helpers/attendance-resume.js';
 import { createAttendanceResumeWorker } from '../../src/modules/attendance/resume-worker.js';
@@ -13,6 +13,7 @@ import { createExecutionService } from '../../src/modules/automations/service.js
 describe('resume coordination across the database and central',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
   beforeAll(async()=>{db=await attendanceDatabase();},60000);afterAll(async()=>{await db?.dispose();});
+  afterEach(()=>{vi.unstubAllEnvs();});
   it('explains a queued execution with zero attempts as remote human control',async()=>{
     const t=await resumeFixture(db),id=randomUUID();
     const binding=(await db.database.pool.query('select id from automation_bindings where organization_id=$1',[t.org])).rows[0].id;
@@ -20,10 +21,12 @@ describe('resume coordination across the database and central',()=>{
       values($1,$2,$3,1,$4,$5,$6,'synthetic-blocked',$7)`,[t.org,id,t.automation,binding,t.channel,t.conversation,randomUUID()]);
     expect(await createExecutionService({transact:db.transact}).get(t.org,id)).toMatchObject({status:'QUEUED',attendanceDiagnostic:{allowed:false,reason:'HUMAN_CONTROL'}});
   });
-  it('confirms three distinct remote mutations before activating a single fresh cycle',async()=>{
+  it.each([false,true])('confirms one fresh cycle with BRANEF inbox in scope: %s',async selected=>{
     const t=await resumeFixture(db),op=await t.reserve(),w=createAttendanceResumeWorker({transact:db.transact,client:t.client});
+    const scope=t.scope;
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,scope.accountId,selected?scope.inboxId:scope.inboxId+1].join('/'));
     expect(await w.processAttendanceResume(op.id,t.org)).toMatchObject({state:'APPLIED'});
-    expect(t.writes).toEqual([{assignee_id:null},{team_id:null},{status:'pending'}]);
+    expect(t.writes).toEqual([{assignee_id:null},{team_id:null},selected?{status:'pending',jrc_restart_ura:true}:{status:'pending'}]);
     expect(await db.transact(t.org,tx=>readChatwootAttendanceGate(tx,{organizationId:t.org,channelId:t.channel,conversationId:t.conversation})))
       .toMatchObject({allowed:true,state:'READY',cycle:2});
     await w.processAttendanceResume(op.id,t.org);expect(t.writes).toHaveLength(3);
