@@ -1,4 +1,5 @@
 import { AttendanceError } from '../../modules/attendance/types.js';
+import {withoutKnowledge} from '../../modules/automations/knowledge-view.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -27,10 +28,12 @@ export async function registerFlowRoutes(app:FastifyInstance,options:FlowRouteOp
     const status=error instanceof MessagingRepositoryError?error.status:error instanceof ChatwootError?502:known?candidate.statusCode!:candidate.validation||error instanceof z.ZodError?400:candidate.statusCode===413?413:500;
     reply.code(status).type('application/problem+json').send({type:'about:blank',title:'Flows request failed',status,code:known?error.code:status===400?'INVALID_REQUEST':'FLOWS_UNAVAILABLE',details:error instanceof FlowError?error.details:[],requestId:request.id});
   });
+  const editors=new WeakSet<FastifyRequest>();
   const guard=(write:boolean)=>async(req:FastifyRequest,reply:FastifyReply)=>{
     const auth=req.authentication;
     const role=auth?.kind==='JWT'?await options.resolveCurrentRole(auth.actorId,auth.organizationId):null;
     if(!role||write&&!['OWNER','ADMIN'].includes(role))return reply.code(403).send({code:'FORBIDDEN',status:403});
+    if(role==='OWNER'||role==='ADMIN')editors.add(req);
   };
   const read=[authenticateRequest(options),guard(false)],write=[authenticateRequest(options),guard(true)];
   const api=app.withTypeProvider<ZodTypeProvider>(),service=options.service;
@@ -54,7 +57,10 @@ export async function registerFlowRoutes(app:FastifyInstance,options:FlowRouteOp
   });
   const enabled=async(org:string)=>{if(!(await service.status(org)).enabled)throw new FlowError('FLOWS_DISABLED',403);};
   api.get('/v1/flows/status',{preHandler:read,schema:{querystring:empty}},req=>service.status(tenant(req)));
-  api.get('/v1/flows',{preHandler:read,schema:{querystring:empty}},req=>service.list(tenant(req)));
+  api.get('/v1/flows',{preHandler:read,schema:{querystring:empty}},async req=>{
+    const page=await service.list(tenant(req));
+    return editors.has(req)?page:{...page,data:page.data.map(row=>({...row,graph:withoutKnowledge(row.graph)}))};
+  });
   api.get('/v1/flows/channels',{preHandler:read,schema:{querystring:empty}},req=>service.channels(tenant(req)));
   api.get('/v1/flows/library',{preHandler:read,schema:{querystring:empty}},async req=>{
     await enabled(tenant(req));return {data:[{id:'welcome',name:'Boas-vindas',description:'Receba o cliente com uma mensagem personalizada.',graph:welcomeFlow()},{id:'triage',name:'Triagem para atendimento',description:'Colete nome e motivo e transfira para atendimento humano.',graph:triageFlow()}]};
@@ -65,7 +71,10 @@ export async function registerFlowRoutes(app:FastifyInstance,options:FlowRouteOp
   api.post('/v1/flows',{preHandler:write,schema:{querystring:empty,body:draft}},async(req,reply)=>{
     const result=await service.create(tenant(req),req.body);return reply.code(201).send(result);
   });
-  api.get('/v1/flows/:id',{preHandler:read,schema:{params,querystring:empty}},req=>service.get(tenant(req),req.params.id));
+  api.get('/v1/flows/:id',{preHandler:read,schema:{params,querystring:empty}},async req=>{
+    const row=await service.get(tenant(req),req.params.id);
+    return editors.has(req)?row:{...row,graph:withoutKnowledge(row.graph)};
+  });
   api.put('/v1/flows/:id',{preHandler:write,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},req=>service.save(tenant(req),req.params.id,req.body));
   api.get('/v1/flows/:id/export',{preHandler:read,schema:{params,querystring:empty}},async req=>{
     const flow=await service.get(tenant(req),req.params.id);return {format:'jrc-broker-flows/1',flow:{name:flow.name,graph:graphWithoutAiKnowledge(flow.graph)}};

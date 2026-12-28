@@ -160,8 +160,20 @@ export async function executeAutomation(
           if(!selected)delete variables[field.target];
           else variables[field.target]=stateVersion===1?runtimeText(selected.fields[field.target]):runtimeJson(selected.fields[field.target]);
         }
-        if(!selected&&outcome==='success')outcome=waiting.data.httpConfigVersion===2?'unknown':'error';
-        output=selected?.status??null;
+        const status=rawOutput&&typeof rawOutput==='object'&&Object.hasOwn(rawOutput,'status')
+          ?(rawOutput as Record<string,unknown>).status:undefined;
+        const known=typeof status==='number'&&Number.isInteger(status)&&(
+          (outcome==='client_error'&&status>=400&&status<500)||
+          (outcome==='server_error'&&status>=500&&status<600));
+        const uncertainWrite=waiting.data.httpConfigVersion===2&&(status===408||outcome==='server_error');
+        if(!selected&&(outcome==='success'||uncertainWrite))outcome='unknown';
+        // In live dispatch the outbox stays UNKNOWN and never schedules a
+        // resume for a write without a receipt. Stop the synthetic turn too.
+        if(input.flowSimulation&&waiting.data.httpConfigVersion===2&&(outcome==='unknown'||outcome==='timeout')){
+          trace.push({nodeId:waiting.id,type:waiting.type,label:waiting.label,input:{},output:{outcome:'unknown',pending:true}});
+          return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:waiting.id}});
+        }
+        output=selected?.status??(known&&!uncertainWrite?status:null);
       }
       if(safeKey(target))variables[target]=stateVersion===1?runtimeJson(runtimeText(runtimeJson(output??null))):runtimeJson(output);
       const allowed=automationNodePorts(waiting);

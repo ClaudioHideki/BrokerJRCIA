@@ -7,6 +7,22 @@ describe('Flow | autorização por empresa',()=>{
  let h:Awaited<ReturnType<typeof attendanceDatabase>>;
  beforeAll(async()=>{h=await attendanceDatabase()});
  afterAll(async()=>{await h?.dispose()});
+ it('revalida o administrador em cada transação e impede uso após rebaixamento',async()=>{
+  const tenant=await seedAttendanceTenant(h.database),admin=randomUUID();
+  const db=h.database.pool;
+  await db.query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,'synthetic')",[admin,admin+'@example.test']);
+  await db.query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'ADMIN')",[tenant.org,admin]);
+  await db.query('INSERT INTO flow_features(organization_id,enabled) VALUES($1,true)',[tenant.org]);
+  const active=createFlowAuthors({...h,enabled:true}).scoped(tenant.org,admin,'PUBLISH');
+  const source=await active.get(tenant.org,tenant.automation);
+  const created=await active.create(tenant.org,{name:'Autoria',graph:source.draft.graph},randomUUID());
+  await active.publish(tenant.org,created.id,1);
+  await db.query("UPDATE memberships SET role='OPERATOR' WHERE organization_id=$1 AND user_id=$2",[tenant.org,admin]);
+  await expect(active.publish(tenant.org,created.id,1)).rejects.toMatchObject({statusCode:403});
+  await expect(active.save(tenant.org,created.id,{name:'Recusado',graph:source.draft.graph,revision:1})).rejects.toMatchObject({statusCode:403});
+  const current=await db.query('SELECT active_version FROM automation_definitions WHERE organization_id=$1 AND id=$2',[tenant.org,created.id]);
+  expect(current.rows[0].active_version).toBe(1);
+ });
  it('isola duas empresas, protege a revisão e revoga no próprio commit de edição',async()=>{
   const a=await seedAttendanceTenant(h.database),b=await seedAttendanceTenant(h.database);
   const db=h.database.pool,operator=randomUUID();

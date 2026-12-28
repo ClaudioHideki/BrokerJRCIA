@@ -1,6 +1,7 @@
 import {FlowExecutionQuerySchema,FlowExecutionPageSchema,FlowExecutionDetailSchema} from '@jrc/contracts';
 import {prepareExecutionSearch,readExecutionPage} from '../../automations/execution-inspection.js';
 import {readDelegatedExecution} from './executions.js';
+import {withoutKnowledge} from '../../automations/knowledge-view.js';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {AUTOMATION_NODE_CATALOG_V1,AutomationGraphV1Schema,type AutomationGraphV1,type ActionResourceWrite} from '@jrc/contracts';
@@ -50,7 +51,7 @@ export interface Mapping {integration_id:string;channel_id:string;inbox_id:strin
 interface SessionRow {id:string;actor_kind:'BROKER'|'JRC_NATIVE';user_id:string|null;auth_version:number|null;
  credential_id:string|null;credential_revision:number|null;external_actor_id:string|null;nonce:string;
  account_id:string;destination_origin:string;destination_revision:number;account_credential_version:number}
-export interface Authority {session:SessionRow;role:string;account:AccountRow;grants:Mapping[]}
+export interface Authority {session:SessionRow;role:string;account:AccountRow;grants:Mapping[];canReadKnowledge?:boolean}
 export interface FlowOriginCapability {kind:'STOCK'|'JRC_NATIVE';revision:number;host_source_sha:string|null;host_image_digest:string|null;fence_protocol_version:number|null}
 export async function readFlowOriginCapability(tx:TenantTransaction,a:AccountRow,knownNativeOrigins?:ReadonlySet<string>):Promise<FlowOriginCapability>{
  const row=(await tx.query<FlowOriginCapability&{revoked_at:Date|null}>('SELECT * FROM lock_current_flow_origin_capability($1)',[a.base_url])).rows[0];
@@ -135,7 +136,7 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
   await lockOwnershipMutations(tx,access.organizationId);
   const s=(await tx.query<SessionRow>(`SELECT *
    FROM flow_delegation_sessions WHERE organization_id=$1 AND token_hash=$2 FOR SHARE`,[access.organizationId,digest(access.token)])).rows[0];
-  if(!s)fail();let role:string;
+  if(!s)fail();let role:string,credentialCanEdit=true;
   if(s.actor_kind==='BROKER'){
    if(!s.user_id||s.auth_version===null)fail();
    role=await brokerMember(tx,{organizationId:access.organizationId,actorId:s.user_id,authVersion:s.auth_version},action!=='flow:read');
@@ -143,6 +144,7 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
    await requireAutomationDraftAccess(tx,access.organizationId);
    const c=(await tx.query<{revision:number;scopes:FlowScope[];created_by:string;issuer_auth_version:number}>(`SELECT * FROM flow_delegation_credentials WHERE organization_id=$1 AND id=$2 FOR SHARE`,[access.organizationId,s.credential_id])).rows[0];
    if(!c||c.revision!==s.credential_revision||!c.scopes.includes(action))fail();
+   credentialCanEdit=c.scopes.includes('flow:edit');
    await brokerMember(tx,{organizationId:access.organizationId,actorId:c.created_by,authVersion:c.issuer_auth_version},true);
    const now=Number((await tx.query<{now:string}>("SELECT extract(epoch FROM clock_timestamp())*1000 AS now")).rows[0]!.now);
    if(!decision||now-decision.checkedAt<0||now-decision.checkedAt>30000||decision.request.nonce!==s.nonce||decision.request.externalActorId!==s.external_actor_id||decision.request.accountId!==Number(s.account_id)||decision.request.destinationRevision!==s.destination_revision||!decision.value.member||!decision.value.accountActive||!decision.value.featureEnabled||decision.value.role===null||action!=='flow:read'&&decision.value.role!=='administrator')fail();
@@ -166,7 +168,10 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
    const now=Number((await tx.query<{now:string}>("SELECT extract(epoch FROM clock_timestamp())*1000 AS now")).rows[0]!.now);
    if(!decision||now-decision.checkedAt<0||now-decision.checkedAt>30000)fail();
   }
-  return {session:s,role,account:a,grants:current.map(row=>({...row,scopes:grants.find(g=>g.integration_id===row.integration_id)!.scopes}))};
+  // Both the live host role and the session grants must permit editing.
+  // Session issuance stores the same set of scopes on every selected inbox.
+  const canReadKnowledge=credentialCanEdit&&(role==='OWNER'||role==='ADMIN')&&grants.every(g=>g.scopes.includes('flow:edit'));
+  return {session:s,role,account:a,canReadKnowledge,grants:current.map(row=>({...row,scopes:grants.find(g=>g.integration_id===row.integration_id)!.scopes}))};
  }
  function grantsAllow(state:Authority,rows:Mapping[],action:FlowScope){
   if(!rows.length||rows.some(scope=>!state.grants.some(g=>sameMapping(g,scope)&&g.scopes.includes(action))))fail();
@@ -290,6 +295,7 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
    return options.transact(org,tx=>transaction(tx,work,decision));
   };
   return {...createAutomationService({...options.automation,repository:delegatedRepository,transact}),_transact:transact,
+   _canReadKnowledge:()=>state?.canReadKnowledge===true,
    _releaseBind:async()=>{if(request.bind)await cutovers.releaseBinding(access,request.bind,bindReceipt);}};
  }
  async function resourceScoped(access:FlowAccess,id:string,channelId:string,action:'flow:read'|'flow:edit'){
@@ -482,7 +488,12 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
     return {revoked:true};
    });
   },
-  async list(access:FlowAccess,raw:unknown={}){const input=z.strictObject({pageSize:z.number().int().min(1).max(100).default(50),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/).optional()}).parse(raw);return scoped(access,{action:'flow:read'}).list(access.organizationId,{pageSize:input.pageSize,...(input.cursor===undefined?{}:{cursor:input.cursor})});},
+  async list(access:FlowAccess,raw:unknown={}){
+   const input=z.strictObject({pageSize:z.number().int().min(1).max(100).default(50),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/).optional()}).parse(raw);
+   const service=scoped(access,{action:'flow:read'});
+   const page=await service.list(access.organizationId,{pageSize:input.pageSize,...(input.cursor===undefined?{}:{cursor:input.cursor})});
+   return service._canReadKnowledge()?page:{...page,data:page.data.map(row=>({...row,draft:{...row.draft,graph:withoutKnowledge(row.draft.graph)}}))};
+  },
   async executions(access:FlowAccess,id:string,raw:unknown){
    z.uuid().parse(id);const input=FlowExecutionQuerySchema.parse(raw),common=scoped(access,{action:'flow:executions:read',id});
    return common._transact(access.organizationId,async tx=>{
@@ -502,7 +513,11 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
     return FlowExecutionDetailSchema.parse({...await readDelegatedExecution(tx,access.organizationId,id,executionId,bound.map(row=>row.channel_id)),scope:{capabilityVersion:1,organizationId:access.organizationId,rootAutomationId:id,accountId:Number(bound[0]!.account_id),inboxIds:bound.map(row=>Number(row.inbox_id)),revision}});
    });
   },
-  get:(access:FlowAccess,id:string)=>scoped(access,{action:'flow:read',id}).get(access.organizationId,id),
+  async get(access:FlowAccess,id:string){
+   const service=scoped(access,{action:'flow:read',id});
+   const row=await service.get(access.organizationId,id);
+   return service._canReadKnowledge()?row:{...row,draft:{...row.draft,graph:withoutKnowledge(row.draft.graph)}};
+  },
   async status(access:FlowAccess){const common=scoped(access,{action:'flow:read'}),result=await common.status(access.organizationId);
    const decision=await nativeDecision(access);return options.transact(access.organizationId,async tx=>{const state=await authority(tx,access,'flow:read',decision);
     const permitted=(scope:FlowScope)=>state.grants.length>0&&state.grants.every(grant=>grant.scopes.includes(scope));
@@ -593,7 +608,12 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
    });
   },
   save:(access:FlowAccess,id:string,raw:unknown)=>{const input=FlowDraftSaveSchema.parse(raw);return scoped(access,{action:'flow:edit',id,scopeRevision:input.expectedScopeRevision,mutation:'FLOW_DRAFT_SAVED'}).save(access.organizationId,id,input);},
-  publish:(access:FlowAccess,id:string,raw:unknown)=>{const input=FlowPublishSchema.parse(raw);return scoped(access,{action:'flow:publish',id,scopeRevision:input.expectedScopeRevision,mutation:'FLOW_PUBLISHED'}).publish(access.organizationId,id,input.revision);},
+  async publish(access:FlowAccess,id:string,raw:unknown){
+   const input=FlowPublishSchema.parse(raw);
+   const service=scoped(access,{action:'flow:publish',id,scopeRevision:input.expectedScopeRevision,mutation:'FLOW_PUBLISHED'});
+   const row=await service.publish(access.organizationId,id,input.revision);
+   return service._canReadKnowledge()?row:{...row,graph:withoutKnowledge(row.graph)};
+  },
   prepareCutover:cutovers.prepare,
   getCutover:cutovers.get,
   reconcileCutover:cutovers.reconcile,
@@ -621,15 +641,19 @@ export function createFlowDelegationService(options:FlowDelegationOptions){
     try{await delegated._releaseBind();}catch(error){if(failure!==undefined)throw new AggregateError([failure,error],'Flow bind and nomination cleanup failed');throw error;}
    }
   },
-  versions:(access:FlowAccess,id:string)=>scoped(access,{action:'flow:read',id}).versions(access.organizationId,id),
+  async versions(access:FlowAccess,id:string){
+   const service=scoped(access,{action:'flow:read',id});
+   const page=await service.versions(access.organizationId,id);
+   return service._canReadKnowledge()?page:{...page,data:page.data.map(row=>({...row,graph:withoutKnowledge(row.graph)}))};
+  },
   async versionsPage(access:FlowAccess,id:string,raw:unknown={}){
    const input=z.strictObject({pageSize:z.number().int().min(1).max(1).default(1),cursor:z.string().regex(/^[1-9][0-9]{0,8}$/).optional()}).parse(raw),decision=await nativeDecision(access);
    return options.transact(access.organizationId,async tx=>{
     const state=await guard(tx,access,{action:'flow:read',id},decision),bound=await definitionScope(tx,access.organizationId,id,state,'flow:read');
     const rows=(await tx.query<import('../../automations/repository.js').VersionRow>(`SELECT automation_id AS "automationId",organization_id AS "organizationId",version,graph,checksum,published_at AS "publishedAt" FROM automation_versions WHERE organization_id=$1 AND automation_id=$2 AND ($3::integer IS NULL OR version<$3) ORDER BY version DESC LIMIT 2`,[access.organizationId,id,input.cursor?Number(input.cursor):null])).rows;
     for(const row of rows.slice(0,1))await graphScope(tx,access.organizationId,row.graph,state,bound.rows);
-    await guard(tx,access,{action:'flow:read',id},decision);
-    return {data:rows.slice(0,1).map(row=>({schemaVersion:1 as const,automationId:row.automationId,organizationId:row.organizationId,version:row.version,graph:row.graph,checksum:row.checksum,publishedAt:row.publishedAt.toISOString()})),nextCursor:rows.length>1?String(rows[0]!.version):null};
+    const current=await guard(tx,access,{action:'flow:read',id},decision);
+    return {data:rows.slice(0,1).map(row=>({schemaVersion:1 as const,automationId:row.automationId,organizationId:row.organizationId,version:row.version,graph:current.canReadKnowledge?row.graph:withoutKnowledge(row.graph),checksum:row.checksum,publishedAt:row.publishedAt.toISOString()})),nextCursor:rows.length>1?String(rows[0]!.version):null};
    });
   },
   validate:(access:FlowAccess,id:string)=>scoped(access,{action:'flow:read',id}).validate(access.organizationId,id),

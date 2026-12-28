@@ -25,6 +25,12 @@ const authority=(org:string,r:Receipt)=>({organizationId:org,channelId:r.channel
 const matches=(r:Receipt,b:CentralRuntimeEventBinding)=>r.channel_id===b.channelId&&r.origin===b.origin&&r.destination_revision===b.destinationRevision&&
  r.credential_version===b.credentialVersion&&r.owner_revision===b.ownerRevision;
 
+// The central may store an absent caption as null. Confirmation still requires the exact attachment.
+function matchesReceiptText(content:MessageContent,received:string|null):boolean {
+ if(content.type==='MEDIA')return (received===null?'':received)===(content.caption??'');
+ return content.type==='TEXT'&&content.text.trim().length>0&&received===content.text;
+}
+
 /** Caller locks the channel before enqueueOutgoing. Enqueue acknowledgment is not transport delivery. */
 export async function reserveCentralAutomationSend(tx:TenantTransaction,item:OutboxRow,message:Message) {
  const integration=(await tx.query<{integration_id:string}>('SELECT integration_id FROM central_transport_bindings WHERE organization_id=$1 AND channel_id=$2',[item.organizationId,item.channelId])).rows[0];
@@ -100,7 +106,7 @@ export function createCentralDispatcher(options:Options) {
    const message=(await tx.query<{content:{type:string;text:string}}>('SELECT content FROM messaging_messages WHERE organization_id=$1 AND id=$2 FOR UPDATE',[org,r.message_id])).rows[0];
    if(canonical.id!==remoteId||canonical.message_type!=='outgoing'||canonical.private||canonical.content_type!==undefined&&canonical.content_type!=='text'||
     (prepared.content.type==='MEDIA'?!attachmentProven:Boolean(canonical.attachments?.length))||
-    canonical.content!==prepared.text||!message||canonical.content_attributes.jrc_broker_message_id!==r.message_id||
+    !matchesReceiptText(prepared.content,canonical.content)||!message||canonical.content_attributes.jrc_broker_message_id!==r.message_id||
     canonical.content_attributes.jrc_broker_dispatch_proof!==current.dispatch_proof||!current.sender_id||canonical.sender?.id!==Number(current.sender_id)||
     canonical.sender.type!==undefined&&canonical.sender.type!=='user'||!['sent','delivered','read'].includes(canonical.status??'')||
     canonical.created_at*1000<r.created_at.getTime()-300000)throw new Error('CENTRAL_RECEIPT_NOT_PROVEN');
@@ -127,7 +133,7 @@ export function createCentralDispatcher(options:Options) {
    if(conversation.inbox_id!==c.binding.inboxId)throw new Error('CENTRAL_CONTEXT_CHANGED');
    const candidates=r.ack_message_id!==null?[await client.canonicalMessage(c.binding.accountId,c.binding.inboxId,conversationId,Number(r.ack_message_id))]:
     (await client.centralMessages(c.binding.accountId,c.binding.inboxId,conversationId)).filter(m=>m.content_attributes.jrc_broker_message_id===r.message_id&&
-     m.content_attributes.jrc_broker_dispatch_proof===r.dispatch_proof&&m.sender?.id===Number(r.sender_id)&&m.content===c.text&&m.message_type==='outgoing'&&!m.private);
+     m.content_attributes.jrc_broker_dispatch_proof===r.dispatch_proof&&m.sender?.id===Number(r.sender_id)&&matchesReceiptText(c.content,m.content)&&m.message_type==='outgoing'&&!m.private);
    if(candidates.length!==1)throw new Error('CENTRAL_RECEIPT_NOT_PROVEN');
    await confirm(org,r,candidates[0]!.id,candidates[0]!);
   }catch{

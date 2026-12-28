@@ -68,7 +68,7 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         await options.audit(item,output?'success':uncertain?'unknown':'error',started,credentialId,{status:output?'completed':'incomplete'});
         if(uncertain)return {kind:'UNKNOWN',error:'AUTOMATION_HTTP_CONFIRMATION_REQUIRED'};
         return {kind:'SENT',remoteReference:'io:'+item.id,resumePayload:output?{outcome:'success',output}:
-          {outcome:'error',output:{status:response.status}}};
+          {outcome:response.outcome==='success'?'unknown':response.outcome,output:{status:response.status}}};
       }
       phase = 'audit';
       await options.audit(item, response.outcome, started, credentialId, { status: 'completed' });

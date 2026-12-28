@@ -13,10 +13,12 @@ export const FlowAuthorChangeSchema=z.strictObject({
 const deny=():never=>{throw new AutomationError('FORBIDDEN',403)};
 async function member(tx:TenantTransaction,id:string,roles:string[]){
   const row=(await tx.query<{role:string}>('SELECT role FROM lock_local_attendance_member($1)',[id])).rows[0];
-  if(!row||!roles.includes(row.role)) deny();
+  if(!row||!roles.includes(row.role)) return deny();
+  return row.role;
 }
-async function read(tx:TenantTransaction,org:string,user:string):Promise<Permission>{
-  await member(tx,user,['OPERATOR']);
+async function read(tx:TenantTransaction,org:string,user:string,includeManagers=false):Promise<Permission>{
+  const role=await member(tx,user,includeManagers?['OWNER','ADMIN','OPERATOR']:['OPERATOR']);
+  if(role==='OWNER'||role==='ADMIN')return 'PUBLISH';
   const row=(await tx.query<{policy:unknown}>('SELECT policy FROM flow_author_grants WHERE organization_id=$1 AND user_id=$2 FOR SHARE',[org,user])).rows[0];
   return row?policy.parse(row.policy).permission:'READ';
 }
@@ -50,7 +52,7 @@ export function createFlowAuthors(options:AutomationServiceOptions){
         if(target!==org)return Promise.reject(new AutomationError('FORBIDDEN',403));
         return options.transact(org,async tx=>{
           if(required==='PUBLISH')await lockOwnershipMutations(tx,org);
-          const current=await read(tx,org,user);
+          const current=await read(tx,org,user,true);
           if(current==='READ'||(required==='PUBLISH'&&current!=='PUBLISH'))deny();
           return work(tx);
         });

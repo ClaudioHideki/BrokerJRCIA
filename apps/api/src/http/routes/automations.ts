@@ -14,7 +14,9 @@ import { authenticateRequest, type AuthenticationOptions } from '../plugins/auth
 import { AutomationError, type AutomationService, type createExecutionService } from '../../modules/automations/service.js';
 import type { LegacyFlowMigrationService } from '../../modules/automations/legacy-migration.js';
 import { IdempotencyConflictError } from '../../modules/instances/idempotency.js';
-import {BoxRoutingConfigSchema} from '@jrc/contracts';
+import {BoxRoutingConfigSchema,type AutomationGraphV1} from '@jrc/contracts';
+
+import {withoutKnowledge} from '../../modules/automations/knowledge-view.js';
 
 export interface AutomationRouteOptions extends AuthenticationOptions {
   authors?:FlowAuthors;
@@ -40,7 +42,10 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     const who=request.authentication;
     if(who?.kind!=='JWT')return problem(reply,request,403,'FORBIDDEN');
     const role=await options.resolveCurrentRole(who.actorId,who.organizationId);
-    if(role==='OWNER'||role==='ADMIN'){requests.set(request,options.service);return}
+    if(role==='OWNER'||role==='ADMIN'){
+      requests.set(request,options.authors?.scoped(who.organizationId,who.actorId,required)??options.service);
+      return;
+    }
     if(role==='OPERATOR'&&options.authors){
       const permission=await options.authors.get(who.organizationId,who.actorId);
       if(permission==='PUBLISH'||(required==='EDIT'&&permission==='EDIT')){
@@ -51,6 +56,18 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     return problem(reply,request,403,'FORBIDDEN');
   }];
   const editing=author('EDIT'),publishing=author('PUBLISH');
+  // Refresh permissions after loading a sensitive page, at most once per page.
+  async function canReadKnowledge(request:FastifyRequest,graphs:AutomationGraphV1[]){
+    if(!graphs.some(graph=>graph?.nodes?.some(node=>node.type==='ai-generate'&&node.data.knowledge!==undefined)))return true;
+    const who=request.authentication;
+    if(who?.kind!=='JWT')throw new AutomationError('FORBIDDEN',403);
+    const role=await options.resolveCurrentRole(who.actorId,who.organizationId);
+    if(!role)throw new AutomationError('FORBIDDEN',403);
+    if(role==='OWNER'||role==='ADMIN')return true;
+    if(role!=='OPERATOR'||!options.authors)return false;
+    const permission=await options.authors.get(who.organizationId,who.actorId);
+    return permission==='EDIT'||permission==='PUBLISH';
+  }
   const authoring=(req:FastifyRequest)=>{const service=requests.get(req);if(!service)throw new AutomationError('FORBIDDEN',403);return service};
   if(options.authors){
     const authors=options.authors;
@@ -91,11 +108,15 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     return {...status,authorPermission:grant,canEdit:status.canEdit&&grant!=='READ',canSimulate:status.canSimulate&&grant!=='READ',canPublish:status.canPublish&&grant==='PUBLISH'};
   });
   api.get('/v1/automation-nodes',{preHandler:read,schema:{querystring:empty}},()=>({schemaVersion:1,data:AUTOMATION_NODE_CATALOG_V1}));
-  api.get('/v1/automations',{preHandler:read,schema:{querystring:z.strictObject({q:z.string().trim().max(120).optional(),status:z.enum(['DRAFT','PUBLISHED','ARCHIVED']).optional(),pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().min(1).max(256).optional()})}},request=>options.service.list(org(request),{
+  api.get('/v1/automations',{preHandler:read,schema:{querystring:z.strictObject({q:z.string().trim().max(120).optional(),status:z.enum(['DRAFT','PUBLISHED','ARCHIVED']).optional(),pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().min(1).max(256).optional()})}},async request=>{
+    const page=await options.service.list(org(request),{
     ...(request.query.q?{q:request.query.q}:{}),...(request.query.status?{status:request.query.status}:{}),
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),
     ...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
-  }));
+    });
+    if(await canReadKnowledge(request,page.data.map(row=>row.draft?.graph)))return page;
+    return {...page,data:page.data.map(row=>({...row,draft:{...row.draft,graph:withoutKnowledge(row.draft.graph)}}))};
+  });
   if(options.migration){const migration=options.migration;
    api.get('/v1/automations/migrations/legacy',{preHandler:read,schema:{querystring:empty}},request=>migration.status(org(request)));
    api.post('/v1/automations/migrations/legacy',{preHandler:write,schema:{headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({limit:z.number().int().min(1).max(200).default(50),afterId:z.uuid().optional()})}},request=>migration.migrateBatch(org(request),{limit:request.body.limit,...(request.body.afterId?{afterId:request.body.afterId}:{}),actorId:request.authentication!.actorId!}));
@@ -107,7 +128,11 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     items:z.array(draft.extend({ligo:LigoOriginSchema})).min(1).max(100)
   })}},r=>options.service.importLigo(org(r),r.body.items));
   api.post('/v1/automations',{preHandler:editing,schema:{headers:IdempotencyHeadersSchema,querystring:empty,body:draft.extend({ligo:LigoOriginSchema.optional()})}},async(request,reply)=>reply.code(201).send(await authoring(request).create(org(request),request.body,request.headers['idempotency-key'])));
-  api.get('/v1/automations/:id',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.get(org(request),request.params.id));
+  api.get('/v1/automations/:id',{preHandler:read,schema:{params,querystring:empty}},async request=>{
+    const row=await options.service.get(org(request),request.params.id);
+    if(await canReadKnowledge(request,[row.draft?.graph]))return row;
+    return {...row,draft:{...row.draft,graph:withoutKnowledge(row.draft.graph)}};
+  });
   api.get('/v1/automations/:id/ai-credentials',{preHandler:read,schema:{params,querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()})}},request=>options.service.aiCredentialCatalog(org(request),request.params.id,{
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
   }));
@@ -123,7 +148,11 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   api.post('/v1/automations/:id/simulate',{preHandler:editing,schema:{params,querystring:empty,body:SimulationInputSchema}},request=>authoring(request).simulate(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/publish',{preHandler:publishing,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>authoring(request).publish(org(request),request.params.id,request.body.revision));
   api.post('/v1/automations/:id/archive',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({archived:z.boolean()})}},request=>options.service.setArchived(org(request),request.params.id,request.body.archived,request.authentication!.actorId!));
-  api.get('/v1/automations/:id/versions',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.versions(org(request),request.params.id));
+  api.get('/v1/automations/:id/versions',{preHandler:read,schema:{params,querystring:empty}},async request=>{
+    const page=await options.service.versions(org(request),request.params.id);
+    if(await canReadKnowledge(request,page.data.map(row=>row.graph)))return page;
+    return {...page,data:page.data.map(row=>({...row,graph:withoutKnowledge(row.graph)}))};
+  });
   api.get('/v1/automations/:id/bindings',{preHandler:read,schema:{params,querystring:empty}},request=>options.service.bindings(org(request),request.params.id));
   api.post('/v1/automations/:id/bindings',{preHandler:write,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({expectedOwnerRevision:z.number().int().nonnegative(),expectedProfileRevision:z.number().int().positive().optional(),channelId:z.uuid(),version:z.number().int().positive().optional(),humanDestinationId:z.uuid().nullable().optional()})}},async(request,reply)=>reply.code(201).send(await options.service.bind(org(request),request.params.id,{expectedOwnerRevision:request.body.expectedOwnerRevision,...(request.body.expectedProfileRevision===undefined?{}:{expectedProfileRevision:request.body.expectedProfileRevision}),channelId:request.body.channelId,...(request.body.version===undefined?{}:{version:request.body.version}),...(request.body.humanDestinationId===undefined?{}:{humanDestinationId:request.body.humanDestinationId})})));
   api.patch('/v1/automations/:id/bindings/:bindingId',{preHandler:write,schema:{params:bindingParams,querystring:empty,body:z.strictObject({expectedOwnerRevision:z.number().int().nonnegative(),expectedProfileRevision:z.number().int().positive().optional(),status:z.enum(['ACTIVE','PAUSED','DISABLED']),revision:z.number().int().positive()})}},request=>options.service.setBindingStatus(org(request),request.params.bindingId,request.body,request.params.id));

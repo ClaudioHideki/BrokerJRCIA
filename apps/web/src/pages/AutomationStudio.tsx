@@ -163,7 +163,6 @@ export function AutomationEditorSurface({client,organizationId,administrator,sco
  const tree=useDiagramTree(client,item,organizationId);
  const openedBlank=(location.state as {blankEditor?:string}|null)?.blankEditor===id;
  const [compact,setCompact]=useState<boolean|undefined>();
- useEffect(()=>{if(initialArea==='teste'&&administrator)setArea('Playground')},[initialArea,administrator,organizationId,id]);
  const workspace=Boolean((compact??(openedBlank||tree.branches.length>1||!administrator))&&area==='Editor');
  const [assignKey,setAssignKey]=useState('');
  const draftKey=`jrc-automation-draft:${scopeKey??organizationId}:${id}`;
@@ -171,6 +170,8 @@ export function AutomationEditorSurface({client,organizationId,administrator,sco
  const [loadedDraftKey,setLoadedDraftKey]=useState(''),editorGeneration=useRef(0),editorScopeRef=useRef(draftKey);editorScopeRef.current=draftKey;
  const directAuthor=!scopeKey&&!bindingPath&&(availability?.authorPermission==='EDIT'||availability?.authorPermission==='PUBLISH');
  const editable=Boolean(loadedDraftKey===draftKey&&(administrator||directAuthor)&&item?.lifecycleStatus!=='ARCHIVED'&&(availability?.canEdit??availability?.enabled));
+ const canOpenTest=administrator||(directAuthor&&editable&&availability?.canSimulate===true);
+ useEffect(()=>{if(initialArea==='teste')setArea(canOpenTest?'Playground':'Editor')},[initialArea,canOpenTest,draftKey]);
  const actionTransport=useMemo(()=>organizationId&&item?createConversationActionTransport(client,organizationId,item.id):undefined,[client,organizationId,item?.id]);
  const simulationGeneration=useRef(0),simulationPending=useRef<number|null>(null);
  function resetSimulation(){simulationGeneration.current++;setSimulation(null);setTestEvents([]);setNextReply('');if(simulationPending.current!==null){simulationPending.current=null;setBusy(false);}}

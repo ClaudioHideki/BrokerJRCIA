@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTOMATION_NODE_CATALOG_V1, AutomationDefinitionV1Schema, welcomeFlow } from '@jrc/contracts';
 import { ApiClientError, type ApiClient } from '../api/client.js';
 import { SessionProvider } from '../auth/SessionProvider.js';
-import { AutomationEditorPage, AutomationsPage, NewAutomationPage, AutomationExecutionDetailPage } from './AutomationStudio.js';
+import { AutomationEditorPage, AutomationEditorSurface, AutomationsPage, NewAutomationPage, AutomationExecutionDetailPage } from './AutomationStudio.js';
 
 const organization = { id:'92776cb0-bcba-45c0-98a3-2937fefdfdaf', name:'Empresa', slug:'empresa', role:'OWNER' as const };
 const automationId = '11111111-2222-4333-8444-555555555555';
@@ -20,8 +20,9 @@ const definition = {
   updatedAt:'2026-09-21T12:00:00.000Z',
 };
 
-function client(request:ApiClient['request']):ApiClient {
-  return {request,restore:async()=>({user:{id:organization.id,email:'owner@example.test'},activeOrganization:organization,organizations:[organization]}),registerTenantPurge:()=>()=>{},subscribeToSessionExpiration:()=>()=>{},login:vi.fn(),logout:vi.fn(),selectOrganization:vi.fn(),switchOrganization:vi.fn()} as unknown as ApiClient;
+function client(request:ApiClient['request'],role:'OWNER'|'OPERATOR'='OWNER'):ApiClient {
+  const activeOrganization={...organization,role};
+  return {request,restore:async()=>({user:{id:organization.id,email:'owner@example.test'},activeOrganization,organizations:[activeOrganization]}),registerTenantPurge:()=>()=>{},subscribeToSessionExpiration:()=>()=>{},login:vi.fn(),logout:vi.fn(),selectOrganization:vi.fn(),switchOrganization:vi.fn()} as unknown as ApiClient;
 }
 
 function mountEditor(request:ApiClient['request'],search='') {
@@ -464,6 +465,35 @@ it('abre o teste do rascunho sem executar até o usuário pedir',async()=>{
  mountEditor(request as ApiClient['request'],'?area=teste');
  expect(await screen.findByRole('tab',{name:'Playground',selected:true})).toBeVisible();
  expect(request.mock.calls.some(([path])=>path.endsWith('/simulate'))).toBe(false);
+});
+
+it.each([
+ {permission:'EDIT',delegated:false,area:'Playground'},
+ {permission:'PUBLISH',delegated:false,area:'Playground'},
+ {permission:'READ',delegated:false,area:'Editor'},
+ {permission:'PUBLISH',delegated:true,area:'Editor'},
+])('respeita a autoria $permission ao abrir Testar fluxo (delegação $delegated)',async({permission,delegated,area})=>{
+ const request=vi.fn(async(path:string)=>{
+  if(path==='/v1/automations/status')return {enabled:true,authorPermission:permission,canEdit:permission!=='READ',canSimulate:permission!=='READ',canPublish:permission==='PUBLISH',reasons:[]};
+  if(path===`/v1/automations/${automationId}`)return {...definition,activeVersion:1};
+  if(path==='/v1/automation-nodes')return {data:AUTOMATION_NODE_CATALOG_V1};
+  if(path.endsWith('/simulate'))return {status:'COMPLETED',state:{variables:{}},trace:[],effects:[{kind:'SEND_TEXT',payload:{text:'Teste sintético'}}]};
+  throw Error(path);
+ });
+ const api=client(request as ApiClient['request'],'OPERATOR');
+ const editor=delegated?<AutomationEditorSurface client={api} organizationId={organization.id} administrator={false} scopeKey="delegated" bindingPath="/bind"/>:<AutomationEditorPage/>;
+ render(<SessionProvider client={api}><MemoryRouter initialEntries={[`/automations/${automationId}/edit?area=teste`]}><Routes><Route path="/automations/:id/edit" element={editor}/></Routes></MemoryRouter></SessionProvider>);
+ expect(await screen.findByRole('tab',{name:area,selected:true})).toBeVisible();
+ expect(request.mock.calls.some(([path])=>path.endsWith('/simulate'))).toBe(false);
+ expect(screen.queryByRole('button',{name:'Vincular caixas'})).toBeNull();
+ const test=screen.getByRole('button',{name:'Testar'});
+ if(area==='Editor'){
+   expect(test).toBeDisabled();
+   return;
+ }
+ if(permission==='EDIT')expect(screen.getByRole('button',{name:'Publicar'})).toBeDisabled();
+ fireEvent.click(test);
+ expect(await screen.findByText('Teste sintético')).toBeVisible();
 });
 
 it('creates and reconnects a script, then reopens two revisions without keeping preview samples', async () => {
