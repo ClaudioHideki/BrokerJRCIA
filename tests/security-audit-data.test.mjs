@@ -169,6 +169,19 @@ describe('dados reproduzíveis da auditoria de segurança', () => {
     // binding changes to administrators. The phase-1 artifact remains immutable.
     const currentExpectedPolicy = route => {
       const key = route.method+' '+route.path;
+      // ADR 0018 grants named actions only. Keep every other property of the
+      // historical policies, including JWT, idempotency and tenant checks.
+      const editor = ['POST /v1/automations', 'PUT /v1/automations/{id}', 'POST /v1/automations/{id}/simulate'];
+      if (editor.includes(key) || key === 'POST /v1/automations/{id}/publish') {
+        return { ...withoutLocation(route),
+          permission: editor.includes(key) ? 'OWNER_ADMIN_OR_OPERATOR_WITH_EDIT_OR_PUBLISH' : 'OWNER_ADMIN_OR_OPERATOR_WITH_PUBLISH',
+          ownershipCheck: 'RLS_CURRENT_ORGANIZATION_AND_TRANSACTIONAL_AUTHOR_GRANT' };
+      }
+      // The existing validate handler uses the current membership read guard.
+      if (key === 'POST /v1/automations/{id}/validate') {
+        return { ...withoutLocation(route), permission: 'CURRENT_MEMBER', idempotency: 'READ_ONLY',
+          ownershipCheck: 'RLS_CURRENT_ORGANIZATION_AUTOMATION_VERSION_BINDING_EXECUTION' };
+      }
       if(key==='GET /v1/automations')return {...withoutLocation(route),requestSchemas:['query:cursor','query:pageSize','query:q','query:status']};
       if(key==='GET /v1/executions')return {...withoutLocation(route),requestSchemas:['query:automationId','query:channelId','query:cursor','query:from','query:nodeId','query:pageSize','query:search','query:status','query:to']};
       if(key==='GET /v1/channels')return {...withoutLocation(route),requestSchemas:['query:cursor','query:includeArchived','query:pageSize']};
@@ -191,6 +204,13 @@ describe('dados reproduzíveis da auditoria de segurança', () => {
         }:{})};
       return withoutLocation(route);
     };
+    for (const method of ['GET', 'PUT']) {
+      expect(generated.find(r => r.path === '/v1/automations/authors' && r.method === method)).toMatchObject({
+        permission: 'OWNER_ADMIN', authentication: 'JWT_CURRENT_MEMBERSHIP', tenantRls: true,
+        ownershipCheck: 'RLS_CURRENT_ORGANIZATION_ACTIVE_OPERATORS',
+        idempotency: method === 'PUT' ? 'OPTIMISTIC_REVISION' : 'READ_ONLY',
+      });
+    }
     expect(generated.filter(({ method, path }) => historicKeys.has(`${method} ${path}`)).map(withoutLocation))
       .toEqual(stored.map(currentExpectedPolicy));
     expect(generated.map(({ method, path }) => `${method} ${path}`).sort())
