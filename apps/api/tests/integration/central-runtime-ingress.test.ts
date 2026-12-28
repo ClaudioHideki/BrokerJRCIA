@@ -179,6 +179,16 @@ describe('central media v1',()=>{
   expect((await db.transact(t.org,tx=>tx.query('SELECT id FROM automation_executions'))).rows).toEqual([]);
  });
 });
+it('checks untyped signed senders against the canonical central message and admits just one execution',async()=>{
+ const t=await ownedFixture(),service=await receiver({readCanonical:async()=>canonical(),router:createEventRouter({transact:db.transact,enabled:true})});
+ const test=signed(t,201,101,{sender:{id:301},content_type:'text',conversation:{id:101,inbox_id:9,
+  contact_inbox:{inbox_id:9,contact_id:301},meta:{sender:{id:301,type:'contact'}}}});
+ const receipt=await service.receive(test);
+ expect(receipt.disposition).toBe('RECEIVED');
+ expect((await service.receive(test)).duplicate).toBe(true);
+ await service.process(t.org,receipt.eventId);
+ expect((await db.transact(t.org,tx=>tx.query('SELECT status FROM automation_executions'))).rows).toEqual([{status:'QUEUED'}]);
+});
 it('admits one fresh canonical input through the existing runtime after concurrent GETs and restart',async()=>{
  const t=await ownedFixture(),service=await receiver({readCanonical:async()=>canonical(),router:createEventRouter({transact:db.transact,enabled:true})});
  const receipt=await service.receive(signed(t));

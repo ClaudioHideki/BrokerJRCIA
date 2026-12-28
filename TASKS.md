@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Evento de texto da central
+
+- [x] Aceitar remetente sem tipo no nível superior apenas com identidade de contato e caixa confirmadas. Preservar assinatura, deduplicação e releitura da mensagem original.
+- [x] Validar a interpretação dos eventos e o recebimento com PostgreSQL isolado.
+
+
 ## 28/12 · Observação e recibos
 
 - [x] Cobrir eco externo, recibo fora de ordem, proteção de saída e entrega silenciosa com testes.

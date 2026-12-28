@@ -25,6 +25,19 @@ const outgoing = { ...message, message_type: 'outgoing', sender: { id: 9, type: 
 const echo = { ...binding, remoteConversationId: 7, remoteMessageId: 101 };
 
 describe('central runtime authenticated event boundary', () => {
+  it('accepts a signed incoming contact with type in conversation meta and exact contact inbox',()=>{
+    const msg={...message,sender:{id:4},content_type:'text',conversation:{id:7,inbox_id:11,
+      contact_inbox:{inbox_id:11,contact_id:4},meta:{sender:{id:4,type:'contact'}}}};
+    expect(decode(msg)).toMatchObject({kind:'CONTACT_TEXT',contactId:4,requiresCanonicalRead:true,mayExecute:false});
+    for(const patch of [{sender:{id:4,type:'user'}},{sender:{id:4,type:null}},{private:true},
+      {conversation:{...msg.conversation,meta:{sender:{type:'user',id:4}}}},
+      {conversation:{...msg.conversation,meta:{sender:{type:'contact',id:6}}}},
+      {conversation:{...msg.conversation,contact_inbox:undefined}},
+      {conversation:{...msg.conversation,contact_inbox:{inbox_id:11,contact_id:7}}},
+      {conversation:{...msg.conversation,contact_inbox:{contact_id:4}}}]){
+      expect(decode({...msg,...patch})).toMatchObject({kind:'IGNORED',mayExecute:false});
+    }
+  });
   it('does not start or resume the bot for CSAT invitations, survey replies or delivery updates',()=>{
     for(const value of [
       {...message,message_type:'template',content_type:'input_csat',sender:null},

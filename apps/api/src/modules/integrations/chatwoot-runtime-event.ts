@@ -27,6 +27,7 @@ export const CentralMediaInputSchema=z.strictObject({version:z.literal(1),contac
   attachments:z.array(z.strictObject({id,kind:z.enum(['image','document'])})).min(1).max(10)});
 const conversation = z.object({
   id: eventId, inbox_id: eventId, account: scopedId.optional(), account_id: eventId.optional(),
+  meta: z.unknown().optional(),
   contact_inbox: z.object({ inbox_id: eventId.optional(), contact_id: eventId.optional() }).optional(),
 });
 const messageSchema = z.object({
@@ -92,7 +93,16 @@ export function decodeChatwootRuntimeEvent(input: {
     base.dedupeKey = scopedKey(scope, ['message', conv.id, message.id]);
     if (message.message_type === 'incoming' || message.message_type === 0) {
       const sender = record(message.sender), contactId = eventId.safeParse(sender.id);
-      if (message.private || sender.type !== 'contact' || !contactId.success ||
+      // A Rails AgentBot webhook can omit the sender type at the top level.
+      // Only accept a signed customer text if both nested identities match.
+      // The worker still fetches the original message and verifies its sender.
+      const nested = record(record(conv.meta).sender);
+      const nestedId = eventId.safeParse(nested.id);
+      const nestedContact = !Object.hasOwn(sender,'type') && message.content_type==='text' &&
+        !message.attachments?.length && contactId.success && nested.type==='contact' &&
+        nestedId.success && nestedId.data===contactId.data &&
+        conv.contact_inbox?.contact_id===contactId.data && conv.contact_inbox.inbox_id===scope.inboxId;
+      if (message.private || (sender.type !== 'contact' && !nestedContact) || !contactId.success ||
         (message.content_type !== undefined && message.content_type !== 'text')) return { ...base, kind: 'IGNORED' };
       if (conv.contact_inbox?.contact_id !== undefined && conv.contact_inbox.contact_id !== contactId.data) return fail('CENTRAL_EVENT_SCOPE_MISMATCH');
       if(message.attachments?.length){
