@@ -5,6 +5,7 @@ import type { MessagingRepository } from "./repository.js";
 import { registerPendingMedia } from "./media-store.js";
 import type { MessageContent } from "./types.js";
 import { safeMediaName } from "@jrc/providers";
+import {readLineGrants} from '../meta-onboarding/line-policy.js';
 import {findChatCsatReplyConversation} from '../integrations/chatwoot-chat-csat.js';
 
 const incomingBase = z.object({
@@ -65,6 +66,7 @@ const envelopeSchema = z.object({
                       id: z.string().min(1).max(256),
                       timestamp: z.string().regex(/^\d{1,12}$/),
                       status: z.enum(["sent", "delivered", "read", "failed"]),
+                      errors:z.unknown().optional(),
                     }),
                   )
                   .max(100)
@@ -242,6 +244,15 @@ export function createMetaIngestor(options: MetaIngestOptions) {
               read: "READ",
               failed: "FAILED",
             } as const;
+            if(status.status==='failed'&&process.env.JRC_META_LINE_GRANTS&&
+              readLineGrants(process.env.JRC_META_LINE_GRANTS).some(g=>g.owner===binding.organizationId&&g.channel===binding.channelId)){
+              const codes=z.array(z.object({code:z.union([z.number(),z.string()])})).safeParse(status.errors);
+              if(codes.success)for(const {code} of codes.data){
+                if(!['131049','131050'].includes(String(code)))continue;
+                await tx.query(`INSERT INTO messaging_inbox_events(organization_id,channel_id,event_key)
+                 VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[binding.organizationId,binding.channelId,'block:'+code+':'+status.id]);
+              }
+            }
             await options.repository.recordStatusEvent(tx, {
               organizationId: binding.organizationId,
               channelId: binding.channelId,

@@ -17,8 +17,10 @@ import { registerNicoTakeoverRoutes } from './nico-takeovers.js';
 import { ControlRoutingQuerySchema, ControlRoutingContextSchema } from '@jrc/contracts';
 import type { NicoTakeovers } from '../../modules/integrations/nico-takeover-types.js';
 import { HistorySyncControlProgressSchema } from '@jrc/contracts';
+import {LineCommand} from '../../modules/meta-onboarding/line-policy.js';
+import type {createMetaLineService} from '../../modules/meta-onboarding/line-service.js';
 
-export interface ChatwootControlRouteOptions extends AuthenticationOptions { service: ChatwootControlAuth; onboarding?: OnboardingService | undefined; facade?: ChatwootControlService | undefined; takeovers?: NicoTakeovers | undefined }
+export interface ChatwootControlRouteOptions extends AuthenticationOptions { metaLine?:ReturnType<typeof createMetaLineService>; service: ChatwootControlAuth; onboarding?: OnboardingService | undefined; facade?: ChatwootControlService | undefined; takeovers?: NicoTakeovers | undefined }
 export async function registerChatwootControlRoutes(app: FastifyInstance, options: ChatwootControlRouteOptions) {
   app.decorateRequest('authentication', null);
   app.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'no-store'); });
@@ -52,6 +54,15 @@ export async function registerChatwootControlRoutes(app: FastifyInstance, option
   }, async req => onboarding().list(await options.service.authorize(req.authentication!, 'chatwoot:manage'),
     (req.query as { includeHumanAttendance?: string }).includeHumanAttendance === 'true'));
   const attributedActor = (req: FastifyRequest) => req.headers['x-jrc-external-actor'] === undefined ? undefined : z.string().regex(/^[A-Za-z0-9:_-]{1,80}$/).parse(req.headers['x-jrc-external-actor']);
+  if(options.metaLine)app.post('/v1/integrations/chatwoot/control/meta-lines/:inboxId',{
+    preHandler:read,bodyLimit:128*1024,schema:{querystring:empty,params:z.strictObject({inboxId:z.string().regex(/^[1-9][0-9]{0,14}$/)}),body:LineCommand},
+  },async req=>{
+    if(req.authentication?.kind!=='API_KEY')throw new IntegrationError('CHATWOOT_CONTROL_FORBIDDEN',403);
+    const input=LineCommand.parse(req.body);
+    const scope=input.action==='template'||input.action==='reply'?'chatwoot:manage':'chatwoot:read';
+    const principal=await options.service.authorize(req.authentication,scope,undefined,attributedActor(req));
+    return options.metaLine!(principal,Number((req.params as {inboxId:string}).inboxId),input);
+  });
   const facade = () => { if (!options.facade) throw new IntegrationError('CHATWOOT_CONTROL_NOT_CONFIGURED', 503); return options.facade; };
   app.get('/v1/integrations/chatwoot/control/routing-context', {
     preHandler: read, schema: { querystring: ControlRoutingQuerySchema, response: { 200: ControlRoutingContextSchema } },

@@ -1,4 +1,5 @@
 import {canDispatch} from '../meta-onboarding/observation.js';
+import {lineDispatchAllowed} from '../meta-onboarding/line-policy.js';
 import {ordinaryQrReceipt} from '../evolution-fleet/dispatch-trace.js';
 import {settleResolvedPhysicalCycles} from '../attendance/resolved-cycle.js';
 import { isOrganizationActive } from "../tenancy/operational-limits.js";
@@ -1384,7 +1385,7 @@ export function createPostgresMessagingRepository(): MessagingRepository {
       if(channel)await lockAttendanceChannelRead(transaction,input.organizationId,channel.channel_id);
       const selected = first(
         await transaction.query<ClaimDatabaseRow>(
-          `SELECT ${CLAIM_COLUMNS}, message.requires_opt_in AS "requiresOptIn",                (channel.credential_reference NOT LIKE 'meta-db:%' OR EXISTS (
+          `SELECT ${CLAIM_COLUMNS}, message.idempotency_key AS "lineKey", message.requires_opt_in AS "requiresOptIn",                (channel.credential_reference NOT LIKE 'meta-db:%' OR EXISTS (
                   SELECT 1 FROM meta_connections connection
                    WHERE connection.organization_id=channel.organization_id
                      AND connection.channel_id=channel.id
@@ -1451,7 +1452,9 @@ export function createPostgresMessagingRepository(): MessagingRepository {
       if (!selected) return { eligible: false, reason: "INVALID_OUTBOX_CLAIM" };
       const claim = asClaim(selected);
       let reason: ClaimIneligibilityReason;
-      if(!await canDispatch(transaction,input.organizationId,claim.message.channelId,claim.message.conversationId))
+      if(!await canDispatch(transaction,input.organizationId,claim.message.channelId,claim.message.conversationId)||
+        !await lineDispatchAllowed(transaction,input.organizationId,claim.message.channelId,claim.message.conversationId,
+          (selected as ClaimDatabaseRow & {lineKey?:string}).lineKey,claim.message.content))
         reason='META_OBSERVER_READ_ONLY';
       else if ((selected as ClaimDatabaseRow & {campaignAuthorityAllowed?:boolean}).campaignAuthorityAllowed===false)
         reason='CAMPAIGN_AUTHORITY_REVOKED';

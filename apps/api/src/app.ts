@@ -87,6 +87,7 @@ import {
 import { createMetaOnboardingService } from "./modules/meta-onboarding/service.js";
 import { createMetaOnboardingWebhook } from "./modules/meta-onboarding/webhook.js";
 import { createStandbyIngestor } from "./modules/meta-onboarding/standby.js";
+import {createMetaLineService} from './modules/meta-onboarding/line-service.js';
 import { observerFilter } from "./modules/meta-onboarding/observation.js";
 import {
   registerChannelRoutes,
@@ -604,6 +605,7 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
     chatwootControl = {
       jwtSecret: config.jwtSecret, authenticateApiKey: apiKeys.authenticateApiKey,
       service: controlAuth, onboarding: integrationRuntime.onboarding, facade: integrationRuntime.controlService,
+      metaLine:createMetaLineService({auth:controlAuth,env:messagingEnvironment,transact:(org,op)=>withOrganizationTransaction(pools.appPool,org,op)}),
       takeovers: integrationRuntime.takeovers,
     };
     chatwootEmbed = {
