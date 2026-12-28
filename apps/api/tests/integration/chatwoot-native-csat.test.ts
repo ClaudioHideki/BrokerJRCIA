@@ -59,7 +59,7 @@ describe('native CSAT durable transport without attendance control',()=>{
     await db.transact(t.org,tx=>recordChatwootAttendanceEvent(tx,t.scope,{event:'conversation_updated',id:51,account:{id:7},inbox_id:9,status:'resolved',updated_at:101,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}}));
     expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
   }
-  it.each([false,true])('sends one N3 notice on a closed cycle only if canonical text matches (tampered=%s)',async tampered=>{
+  it.each(['valid','changed-text','wrong-scope'])('validates one closed-cycle N3 notice (%s)',async scenario=>{
     const t=await fixture(),pool=db.database.pool;
     const origin=`https://${t.org}.example.test`,key=Buffer.alloc(32,6).toString('base64');
     const number='12025550101',instance=randomUUID(),source='synthetic-csat-source';
@@ -83,17 +83,18 @@ describe('native CSAT durable transport without attendance control',()=>{
       const worker=createChatwootWorker({baseUrl:origin,publicOrigin:'https://broker.example.test',encryptionKey:key,
         transact:db.transact,resolveIntegration:async id=>id===t.integration?t.org:undefined,
         fetch:async url=>{
-          if(String(url).includes('/messages?'))return Response.json({payload:[{...canonical,...(tampered?{content:'Unexpected text'}:{})}]});
+          if(String(url).includes('/messages?'))return Response.json({payload:[{...canonical,...(scenario==='changed-text'?{content:'Unexpected text'}:{})}]});
           if(String(url).endsWith('/contacts/41'))return Response.json({payload:{id:41,phone_number:phone,contact_inboxes:[{source_id:source,inbox:{id:9}}]}});
           if(String(url).endsWith('/conversations/51'))return Response.json({id:51,account_id:7,inbox_id:9,meta:{sender:{id:41,phone_number:phone}}});
           throw Error('Unexpected canonical request');
         }});
       await t.record(canonical);await t.record(canonical);
+      if(scenario==='wrong-scope')vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,10].join('/'));
       await worker.runOnce(t.org);await worker.runOnce(t.org);
       const jobs=(await pool.query("select status from integration_jobs where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org])).rows;
-      expect(jobs).toEqual([{status:tampered?'FAILED':'SUCCEEDED'}]);
+      expect(jobs).toEqual([{status:scenario==='valid'?'SUCCEEDED':'FAILED'}]);
       const messages=(await pool.query("select content->>'text' as text from messaging_messages where organization_id=$1 and direction='OUTGOING'",[t.org])).rows;
-      expect(messages).toEqual(tampered?[]:[{text:canonical.content}]);
+      expect(messages).toEqual(scenario==='valid'?[{text:canonical.content}]:[]);
       expect(await t.attendance()).toEqual(before);
     } finally {vi.unstubAllEnvs();}
   });

@@ -17,7 +17,6 @@ import { parseChatwootReply } from './chatwoot-events.js';
 import { nativeGreetingEnabled } from './chatwoot-native-greeting.js';
 import {candidateConversationEffect,recordEffectControlStep} from '../automations/conversation-effect-proof.js';
 import {chatCsatInvitation} from './chatwoot-chat-csat.js';
-import {branefN3Scope} from './branef-n3-notice.js';
 
 export type ChatwootObservationScope=AttendanceScope & {credentialRevision:number};
 type Disposition='WAITING_MAP'|'ECHO_PENDING'|'APPLIED'|'IGNORED'|'RECONCILE';
@@ -55,7 +54,9 @@ async function controlForRemote(tx:TenantTransaction,s:ChatwootObservationScope,
 }
 export async function mayForwardChatwootAttendanceReply(tx:TenantTransaction,s:ChatwootObservationScope,event:ChatwootAttendanceEvent) {
   if(!event.mayForwardReply)return false;
-  if(event.kind==='AUTOMATED_REPLY'&&event.n3Notice)return branefN3Scope(s)&&!event.interruptsBot;
+  // The signed callback records a passive intent. Only the delivery worker has
+  // the configured BRANEF scope and may authorize the canonical send.
+  if(event.kind==='AUTOMATED_REPLY'&&event.n3Notice)return !event.interruptsBot;
   if(event.kind==='NATIVE_CSAT')return !event.interruptsBot&&event.senderId===undefined;
   if(event.kind==='AUTOMATED_REPLY'&&event.nativeGreeting)
     return nativeGreetingEnabled(s.integrationId)&&!event.interruptsBot&&event.senderId===undefined;

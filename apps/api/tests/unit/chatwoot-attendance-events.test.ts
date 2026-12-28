@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { classifyChatwootAttendanceEvent } from '../../src/modules/integrations/chatwoot-attendance-events.js';
 
 const scope = { organizationId: 'tenant-a', integrationId: 'integration-a', accountId: 1, inboxId: 11 };
@@ -8,22 +8,17 @@ const message = { event: 'message_created', id: 101, account: { id: 1 }, inbox: 
   message_type: 'outgoing', private: false, sender: { id: 9, type: 'user' }, content: 'Private customer text' };
 
 describe('authenticated Chatwoot attendance event classification', () => {
-  it('admits the scoped N3 notice without taking over and keeps the internal note silent', () => {
-    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE','tenant-a/channel-a/integration-a/1/11');
-    try {
-      const fullScope={...scope,channelId:'channel-a'};
-      const notice={ticket_id:55,solution_id:66,protocol:'JRC-7-87',contact_id:4};
-      const outgoing={...message,additional_attributes:{jrc_branef_n3_notice:notice}};
-      expect(classifyChatwootAttendanceEvent(outgoing,fullScope))
-        .toMatchObject({kind:'AUTOMATED_REPLY',n3Notice:notice,mayForwardReply:true,interruptsBot:false});
-      expect(classifyChatwootAttendanceEvent(outgoing,{...fullScope,channelId:'channel-b'}))
-        .toMatchObject({kind:'SYSTEM_MESSAGE',mayForwardReply:false,interruptsBot:false});
-      const internal={...message,private:true,additional_attributes:{jrc_branef_n3_note:true}};
-      expect(classifyChatwootAttendanceEvent(internal,fullScope))
-        .toMatchObject({kind:'SYSTEM_MESSAGE',mayForwardReply:false,interruptsBot:false});
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it('records a valid N3 intent without taking over and keeps the internal note silent', () => {
+    const notice={ticket_id:55,solution_id:66,protocol:'JRC-7-87',contact_id:4};
+    const outgoing={...message,additional_attributes:{jrc_branef_n3_notice:notice}};
+    expect(classifyChatwootAttendanceEvent(outgoing,scope))
+      .toMatchObject({kind:'AUTOMATED_REPLY',n3Notice:notice,mayForwardReply:true,interruptsBot:false});
+    const invalid={...message,additional_attributes:{jrc_branef_n3_notice:{...notice,ticket_id:0}}};
+    expect(classifyChatwootAttendanceEvent(invalid,scope))
+      .toMatchObject({kind:'SYSTEM_MESSAGE',mayForwardReply:false,interruptsBot:false});
+    const internal={...message,private:true,additional_attributes:{jrc_branef_n3_note:true}};
+    expect(classifyChatwootAttendanceEvent(internal,scope))
+      .toMatchObject({kind:'SYSTEM_MESSAGE',mayForwardReply:false,interruptsBot:false});
   });
   it('only recognizes the persisted Broker AgentBot as its own control assignee',()=>{
     const raw={...conversation,event:'conversation_updated',meta:{...conversation.meta,assignee:{id:19,type:'agent_bot'},assignee_type:'AgentBot'}};

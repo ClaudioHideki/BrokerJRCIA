@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { nativeGreetingText } from './chatwoot-native-greeting.js';
 import { humanOutboundIntent } from './chatwoot-human-intent.js';
-import {branefN3Scope,readBranefN3Notice,type BranefN3Notice} from './branef-n3-notice.js';
+import {readBranefN3Notice,type BranefN3Notice} from './branef-n3-notice.js';
 
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const scopeId = z.object({ id });
@@ -10,7 +10,6 @@ const record = (raw: unknown): Record<string, unknown> => raw !== null && typeof
 
 export interface ChatwootEventScope {
   organizationId: string;
-  channelId?: string;
   integrationId: string;
   accountId: number;
   inboxId: number;
@@ -124,7 +123,7 @@ export function classifyChatwootAttendanceEvent(raw: unknown, scope: ChatwootEve
     if(message.private&&attributes.jrc_branef_n3_note===true)return result('SYSTEM_MESSAGE',false);
     if('jrc_branef_n3_notice' in attributes){
       const n3Notice=readBranefN3Notice(attributes);
-      return !message.private&&n3Notice&&branefN3Scope(scope)
+      return !message.private&&n3Notice
         ? {...result('AUTOMATED_REPLY',false,true,senderId.data),n3Notice}
         : result('SYSTEM_MESSAGE',false);
     }
