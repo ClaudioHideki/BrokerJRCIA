@@ -67,6 +67,7 @@ function Review({node,graph,catalog,editable,save}:Props){
   return plan.mode==='read'&&!plan.errors.length?prepareConnectorHttp(graph,node.id,plan):null;
  },[graph,node.id,plan]);
  const [reviewed,setReviewed]=useState<FlowGraph|null>(null);
+ if(!plan&&(node.data.studioOptionsV1||node.data.draftOptionsV1))return <p>As opções adicionais estão salvas no desenho. A conversão exige revisar e retirar as opções ainda sem execução.</p>;
  if(!plan)return <p>Revise o formato do rascunho antes de continuar.</p>;
  const next=conversion?.next;
  const allowed=next?.nodes.every(n=>graph.nodes.some(old=>old.id===n.id&&old.type===n.type)||

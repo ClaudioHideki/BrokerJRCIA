@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Opções por bloco
+
+- Biblioteca conferida em consulta à Ligo. Os 82 itens de chatbot e os 60 de voz estão presentes. Para as opções, há 17 painéis observados e 21 itens adicionais com guia. Faltam referências específicas de 44 itens de chatbot e dos 60 de URA, sendo 19 marcados como desabilitados na conta consultada.
+- Verificar que a reabertura preserva campos comuns, escolhas e destinos. As opções avançadas ainda sem suporte ficam no desenho. Não ativar os parâmetros por engano em caminhos nativos ou por conversão de conectores.
+- Preservar o frontend compartilhado, o agendador e os fluxos ativos. Não testar serviços externos a partir de contas de produção.
+
 ## 23/12 · Editor e rotas do Flow
 
 - [x] Recolher categorias ao abrir, preservar a busca e manter independentes os campos dos blocos de Script, API e Menu.

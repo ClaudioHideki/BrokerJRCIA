@@ -15,7 +15,8 @@ import {LigoPalette} from '../automations/LigoPalette';
 import {BlockLibrary} from '../automations/BlockLibrary.js';
 import {available,voiceBlocks,libraryBlocks,normalizeBlockSearch,type LibraryBlock,type CatalogBlock} from '../automations/block-library.js';
 import { apiDraft,makeSurvey,mapMenuEdge } from '../automations/ligo.js';
-import { useLayoutEffect, useRef, useState } from 'react';
+import {StudioOptions,encodeStudio,decodeStudio} from '../automations/StudioOptions.js';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { appendFlowQuestion, AUTOMATION_NODE_CATALOG_V1, FLOW_NODE_CATALOG, automationNodePorts, type FlowGraph, type FlowNode } from '@jrc/contracts';
 import { MenuEditor } from '../automations/node-editors/MenuEditor.js';
 import {BoxRoutesSchema,BoxRouteSchema} from '@jrc/contracts';
@@ -39,7 +40,9 @@ const portName=(port:string,node?:FlowNode)=> (node&&outputTitle(node,port))??na
 const nativePortName=(port:string,node?:FlowNode)=>node?.type==='switch'?(port==='default'?'Saída padrão':String((Array.isArray(node.data.cases)?node.data.cases:[]).find((item:unknown)=>item!==null&&typeof item==='object'&&'id' in item&&'case-'+item.id===port)?.label??port)):port==='selected'?'Atendente escolhido':port==='back'?'Voltar':port==='success'?'Sucesso':port==='error'?'Erro':port==='client_error'?'Erro do cliente':port==='server_error'?'Erro do servidor':port==='exhausted'?'Sem tentativas':port==='timeout'?'Tempo limite':port==='unknown'?'Resultado desconhecido':port==='yes'?'Sim':port==='no'?'Não':port==='open'?'Dentro do horário':port==='closed'?'Fora do horário':port.startsWith('option-')?'Opção '+port.slice(7):'Continuar';
 const ioTypes=['http','sql','code','ai-generate','ai-classify','ai-extract','ai-summarize','ai-agent'];
 type CatalogItem=CatalogBlock;
-export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{studio?:Studio|undefined;preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
+export function FlowCanvas({studio,preferredChannel,graph:stored,onChange:store,editable,catalog=FLOW_NODE_CATALOG as readonly CatalogItem[],errorNodeIds=[],focusRequest,trackExternalChanges=false,handoffContext,subflowContext,httpContext,aiContext,actionContext}:{studio?:Studio|undefined;preferredChannel?:string|undefined;graph:FlowGraph;onChange:(graph:FlowGraph)=>void;editable:boolean;catalog?:readonly CatalogItem[];errorNodeIds?:readonly string[];focusRequest?:{nodeId:string;sequence:number}|undefined;trackExternalChanges?:boolean;handoffContext?:{client:ApiClient;organizationId:string}|undefined;subflowContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;aiContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;httpContext?:{client:ApiClient;organizationId:string;rootAutomationId:string}|undefined;actionContext?:{transport:ConversationActionTransport}|undefined}){
+ const graph=useMemo(()=>decodeStudio(stored),[stored]);
+ const onChange=(next:FlowGraph)=>store(encodeStudio(next));
  const [style,setStyle]=useState(initialCardStyle);
  const [panel,setPanel]=useState<Drawer>(studio?.openLibrary?'library':'');
  const [selected,setSelected]=useState(graph.nodes[0]?.id??'');
@@ -349,11 +352,12 @@ export function FlowCanvas({studio,preferredChannel,graph,onChange,editable,cata
    </>}{node?.type==='variable'&&<ScriptDesk key={node.id} node={node} names={outputNames(studio?studio.branches.filter(b=>b.item.organizationId===studio.item.organizationId).flatMap(b=>b.item.id===studio.item.id?graph.nodes:b.item.draft.graph.nodes):graph.nodes)} apply={editable?data=>patch({data}):undefined}/>}
    {node&&library&&<ConfigureBlock key={node.id+'-'+node.type} graph={graph} node={node} editable={editable} rows={rows} defaults={defaultsFor}
     save={next=>{setConnecting(null);emitGraph(next)}}/>}
+   {library&&node&&<StudioOptions key={'more-'+node.id} node={node} graph={graph} names={names()} editable={editable} onChange={data=>patch({data})}/>}
    {node?<fieldset disabled={!editable}>
-   {config==='draft'&&<BlockDraftEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='draft'&&<BlockDraftEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='draft'&&<ConnectorPanel key={'connector-'+node.id} node={node} graph={graph} catalog={catalog}
     editable={editable} save={next=>{setConnecting(null);emitGraph(next)}}/>}
-   {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='review'&&<ReviewRuleEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
    {!config&&node.type!=='annotation'&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
