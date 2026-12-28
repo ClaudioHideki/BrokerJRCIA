@@ -12,6 +12,7 @@ import {assertQueuedMediaAuthority} from '../automations/conversation-media.js';
 import {isSupersededPhysicalCycle,currentPhysicalCycle} from '../attendance/conversation-cycle-fence.js';
 import {interruptChatwootAttendance} from '../attendance/control-service.js';
 import {mayForwardSupersededNativeCsat} from '../integrations/chatwoot-native-csat-proof.js';
+import {mayForwardSupersededN3} from '../integrations/branef-n3-notice.js';
 import type { QueryResultRow } from "pg";
 
 import type { TenantTransaction } from "../../db/tenant-transaction.js";
@@ -838,7 +839,8 @@ export function createPostgresMessagingRepository(): MessagingRepository {
       const policy = first(policyResult);
       if (!policy)
         throw new MessagingRepositoryError("CONVERSATION_NOT_FOUND", 404);
-      if(await isSupersededPhysicalCycle(transaction,input.organizationId,input.conversationId)&&!await mayForwardSupersededNativeCsat(transaction,input)){
+      if(await isSupersededPhysicalCycle(transaction,input.organizationId,input.conversationId)&&
+        !await mayForwardSupersededNativeCsat(transaction,input)&&!await mayForwardSupersededN3(transaction,input)){
         const proof=input.chatwootReplyProof;
         if(input.source!=='OPERATOR'||!proof||!(await transaction.query(`SELECT 1 FROM integration_jobs j
           JOIN chatwoot_conversations cm ON cm.organization_id=j.organization_id AND cm.integration_id=j.integration_id

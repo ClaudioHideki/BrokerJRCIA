@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { nativeGreetingText } from './chatwoot-native-greeting.js';
 import { humanOutboundIntent } from './chatwoot-human-intent.js';
+import {branefN3Scope,readBranefN3Notice,type BranefN3Notice} from './branef-n3-notice.js';
 
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const scopeId = z.object({ id });
@@ -9,6 +10,7 @@ const record = (raw: unknown): Record<string, unknown> => raw !== null && typeof
 
 export interface ChatwootEventScope {
   organizationId: string;
+  channelId?: string;
   integrationId: string;
   accountId: number;
   inboxId: number;
@@ -22,7 +24,7 @@ export interface PersistedBrokerEcho extends ChatwootEventScope {
   remoteMessageId: number;
 }
 type Assignee = { kind: 'NONE' | 'UNKNOWN' } | { kind: 'HUMAN' | 'EXTERNAL_BOT' | 'BROKER_BOT'; id: number };
-type MessageKind = 'HUMAN_PUBLIC' | 'HUMAN_PRIVATE' | 'EXTERNAL_BOT' | 'AUTOMATED_REPLY' | 'NATIVE_CSAT' |
+type MessageKind = 'HUMAN_PUBLIC' | 'HUMAN_PRIVATE' | 'EXTERNAL_BOT' | 'AUTOMATED_REPLY' | 'NATIVE_CSAT' | 'N3_RETURN' |
   'UNVERIFIED_REPLY' | 'BROKER_ECHO' | 'CONTACT_MESSAGE' | 'SYSTEM_MESSAGE';
 export type ChatwootAttendanceEvent = {
   kind: MessageKind;
@@ -32,6 +34,7 @@ export type ChatwootAttendanceEvent = {
   campaignIntentId?: string;
   outboundIntentId?: string;
   nativeGreeting?: true;
+  n3Notice?: BranefN3Notice;
   mayForwardReply: boolean;
   interruptsBot: boolean;
 } | {
@@ -118,6 +121,13 @@ export function classifyChatwootAttendanceEvent(raw: unknown, scope: ChatwootEve
     if (sender.type === 'agent_bot') return result('EXTERNAL_BOT', true, !message.private, senderId.data);
     if (sender.type !== 'user') return result('UNVERIFIED_REPLY', true);
     const attributes = record(message.additional_attributes), contentAttributes = record(message.content_attributes);
+    if(message.private&&attributes.jrc_branef_n3_note===true)return result('SYSTEM_MESSAGE',false);
+    if('jrc_branef_n3_notice' in attributes){
+      const n3Notice=readBranefN3Notice(attributes);
+      return !message.private&&n3Notice&&branefN3Scope(scope)
+        ? {...result('N3_RETURN',false,true,senderId.data),n3Notice}
+        : result('SYSTEM_MESSAGE',false);
+    }
     if (contentAttributes.automation_rule_id != null || attributes.campaign_id != null) {
       const classified=result('AUTOMATED_REPLY', attributes.jrc_campaign_broker!==true, !message.private, senderId.data);
       const intent=z.uuid().safeParse(attributes.jrc_campaign_intent_id);

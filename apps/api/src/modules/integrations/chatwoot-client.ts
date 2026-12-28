@@ -774,8 +774,9 @@ export class ChatwootClient {
     await this.request('POST',this.account(accountId)+`/conversations/${integer.parse(conversationId)}/assignments`,
       kind==='AGENT'?{assignee_id:null}:{team_id:null});
   }
-  async pendingAttendanceConversation(accountId:number,conversationId:number) {
-    await this.request('POST',this.account(accountId)+`/conversations/${integer.parse(conversationId)}/toggle_status`,{status:'pending'});
+  async pendingAttendanceConversation(accountId:number,conversationId:number,restartUra=false) {
+    await this.request('POST',this.account(accountId)+`/conversations/${integer.parse(conversationId)}/toggle_status`,
+      {status:'pending',...(restartUra?{jrc_restart_ura:true}:{})});
   }
   async conversation(accountId: number, conversationId: number, reviewedInboxId?: number) {
     return z

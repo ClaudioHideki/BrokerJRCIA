@@ -15,6 +15,8 @@ import {automationReady,interactiveReady,mirrorReady,resumeInteractiveInput} fro
 import {createPostgresAutomationRepository} from '../../src/modules/automations/repository.js';
 import {configureNativeCsatPlan} from '../../src/modules/integrations/chatwoot-native-csat-proof.js';
 import {isDelayedContactMirror} from '../../src/modules/integrations/chatwoot-delayed-mirror.js';
+import {branefN3Text} from '../../src/modules/integrations/branef-n3-notice.js';
+import {createIntegrationSecrets} from '../../src/modules/integrations/secrets.js';
 
 describe('native CSAT durable transport without attendance control',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -57,6 +59,44 @@ describe('native CSAT durable transport without attendance control',()=>{
     await db.transact(t.org,tx=>recordChatwootAttendanceEvent(tx,t.scope,{event:'conversation_updated',id:51,account:{id:7},inbox_id:9,status:'resolved',updated_at:101,meta:{sender:{id:41},assignee:null,assignee_type:null,team:null}}));
     expect((await db.database.pool.query('select remote_conversation_key from messaging_conversations where id=$1',[t.conversation])).rows[0].remote_conversation_key).toMatch(/^chatwoot-cycle:/);
   }
+  it.each([false,true])('sends one N3 notice on a closed cycle only if canonical text matches (tampered=%s)',async tampered=>{
+    const t=await fixture(),pool=db.database.pool;
+    const origin=`https://${t.org}.example.test`,key=Buffer.alloc(32,6).toString('base64');
+    const number='12025550101',instance=randomUUID(),source='synthetic-csat-source';
+    const provider=(await pool.query('SELECT provider_account_id FROM messaging_channels WHERE id=$1',[t.channel])).rows[0].provider_account_id;
+    await pool.query("UPDATE provider_accounts SET provider='BAILEYS' WHERE id=$1",[provider]);
+    await pool.query("INSERT INTO instances(id,organization_id,provider_account_id,name,upstream_instance_key,status) VALUES($1,$2,$3,$4,$4,'CONNECTED')",
+      [instance,t.org,provider,randomUUID()]);
+    await pool.query("UPDATE messaging_channels SET provider='BAILEYS',instance_id=$2,phone_number_id=NULL,waba_id=NULL WHERE id=$1",[t.channel,instance]);
+    await pool.query('UPDATE messaging_contacts SET external_id=$2 WHERE organization_id=$1',[t.org,number]);
+    await pool.query('UPDATE chatwoot_accounts SET encrypted_token=$2 WHERE organization_id=$1',
+      [t.org,createIntegrationSecrets(key).encrypt(`${t.org}:chatwoot-account`,'synthetic-token')]);
+    vi.stubEnv('BRANEF_PERMANENT_REENTRY_SCOPE',[t.org,t.channel,t.integration,7,9].join('/'));
+    try {
+      await closePhysicalCycle(t);
+      const before=await t.attendance();
+      const notice={ticket_id:55,solution_id:66,protocol:'JRC-51-87',contact_id:41};
+      const canonical={...t.invitation,content:branefN3Text(notice),message_type:'outgoing',content_type:'text',source_id:null,
+        account_id:7,inbox_id:9,conversation_id:51,sender:{id:17,type:'user'},created_at:1700000000,
+        additional_attributes:{jrc_branef_n3_notice:notice}};
+      const phone=`+${number}`;
+      const worker=createChatwootWorker({baseUrl:origin,publicOrigin:'https://broker.example.test',encryptionKey:key,
+        transact:db.transact,resolveIntegration:async id=>id===t.integration?t.org:undefined,
+        fetch:async url=>{
+          if(String(url).includes('/messages?'))return Response.json({payload:[{...canonical,...(tampered?{content:'Unexpected text'}:{})}]});
+          if(String(url).endsWith('/contacts/41'))return Response.json({payload:{id:41,phone_number:phone,contact_inboxes:[{source_id:source,inbox:{id:9}}]}});
+          if(String(url).endsWith('/conversations/51'))return Response.json({id:51,account_id:7,inbox_id:9,meta:{sender:{id:41,phone_number:phone}}});
+          throw Error('Unexpected canonical request');
+        }});
+      await t.record(canonical);await t.record(canonical);
+      await worker.runOnce(t.org);await worker.runOnce(t.org);
+      const jobs=(await pool.query("select status from integration_jobs where organization_id=$1 and kind='CHATWOOT_REPLY'",[t.org])).rows;
+      expect(jobs).toEqual([{status:tampered?'FAILED':'SUCCEEDED'}]);
+      const messages=(await pool.query("select content->>'text' as text from messaging_messages where organization_id=$1 and direction='OUTGOING'",[t.org])).rows;
+      expect(messages).toEqual(tampered?[]:[{text:canonical.content}]);
+      expect(await t.attendance()).toEqual(before);
+    } finally {vi.unstubAllEnvs();}
+  });
   it('marks only already queued input from before the first resolution of this mapped cycle',async()=>{
     const t=await fixture();
     const check=(sent:number,queued:number,remote=51,scope=t.scope)=>db.transact(t.org,tx=>

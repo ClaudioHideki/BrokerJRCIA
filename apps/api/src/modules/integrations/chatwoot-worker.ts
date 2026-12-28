@@ -1,7 +1,9 @@
 import {canLookUpRoute,canResumeVerifiedRoute,canReuse,previousRoute,rotate} from './permanent-reentry.js';
+import {branefN3Scope,branefN3Text,readBranefN3Notice} from './branef-n3-notice.js';
 import {configureNativeCsatPlan,independentNativeCsatSql} from './chatwoot-native-csat-proof.js';
 import {isDelayedContactMirror} from './chatwoot-delayed-mirror.js';
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseError } from 'pg';
 import {inboundNoticesEnabled,readTerminalInboundMedia,unavailableMediaText} from '../messaging/inbound-notices.js';
@@ -127,7 +129,7 @@ const replySchema = z
     outboundIntentId:z.uuid().optional(),
     newCycleAdmission:z.literal(1).optional(),
     nativeGreeting:z.literal(true).optional(),
-    attendanceKind:z.enum(['HUMAN_PUBLIC','EXTERNAL_BOT','AUTOMATED_REPLY','NATIVE_CSAT']).optional(),
+    attendanceKind:z.enum(['HUMAN_PUBLIC','EXTERNAL_BOT','AUTOMATED_REPLY','NATIVE_CSAT','N3_RETURN']).optional(),
     destinationRevision:z.number().int().positive().optional(),
     messageId: z.number().int().positive(),
     conversationId: z.number().int().positive(),
@@ -757,6 +759,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
     if(await groups.receiveReply(job,verifyDirectSourceScope))return;
     const data = replySchema.parse(job.payload);
     const nativeCsat=data.attendanceKind==='NATIVE_CSAT';
+    const n3Return=data.attendanceKind==='N3_RETURN';
     if(nativeCsat&&(!data.attendanceObservationId||!data.destinationRevision||data.campaignIntentId||!data.content||data.attachments))
       throw new IntegrationError('CHATWOOT_CSAT_PROOF_REQUIRED',409);
     const binding = await tx(job.organization_id, async (t) => ({
@@ -773,7 +776,18 @@ export function createChatwootWorker(options: ChatwootOptions) {
         )
       ).rowCount,
     }));
-    if((nativeCsat||data.nativeGreeting)&&!binding.mapped)throw new IntegrationError('CHATWOOT_CONVERSATION_NOT_BOUND',409);
+    if((nativeCsat||n3Return||data.nativeGreeting)&&!binding.mapped)throw new IntegrationError('CHATWOOT_CONVERSATION_NOT_BOUND',409);
+    const n3Canonical=n3Return&&binding.account&&binding.connection?.inbox_id
+      ? await env.client(binding.account).canonicalMessage(Number(binding.account.account_id),Number(binding.connection.inbox_id),data.conversationId,data.messageId,true)
+      : undefined;
+    const n3Notice=n3Canonical&&readBranefN3Notice(n3Canonical.additional_attributes??{});
+    if(n3Return&&(!n3Canonical||!n3Notice||n3Canonical.private||n3Canonical.message_type!=='outgoing'||
+      n3Canonical.sender?.type!=='user'||n3Canonical.attachments?.length||n3Canonical.source_id!==null||
+      !!n3Canonical.content_attributes.jrc_broker_message_id||data.campaignIntentId||data.outboundIntentId||data.attachments||
+      data.nativeGreeting||!data.attendanceObservationId||!data.destinationRevision||!data.content||
+      !n3Notice.protocol.startsWith(`JRC-${data.conversationId}-`)||
+      branefN3Text(n3Notice)!==data.content.text||data.content.text!==n3Canonical.content))
+      throw new IntegrationError('CHATWOOT_N3_NOTICE_UNVERIFIED',409);
     if(data.nativeGreeting){
       const accountId=Number(binding.account?.account_id);
       const inboxId=Number(binding.connection?.inbox_id);
@@ -816,7 +830,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       | undefined;
     let remoteSource: string | undefined;
     let canonical:Awaited<ReturnType<ReturnType<typeof env.client>['attendanceConversation']>>|undefined;
-    if (!binding.mapped||data.campaignIntentId||resumeScope) {
+    if (!binding.mapped||data.campaignIntentId||n3Return||resumeScope) {
       if (
         !binding.account ||
         !binding.connection?.inbox_id ||
@@ -843,7 +857,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
         contact.phone_number !== remote.meta.sender.phone_number
       )
         throw new IntegrationError("CHATWOOT_BINDING_MISMATCH");
-      remoteSource = data.campaignIntentId||data.newCycleAdmission||resumeScope
+      remoteSource = data.campaignIntentId||n3Return||data.newCycleAdmission||resumeScope
         ? canonicalCampaignRecipient(remote,contact,{accountId:Number(binding.account.account_id),inboxId:Number(binding.connection.inbox_id),conversationId:data.conversationId},data.campaignIntentId?'CAMPAIGN_RECIPIENT_CHANGED':'CHATWOOT_BINDING_MISMATCH').sourceId
         : contact.contact_inboxes.find((i) => i.inbox.id === remote!.inbox_id)?.source_id;
       if (!remoteSource)
@@ -893,6 +907,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
         )
       ).rows[0];
       if(!map&&resumeScope)throw new IntegrationError('CHATWOOT_BINDING_MISMATCH',409);
+      if(!map&&n3Return)throw new IntegrationError('CHATWOOT_CONVERSATION_NOT_BOUND',409);
       if (!map && remote && remoteSource) {
         if(data.newCycleAdmission){
           const observed=await t.query<{sender_id:string;created_at:Date}>(`SELECT o.event->>'senderId' AS sender_id,o.created_at FROM integration_jobs j
@@ -989,6 +1004,25 @@ export function createChatwootWorker(options: ChatwootOptions) {
           [job.organization_id,data.attendanceObservationId,job.integration_id,scope.destinationRevision,data.conversationId,map.conversation_id,scope.accountId,scope.inboxId])).rows[0];
         if(!observation||observation.disposition!=='APPLIED'||observation.event.kind!==data.attendanceKind||!await mayForwardChatwootAttendanceReply(t,scope,observation.event))
           throw new IntegrationError('ATTENDANCE_CONTROL_RECONCILIATION_REQUIRED',409);
+        if(n3Return){
+          const event=observation.event;
+          if(event.kind!=='N3_RETURN'||!n3Notice||!remote||!remoteSource||!branefN3Scope(scope)||
+            event.remoteMessageId!==data.messageId||event.remoteConversationId!==data.conversationId||
+            event.senderId!==n3Canonical?.sender?.id||!isDeepStrictEqual(event.n3Notice,n3Notice)||
+            observation.credential_revision!==scope.credentialRevision||observation.channel_id!==scope.channelId||
+            remote.meta.sender.id!==n3Notice.contact_id)
+            throw new IntegrationError('CHATWOOT_N3_NOTICE_UNVERIFIED',409);
+          const route=await t.query(`SELECT 1 FROM chatwoot_conversations cm
+            JOIN messaging_conversations conv ON conv.organization_id=cm.organization_id AND conv.id=cm.conversation_id
+            JOIN messaging_contacts contact ON contact.organization_id=conv.organization_id AND contact.id=conv.contact_id
+            JOIN messaging_channels ch ON ch.organization_id=conv.organization_id AND ch.id=conv.channel_id
+            WHERE cm.organization_id=$1 AND cm.integration_id=$2 AND conv.id=$3 AND cm.remote_conversation_id=$4
+              AND cm.contact_id=$5 AND cm.source_id=$6 AND contact.external_id=$7 AND ch.id=$8
+              AND ch.transport='BROKER_TRANSPORT' AND ch.provider='BAILEYS' AND conv.recipient_kind='INDIVIDUAL'`,
+          [scope.organizationId,scope.integrationId,map.conversation_id,data.conversationId,n3Notice.contact_id,remoteSource,
+            remote.meta.sender.phone_number!.slice(1),scope.channelId]);
+          if(!route.rowCount)throw new IntegrationError('CHATWOOT_N3_NOTICE_RECIPIENT_CHANGED',409);
+        }
         if(data.outboundIntentId){
           const event=observation.event;
           if(event.kind!=='HUMAN_PUBLIC'||event.outboundIntentId!==data.outboundIntentId||event.senderId===undefined||
@@ -1104,7 +1138,8 @@ export function createChatwootWorker(options: ChatwootOptions) {
       const greetingKey=data.nativeGreeting
         ? `chatwoot:greeting:${job.integration_id}:${data.destinationRevision}:${data.conversationId}`
         : undefined;
-      const replyKey=greetingKey??(data.attendanceObservationId
+      const n3Key=n3Notice?`chatwoot:n3:${job.integration_id}:${n3Notice.contact_id}:${n3Notice.ticket_id}:${n3Notice.solution_id}`:undefined;
+      const replyKey=n3Key??greetingKey??(data.attendanceObservationId
         ? `chatwoot:${job.integration_id}:${data.destinationRevision}:${data.messageId}`
         : `chatwoot:${data.messageId}`);
       for (const [index, content] of contents.entries()) {
@@ -1119,7 +1154,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           content,
           idempotencyKey: data.content ? replyKey : `${replyKey}:${index}`,
           bodyHash: createHash("sha256")
-            .update(JSON.stringify(greetingKey ? { greetingKey, content } : { data, index }))
+            .update(JSON.stringify(n3Key ? { n3Key, content } : greetingKey ? { greetingKey, content } : { data, index }))
             .digest("hex"),
           policy: { requireOptIn: false },
         });

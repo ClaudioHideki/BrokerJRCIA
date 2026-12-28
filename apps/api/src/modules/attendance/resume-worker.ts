@@ -149,7 +149,8 @@ export function createAttendanceResumeWorker(options:Options) {
         await options.transact(org,async tx=>{await guarded(tx,op,lease);await tx.query("UPDATE attendance_resume_operations SET snapshot=snapshot||$3::jsonb WHERE organization_id=$1 AND id=$2",[org,id,JSON.stringify({originalTeamId:before.meta.team?.id??null,originalStatus:before.status,originalRemoteUpdatedAt:before.updated_at})]);});
         await phase(op,lease,'CLEAR_AGENT');dispatched=true;await client.clearAttendanceAssignment(scope.accountId,remote,'AGENT');
         await phase(op,lease,'CLEAR_TEAM');await client.clearAttendanceAssignment(scope.accountId,remote,'TEAM');
-        await phase(op,lease,'PENDING_STATUS');await client.pendingAttendanceConversation(scope.accountId,remote);
+        await phase(op,lease,'PENDING_STATUS');
+        await client.pendingAttendanceConversation(scope.accountId,remote,s.target.kind==='NEW_SESSION'&&transport==='BROKER_TRANSPORT');
         await phase(op,lease,'READBACK');
         const after=await client.attendanceConversation(scope.accountId,remote);
         if(after.inbox_id!==scope.inboxId||after.status!=='pending'||after.meta.assignee!==null||after.meta.team!==null||after.updated_at===undefined||after.updated_at<before.updated_at)

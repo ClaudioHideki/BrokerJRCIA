@@ -17,6 +17,7 @@ import { parseChatwootReply } from './chatwoot-events.js';
 import { nativeGreetingEnabled } from './chatwoot-native-greeting.js';
 import {candidateConversationEffect,recordEffectControlStep} from '../automations/conversation-effect-proof.js';
 import {chatCsatInvitation} from './chatwoot-chat-csat.js';
+import {branefN3Scope} from './branef-n3-notice.js';
 
 export type ChatwootObservationScope=AttendanceScope & {credentialRevision:number};
 type Disposition='WAITING_MAP'|'ECHO_PENDING'|'APPLIED'|'IGNORED'|'RECONCILE';
@@ -54,6 +55,7 @@ async function controlForRemote(tx:TenantTransaction,s:ChatwootObservationScope,
 }
 export async function mayForwardChatwootAttendanceReply(tx:TenantTransaction,s:ChatwootObservationScope,event:ChatwootAttendanceEvent) {
   if(!event.mayForwardReply)return false;
+  if(event.kind==='N3_RETURN')return branefN3Scope(s)&&!event.interruptsBot&&event.n3Notice!==undefined;
   if(event.kind==='NATIVE_CSAT')return !event.interruptsBot&&event.senderId===undefined;
   if(event.kind==='AUTOMATED_REPLY'&&event.nativeGreeting)
     return nativeGreetingEnabled(s.integrationId)&&!event.interruptsBot&&event.senderId===undefined;
@@ -88,7 +90,7 @@ async function queueReply(tx:TenantTransaction,s:ChatwootObservationScope,observ
 }
 async function applyObservation(tx:TenantTransaction,s:ChatwootObservationScope,observation:Observation,control:Control) {
   const e=observation.event;
-  const selectedExecutor=(e.kind==='EXTERNAL_BOT'||e.kind==='AUTOMATED_REPLY')&&await mayForwardChatwootAttendanceReply(tx,s,e);
+  const selectedExecutor=(e.kind==='EXTERNAL_BOT'||e.kind==='AUTOMATED_REPLY'||e.kind==='N3_RETURN')&&await mayForwardChatwootAttendanceReply(tx,s,e);
   const expectedOpening=await isExpectedHandoffOpening(tx,s,e,control)||await isExpectedResumeControl(tx,s,e,control);
   const hasControl=!selectedExecutor&&!expectedOpening&&(e.interruptsBot || (e.kind==='CONVERSATION_CONTROL'&&e.teamId!==null));
   // Timestamp order may suppress stale observations but never authorizes a transition back to BOT.
@@ -207,7 +209,7 @@ export async function recordChatwootAttendanceEvent(tx:TenantTransaction,s:Chatw
       [s.organizationId,s.integrationId,event.remoteConversationId])).rows[0];
     if(map){await createControl(tx,s,map.conversation_id,event.remoteConversationId);control=await controlForRemote(tx,s,event.remoteConversationId);}
   }
-  const selectedAutomation=(event.kind==='AUTOMATED_REPLY'||event.kind==='EXTERNAL_BOT')&&await mayForwardChatwootAttendanceReply(tx,s,event);
+  const selectedAutomation=(event.kind==='AUTOMATED_REPLY'||event.kind==='EXTERNAL_BOT'||event.kind==='N3_RETURN')&&await mayForwardChatwootAttendanceReply(tx,s,event);
   const nativeCsat=event.kind==='NATIVE_CSAT'&&event.mayForwardReply;
   // Keep bounded immutable content evidence after queueReply consumes its payload.
   // This value is derived from authenticated text, never accepted from metadata.
