@@ -50,6 +50,15 @@ function renderCompose(overrides = {}, extraFiles = []) {
 }
 
 describe('Dokploy Compose interpolation', () => {
+  it('keeps the observer guard independent of the temporary collection window', () => {
+    const scope='test-org/test-channel/test-integration/62/2/test-waba/test-number';
+    const services=renderCompose({META_OBSERVER_GUARD:scope}).services;
+    for(const name of ['api','worker']){
+      expect(services[name].environment.META_OBSERVER_GUARD).toBe(scope);
+      expect(services[name].environment.META_STANDBY_TARGET).toBe('');
+    }
+    expect(services.web.environment.META_OBSERVER_GUARD).toBeUndefined();
+  },60000);
   it('pins only the two BRANEF runtime workers and preserves the default API image', () => {
     const scope='test-org/test-channel/test-integration/3/13';
     const image='example.invalid/jrc-api:worker-test';
