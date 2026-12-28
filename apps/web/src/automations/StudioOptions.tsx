@@ -77,8 +77,8 @@ export function StudioOptions({node,graph,editable,names,onChange}:Props){
   <option value="">Escolher bloco</option>
   {value(k)&&!graph.nodes.some(n=>n.id===value(k))&&<option value={value(k)}>Destino removido. Escolha outro.</option>}
   {graph.nodes.filter(n=>n.id!==node.id&&n.type!=='start'&&n.type!=='annotation').map(n=><option key={n.id} value={n.id}>{n.label}</option>)}</select></label>;
- const escape=['menu','input','condition','variable','http','handoff','ai-generate','media','JRC-003','JRC-006','JRC-020','JRC-062','JRC-063'].includes(variant);
- const idle=['menu','input','JRC-003','JRC-006'].includes(variant);
+ const escape=['message','menu','input','condition','variable','http','handoff','ai-generate','media','JRC-003','JRC-006','JRC-020','JRC-062','JRC-063'].includes(variant);
+ const idle=['message','menu','input','JRC-003','JRC-006'].includes(variant);
  return <details className="jrc-more" data-active={has}>
   <summary>Opções avançadas {has?'· Em rascunho':''}</summary>
   <small>Ao preencher, o bloco fica em rascunho. Estas opções são salvas para revisão e impedem a publicação até que sejam removidas ou convertidas.</small>
@@ -97,6 +97,15 @@ export function StudioOptions({node,graph,editable,names,onChange}:Props){
     {line('answer','Variável da resposta original','var')}
     {choice('storage','Tratamento da resposta',['Padrão','Não armazenar','Criptografar','Bot'])}
     {v.storage&&<small>Configuração de desenho. Não inclua dados pessoais no rascunho.</small>}
+   </>}
+   {type==='message'&&<>
+    {line('suggestions','Sugestões para o webchat, uma por linha','long',1500)}
+    {choice('validation','Formato da resposta esperada',['Texto','Número','E-mail','Telefone','CPF','CNPJ','Data'])}
+    {v.validation&&<>
+     {line('invalidText','Aviso para resposta inválida','long',1000)}
+     {line('retries','Novas tentativas permitidas','num',20)}
+     {target('invalidTarget','Destino ao esgotar tentativas')}
+    </>}
    </>}
    {type==='delay'&&<>
     <strong>Mensagens do temporizador</strong>
@@ -123,7 +132,20 @@ export function StudioOptions({node,graph,editable,names,onChange}:Props){
      </div>:null;
     })}
    </>}
-   {type==='handoff'&&<>{flag('showAgent','Exibir nome do atendente')}{target('unavailable','Destino se não houver atendente')}</>}
+   {type==='handoff'&&<>
+    <strong>Disponibilidade do atendimento</strong>
+    {line('calendar','Calendário de atendimento','var')}
+    {flag('holidays','Respeitar dias de folga')}
+    {target('closed','Destino fora do expediente')}
+    {flag('checkOnline','Verificar atendentes disponíveis')}
+    {target('unavailable','Destino se não houver atendente')}
+    {flag('showAgent','Exibir nome do atendente')}
+    <strong>Contexto da transferência</strong>
+    {flag('includeHistory','Incluir histórico na transferência')}
+    {line('contactRef','Variável de identificação do contato','var')}
+    {line('internalNote','Observação interna','long',1000)}
+    <small>Use apenas referências de variáveis e dados fictícios. Nenhum histórico será enviado pelo rascunho.</small>
+   </>}
    {type==='media'&&<><strong>Identificação do anexo</strong>
     {choice('kind','Formato da mídia',['Imagem','Vídeo','Áudio','Documento'])}
     {line('mediaName','Nome do arquivo')}{line('title','Título da mídia')}
@@ -131,9 +153,15 @@ export function StudioOptions({node,graph,editable,names,onChange}:Props){
     <small>O endereço não será consultado. Para envio, use um arquivo autorizado.</small></>}
    {type==='http'&&<><strong>Retorno da integração</strong>
     {choice('api','Formato do retorno',['API','API v2'])}
+    {v.api==='API'&&<>
+     <small>A versão 1 usa uma estrutura de retorno definida pela integração.</small>
+     {flag('useReply','Usar mensagens da resposta da API')}
+    </>}
+    {v.api==='API v2'&&<small>Mapeie os campos JSON da resposta para variáveis do fluxo.</small>}
     {line('processing','Mensagem durante o processamento','long',1000)}
     {flag('awaitResponse','Aguardar resposta da API')}
-    {v.awaitResponse&&line('waitMs','Prazo em milissegundos','num',600000)}
+    {v.awaitResponse&&<>{line('waitMs','Prazo em milissegundos','num',600000)}
+     <small>O prazo de referência na Ligo é de 10.000 ms. O conector do Broker mantém seus próprios limites.</small></>}
     {line('outputMap','Mapeamento das saídas, um caminho e variável por linha','long',2500)}
     <small>Use o painel HTTP para o endereço, as credenciais e o corpo da chamada.</small></>}
    {type==='redirect'&&flag('last','Ativar último checkpoint')}

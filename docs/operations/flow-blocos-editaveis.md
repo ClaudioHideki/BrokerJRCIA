@@ -22,6 +22,21 @@ A opção Configurar ou trocar função oferece adaptações para cada referênc
 
 Regra avançada e Decisão ordenada permitem alterar as etapas do ensaio, acrescentar comparações e editar variáveis. Aplique as alterações no painel antes de salvar o rascunho. Não há execução de código da origem. O [laboratório do Zero](flow-lab-zero.md) valida revisões específicas. Uma edição salva exige conferir a nova revisão antes de incluí-la no manifesto de ensaio.
 
+## Opções do desenho
+
+Cada bloco preserva seus parâmetros ao salvar e reabrir. As opções avançadas registram a intenção do autor. Enquanto houver opções sem suporte de execução, a validação impede publicar o fluxo. Remover opções avançadas apaga os parâmetros daquela seção e mantém a configuração básica. O rascunho de um conector também pode ter campos próprios na seção Opções do rascunho.
+
+| Bloco | Opções para revisar no desenho |
+|---|---|
+| Texto | Sugestões do webchat, formato da resposta, tentativas, destino de erro, ociosidade e escape |
+| Menu | Nome do botão, legendas e sinônimos por escolha, resposta original, variável da opção e destino sem resposta |
+| Mídia dinâmica | Referência de URL sem autenticação ou nome da variável de conteúdo Base64. O editor não busca o arquivo. |
+| Humano | Calendário, folgas, disponibilidade, destinos de contingência, observação interna e referência do contato. A inclusão de histórico começa desmarcada. |
+| API e API v2 | Formato de retorno, mensagem durante a espera, prazo e variáveis. A opção de aproveitar mensagens do retorno aparece só no formato API. |
+| Temporizador | Mensagens para o início, para uma interação durante a espera e para o fim |
+
+Use dados fictícios. As configurações variam por canal. Os [conceitos do editor](https://ligocloud.atlassian.net/wiki/spaces/DA/pages/3175317506/Ligo%2BBots%2B-%2BDocumenta%2Bo%2BConceitual) e as referências de [texto](https://ligo.cloud/blog/faq/ligo-bots/como-usar-o-bloco-texto-no-ligo-bots/), [mídia dinâmica](https://ligo.cloud/blog/faq/ligo-bots/como-usar-o-bloco-midia-dinamica-no-ligo-bots/) e [API](https://ligo.cloud/blog/faq/ligo-bots/como-usar-os-blocos-api-e-apiv2-no-ligo-bots/) orientam a comparação. A presença de um item na biblioteca não comprova igualdade de parâmetros, limites ou execução.
+
 ## Disponibilidade
 
 - A guia Chatbot contém 82 referências. Dezoito usam tipos nativos conforme o catálogo da empresa, uma usa a prévia de WhatsApp Flow com contexto autorizado e 63 permitem configuração em rascunho. Os tipos nativos adicionais ficam na categoria Mais blocos JRC.

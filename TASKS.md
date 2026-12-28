@@ -3,6 +3,7 @@
 
 ## 28/12 · Opções por bloco
 
+- Complemento de autoria em rascunho para respostas de Texto, origem da Mídia dinâmica, contingência de Humano e retorno de API. A conversão de conectores continua bloqueada quando o desenho inclui parâmetros sem suporte. Conferir `FlowResponseOptions.test.tsx`.
 - Biblioteca conferida em consulta à Ligo. Os 82 itens de chatbot e os 60 de voz estão presentes. Para as opções, há 17 painéis observados e 21 itens adicionais com guia. Faltam referências específicas de 44 itens de chatbot e dos 60 de URA, sendo 19 marcados como desabilitados na conta consultada.
 - Verificar que a reabertura preserva campos comuns, escolhas e destinos. As opções avançadas ainda sem suporte ficam no desenho. Não ativar os parâmetros por engano em caminhos nativos ou por conversão de conectores.
 - Preservar o frontend compartilhado, o agendador e os fluxos ativos. Não testar serviços externos a partir de contas de produção.
