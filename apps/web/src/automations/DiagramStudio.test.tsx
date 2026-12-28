@@ -73,6 +73,6 @@ it('starts a native text script from the scripts drawer and opens its inspector'
  fireEvent.click(button('Scripts'));
  fireEvent.click(button('Criar script'));
  const draft=onChange.mock.calls[0]![0];
- expect(draft.nodes.at(-1).data.scriptV1).toMatchObject({op:'template',variable:'resultado'});
+ expect(draft.nodes.at(-1).data).toEqual({variable:'',scriptV1:{op:'template',variable:'',template:'',transform:'none'}});
  expect(container.querySelector('.jrc-studio')?.getAttribute('data-drawer')).toBe('details');
 });

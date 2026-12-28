@@ -1,0 +1,51 @@
+{
+  "name": "Flow | Homologação isolada",
+  "active": false,
+  "nodes": [
+    {
+      "id": "b44673ed-66b2-4042-8753-5f3440b8fbc4",
+      "name": "Entrada sintética do Flow",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        340,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "broker-flow-hml-SUBSTITUIR-POR-UUID",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "c205f825-a73d-4bcc-828f-e89f6c9cc753",
+      "name": "Validar contrato sem efeitos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const {body:b}=$input.first().json;\nconst deny=()=>[{json:{ok:false}}];\nif(b?.suite!=='FLOW_HML_V1'||!Array.isArray(b.events)||b.events.length<1||b.events.length>32||!/^[a-f0-9-]{36}$/.test(b.run))return deny();\nconst results=[];\nfor(const [index,e] of b.events.entries()){\n if(!/^lab-[1-9][0-9]?$/.test(e.tenant_id)||e.message_id!=='turn-'+index||e.conversation_id!=='session-'+index||e.environment!=='HML'||!['AGENT','CONFIRM','CANCEL'].includes(e.operation)||e.mensagem!=='TESTE SINTETICO')return deny();\n const key={tenant_id:e.tenant_id,conversation_id:e.conversation_id,message_id:e.message_id};\n if(e.operation==='AGENT')results.push({...key,ok_ligo:'SIM',acao:'RESPONDER',ignorar_ligo:'NAO',transferir_ligo:'NAO',encerrar_ligo:'NAO',mensagem:'OK HML'});\n else results.push({...key,handoff_request_id:'request-'+index,status:e.operation==='CONFIRM'?'CONFIRMED':'CANCELLED'});\n}\nreturn [{json:{ok:true,suite:'FLOW_HML_V1',run:b.run,results}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Entrada sintética do Flow": {
+      "main": [
+        [
+          {
+            "node": "Validar contrato sem efeitos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

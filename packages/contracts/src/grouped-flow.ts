@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {ReviewProgram,runReview} from './flow-review.js';
 
 const name=z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/).refine(v=>!['constructor','prototype'].includes(v));
 const label=z.string().min(1).max(250);
@@ -61,7 +62,26 @@ export function isForwardBody(body:unknown){
  if(typeof body!=='string'||body.length>32768)return false;
  try{return NativeContact.safeParse(JSON.parse(body)).success}catch{return false}
 }
+const branches=z.strictObject({
+ cases:z.array(z.tuple([name,z.enum(['==','!=','>','contains']),label,label])).min(1).max(32),
+ otherwise:label
+});
 export function readRule(data:Record<string,unknown>){
+ if(data.reviewBranches!==undefined){
+  if(data.reviewProgram!==undefined||data.forwardService!==undefined||data.scriptV1!==undefined||
+    data.sourceType!=='Conditional'||!z.strictObject({op:z.literal('blocked')}).safeParse(data.trial).success)return;
+  const parsed=branches.safeParse(data.reviewBranches).data;
+  return parsed?{op:'branches' as const,...parsed}:undefined;
+ }
+ if(data.reviewProgram!==undefined){
+  if(data.forwardService!==undefined||data.scriptV1!==undefined||
+     !z.strictObject({op:z.literal('blocked')}).safeParse(data.trial).success)return undefined;
+  const program=ReviewProgram.safeParse(data.reviewProgram).data;
+  if(data.sourceType==='Text'){
+   if(program?.steps.length!==1||program.steps[0]?.[0]!=='render')return undefined;
+  }else if(data.sourceType!=='Script')return undefined;
+  return program?{op:'review' as const,program}:undefined;
+ }
  if(data.forwardService!==undefined){
   if(data.httpConfigVersion!==2||data.requestProfile!=='FORWARD_CONTACT'||data.method!=='POST'||data.retryAttempts!==0||!isForwardBody(data.bodyJson))return undefined;
   return rule.safeParse({op:'post',service:data.forwardService,variable:data.contextVariable}).data;
@@ -126,6 +146,7 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
   return undefined;
  }
  const index=new Map(sheets.map(s=>[s.root,s]));
+ const consumed=new Set<Sheet['nodes'][number]>();
  if(index.size!==sheets.length)return stop('blocked');
  walk: for(let step=0;step<240;step++){
   const sheet=index.get(root);
@@ -137,9 +158,39 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
   const event={root,id,title:n.label,text,detail:''};
   trace.push(event);
   if(!r)return stop('blocked');
+  if(n.data.labProjection===true){
+   provisional=true;
+   if(n.data.labSingle===true){
+    if(consumed.has(n))return stop('blocked');
+    consumed.add(n);
+   }
+  }
   const edges=sheet.edges.filter(e=>e.source===id);
   let port='next';
   switch(r.op){
+   case 'branches':{
+    provisional=true;
+    port=r.otherwise;
+    for(const [key,operator,expected,target] of r.cases){
+     const value=vars[key];
+     if(value===undefined||value.includes('$$'))return stop('blocked');
+     if(operator==='>'&&![value,expected].every(v=>/^\d{1,15}$/.test(v)))return stop('blocked');
+     const match=operator==='=='?value===expected:operator==='!='?value!==expected:
+      operator==='contains'?value.includes(expected):Number(value)>Number(expected);
+     if(match){port=target;break}
+    }
+    break;
+   }
+   case 'review':{
+    provisional=true;
+    const result=runReview(r.program,vars,{event:'lab'+trace.length,stamp:'20000101000000',hours,contact:'LAB'});
+    if(!result)return stop('blocked');
+    Object.assign(vars,result.vars);
+    event.detail='Simulação com dados fictícios';
+    event.text=result.text;
+    if(n.data.labProjection===true&&n.data.labSelection===true&&result.vars.cobranca_escolha_valida!=='true')return stop('invalid');
+    break;
+   }
    case 'group':root=id;continue;
    case 'jump':[root,id]=r.to;continue;
    case 'condition':{
@@ -187,11 +238,26 @@ export function* walkGroupedDraft(sheets:Sheet[],answers:string[],options:Option
      const current=position===0?event:{...event,detail:''};
      if(position>0)trace.push(current);
      current.text=field.prompt;
+     if(n.data.labProjection===true){
+      let missing=false;
+      current.text=field.prompt.replace(/\{(\w+)\}/g,(_,k:string)=>{
+       const v=vars[k];
+       if(!v?.trim()||v.includes('$$'))missing=true;
+       return v??'';
+      });
+      if(missing||current.text.length>2000||/[{}]/.test(current.text)){
+       current.text='';return stop('blocked');
+      }
+     }
      for(let attempt=0;attempt<3;attempt++){
       const raw=answer();
       if(raw===null)continue walk;
       if(!raw)return stop('waiting',[],attempt,attempt?field.format:undefined);
       const value=raw.slice(0,100);
+      if(n.data.labProjection===true&&Array.isArray(n.data.labFormats)){
+       const format=n.data.labFormats[position];
+       if((format==='cpf'||format==='cnpj')&&value!=='LAB_'+format.toUpperCase())return stop('blocked');
+      }
       if(accepts(field.format,value)){
        vars[field.variable]=last=value;
        current.detail=value;

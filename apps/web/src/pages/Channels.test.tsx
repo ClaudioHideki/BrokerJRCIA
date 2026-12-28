@@ -219,17 +219,19 @@ it('renders a BASE64 pairing challenge as an image data URL',async()=>{
  render(<App client={client(request)} initialEntries={['/channels/'+id]}/>);fireEvent.click(await screen.findByRole('button',{name:'Gerar QR Code'}));expect(await screen.findByRole('img',{name:'QR Code para conectar o WhatsApp'})).toHaveAttribute('src','data:image/png;base64,'+png);
 });
 
-it.each(['/channels/new','/channels/new?provider=qr','/channels/new?provider=central'])('offers only official onboarding for Grupo JRC on %s',async path=>{
+it('restores all providers for Grupo JRC',async ()=>{
+  const path='/channels/new';
   const api=client(vi.fn(async()=>({})) as ApiClient['request']);
   const activeOrganization={...session.activeOrganization,slug:'grupo-jrc'};
   api.restore=vi.fn(async()=>({...session,activeOrganization,organizations:[activeOrganization]}));
   render(<App client={api} initialEntries={[path]}/>);
   expect(await screen.findByRole('button',{name:/WhatsApp oficial Meta/})).toBeVisible();
-  expect(screen.queryByText(/QR Code|Caixa já conectada na central/i)).toBeNull();
-  expect(document.querySelectorAll('.provider-card')).toHaveLength(1);
+  expect(screen.getByText('WhatsApp por QR Code')).toBeVisible();
+  expect(screen.getByText('Caixa já conectada na central')).toBeVisible();
 });
 
-it.each(['/dashboard','/channels'])('shows only real Meta data across pages for Grupo JRC on %s',async path=>{
+it.each(['grupo-jrc','branef','nelson-123','go-pure','new-tenant'])('opens a separate Meta view in %s',async slug=>{
+  const path='/channels?view=meta';
   const base={schemaVersion:1,organizationId:org,transportStatus:'CONNECTED',providerStatus:'READY',automationStatus:'UNBOUND',humanStatus:'UNBOUND',revision:1,createdAt:timestamp,updatedAt:timestamp};
   const request=vi.fn(async (url:string)=>{
     if(url==='/v1/channels?pageSize=100')return {data:[{...base,id:account,provider:'QR',identity:{displayName:'Outra caixa',maskedAddress:null},providerReference:{providerAccountId:account,instanceId:account}}],nextCursor:'next'};
@@ -237,9 +239,10 @@ it.each(['/dashboard','/channels'])('shows only real Meta data across pages for 
     return {};
   }) as ApiClient['request'];
   const api=client(request);
-  const activeOrganization={...session.activeOrganization,slug:'grupo-jrc'};
+  const activeOrganization={...session.activeOrganization,slug};
   api.restore=vi.fn(async()=>({...session,activeOrganization,organizations:[activeOrganization]}));
   render(<App client={api} initialEntries={[path]}/>);
+  expect(await screen.findByRole('link',{name:'Todas as conexões'})).toHaveAttribute('href','/channels');
   expect(await screen.findByText('Operadora')).toBeVisible();
   expect(screen.queryByText(/QR Code|Outra caixa/i)).toBeNull();
   expect(screen.getByText('Canais oficiais').closest('article')).toHaveTextContent('1');

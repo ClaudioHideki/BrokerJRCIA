@@ -28,6 +28,47 @@
 - [x] Consultar o vínculo anterior antes de pedir a criação de outra conversa. Os testes locais de reentrada e navegação passaram em 17 casos.
 - [x] Restaurar o último menu ao voltar de uma pergunta de documento ou e-mail com instrução explícita.
 - [ ] Conferir CI PostgreSQL, imagens e recibos do ciclo sem intervenção no Zero. Ver [decisão 0015](docs/adr/0015-branef-reentrada-direta.md).
+## 28/12 · Opções por bloco
+
+- Complemento de autoria em rascunho para respostas de Texto, origem da Mídia dinâmica, contingência de Humano e retorno de API. A conversão de conectores continua bloqueada quando o desenho inclui parâmetros sem suporte. Conferir `FlowResponseOptions.test.tsx`.
+- Biblioteca conferida em consulta à Ligo. Os 82 itens de chatbot e os 60 de voz estão presentes. Para as opções, há 17 painéis observados e 21 itens adicionais com guia. Faltam referências específicas de 44 itens de chatbot e dos 60 de URA, sendo 19 marcados como desabilitados na conta consultada.
+- Verificar que a reabertura preserva campos comuns, escolhas e destinos. As opções avançadas ainda sem suporte ficam no desenho. Não ativar os parâmetros por engano em caminhos nativos ou por conversão de conectores.
+- Preservar o frontend compartilhado, o agendador e os fluxos ativos. Não testar serviços externos a partir de contas de produção.
+
+## 23/12 · Editor e rotas do Flow
+
+- [x] Recolher categorias ao abrir, preservar a busca e manter independentes os campos dos blocos de Script, API e Menu.
+- [x] Analisar as 42 referências em 46 diagramas e testar em memória a reserva com confirmação tardia e duplicada. [Escopo do ensaio](docs/operations/flow-rotas-e-filas.md).
+- [ ] Confirmar as entradas externas, as opções sem destino, as transferências autorizadas e o calendário de cobrança antes de ativar os mapas. Homologar o IMBridge na última etapa.
+
+## 23/12 · Conectores por função
+
+- [x] Exercitar 28 consultas e 30 operações simuladas com o motor do Broker, PostgreSQL temporário e n8n isolado. [Resultados e limites do ensaio](docs/operations/flow-homologacao-logica.md).
+- [x] Ensaiar os quatro blocos locais, troca de bot, transferência humana e deduplicação de retornos.
+- [ ] Conferir a paridade das condições, os destinos de menus, as seis trocas de bot e os contratos reais. Usar números controlados, deixar o IMBridge por último e preservar a operação atual.
+
+- [x] Revisar os 63 contratos por instância. Validar [conversões, retornos do n8n e recibos concorrentes](docs/operations/flow-conectores.md) em homologação isolada.
+- [ ] Homologar permissões, resultados e conciliação por fornecedor, com credenciais e destinos autorizados por empresa. Integrar a reserva ao processamento real somente após os ensaios. Manter a Sytel por último.
+
+## 23/12 · Configurar blocos no editor
+
+- [x] Permitir criação, cópia, troca de função e associação de saídas. Adicionar [campos específicos para rascunhos e regras importadas](docs/operations/flow-blocos-editaveis.md).
+- [ ] Homologar os conectores externos por serviço. A edição do rascunho não libera a publicação.
+
+## 22/12 · Laboratório de rascunhos no Zero
+
+- [x] Revalidar os 90 blocos em 189 verificações. Exercitar o [laboratório no Zero](docs/operations/flow-lab-zero.md) com 22 percursos e sete retornos sintéticos do n8n. Foram aprovados os 123 testes locais selecionados em 16 arquivos.
+- [ ] Dos 171 itens em revisão, concluir a equivalência dos 83 ensaios parciais e resolver os 88 bloqueios. Revisar as três divergências de rota, os formulários e os prestadores antes de qualquer vínculo.
+
+## 22/12 · Decisões do n8n no Flow
+
+- [x] Conferir os 196 scripts e separar [178 blocos nativos, 90 em prévia local e 171 bloqueios](docs/operations/flow-regras-isoladas.md). Revalidar no servidor os rascunhos e o contrato sintético.
+- [ ] Validar divergências de destino e prestadores externos. Concluir os quatro scripts de transferência depois do acesso ao ambiente do IMBridge.
+
+- [x] Validar rotas completas de menu e expediente, manter bloqueios explícitos e testar o contrato por [workflow isolado](docs/operations/n8n-flow-lab.md). Foram aprovados 99 testes locais em 12 arquivos e a prova de rede sem efeitos nos agentes ativos.
+
+- [x] Testar resposta, supressão, fila, perfil, correlação e repetição no [adaptador local](docs/operations/n8n-flow-imbridge.md). Quatro arquivos de testes com 49 casos aprovados.
+- [ ] Validar contexto, contrato de retorno e expiração no IMBridge. Implementar persistência e reconciliação antes de ativar no runtime.
 
 ## 22/12 · Conciliação do Broker e da BRANEF
 
@@ -330,3 +371,5 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 
 - [x] Preparar correções locais e inventário do motor.
 - [ ] Revisar, publicar e verificar login, revalidação e gravações conforme [procedimento](docs/meta-review/PUBLICACAO.md).
+
+- [x] Restaurar a operação multicanal para todas as empresas com filtro explícito da Meta. Ver docs/operations/meta-multiempresa.md e Channels.test.tsx.

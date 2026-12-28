@@ -1,19 +1,12 @@
 import { useRef, useState } from "react";
-import { FlowScriptSchema, runFlowScript, readGroupedRule, type FlowNode } from "@jrc/contracts";
+import { FlowScriptSchema, runFlowScript, type FlowNode } from "@jrc/contracts";
 import "./script-desk.css";
 import "./ScriptDeskFields.css";
 
-export function outputNames(nodes: readonly FlowNode[]) {
-  const result = new Set<string>();
-  for (const {data} of nodes) {
-    const rule = readGroupedRule(data);
-    const fields = rule?.op === "form" ? rule.fields.map(field => field.variable)
-      : rule && "variable" in rule && rule.op !== "post" ? [rule.variable] : [];
-    for (const v of [data.variable, data.target, data.errorVariable, ...fields]) {
-      if (typeof v === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(v) && !["constructor","prototype"].includes(v)) result.add(v);
-    }
-  }
-  return [...result].sort();
+export {outputNames} from './block-outputs.js';
+
+export function blankScript(){
+  return {variable:'',scriptV1:{op:'template',variable:'',template:'',transform:'none'}};
 }
 
 type Script = ReturnType<typeof FlowScriptSchema.parse>;
@@ -66,9 +59,14 @@ export function ScriptDesk({node,names,apply}:{
   function open() {
     const script=FlowScriptSchema.safeParse(node.data.scriptV1).data;
     loadFields(script);
+    // Only the unconfigured template opens as empty fields. Keep invalid imports
+    // visible as JSON so that opening the editor never drops a user's work.
+    const raw=node.data.scriptV1 as Record<string,unknown>|undefined;
+    const blank=raw?.op==='template'&&raw.variable===''&&raw.template===''&&raw.transform==='none'&&Object.keys(raw).length===4;
+    if(blank){setVariable('');setTemplate('')}
     setSamples({});
     setCanDiscard(false);
-    if(node.data.scriptV1!==undefined && !script) setJson(JSON.stringify(node.data.scriptV1,null,2));
+    if(node.data.scriptV1!==undefined && !script && !blank) setJson(JSON.stringify(node.data.scriptV1,null,2));
     modal.current?.showModal();
   }
 

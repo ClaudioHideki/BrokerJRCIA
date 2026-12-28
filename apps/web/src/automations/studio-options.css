@@ -1,0 +1,10 @@
+.jrc-more{margin-top:12px;padding:10px 12px;border:1px solid #c5d6eb;border-radius:9px;color:#18324f;background:#f7faff;min-width:0;font-size:13px}
+.jrc-more[data-active=true]{border-color:#ce9c48;background:#fffbf2}
+.jrc-more summary{cursor:pointer;font-weight:650;line-height:1.5}
+.jrc-more small{display:block;margin:8px 0 12px;line-height:1.45;color:#42596e}
+.flows-inspector .jrc-more fieldset{min-width:0;display:grid;gap:10px;grid-template-columns:minmax(0,1fr);border:0;margin:0;padding:0}
+.jrc-more strong,.jrc-more legend{padding:9px 0 5px;border-top:1px solid #d5e0eb;color:#0a5278;font-size:13px}
+.flows-inspector .jrc-more label.jrc-more-flag{display:flex;gap:9px;align-items:center;cursor:pointer}
+.flows-inspector .jrc-more input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:#1753ae}
+.jrc-more-row{padding:9px;background:#fff;border-radius:6px;overflow-wrap:anywhere;border:1px solid #dce4ed}
+.jrc-more input,.jrc-more textarea,.jrc-more select{max-width:100%}

@@ -7,8 +7,13 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 
 ## Decisões deste bootstrap
 
+- [0015 · Prova isolada de contrato com n8n](0015-flow-laboratorio-n8n.md) (proposta)
+
 - [0001-governanca-operacional-init](0001-governanca-operacional-init.md): adoção do INIT solicitado pelo usuário.
 
 - [0013 | Login e revalidação da Operadora](0013-login-meta.md) (proposta)
 - [0014 | Imagem comum e reservas do Broker](0014-branef-workers.md)
 - [0015 | Reentrada direta e retorno na identificação da BRANEF](0015-branef-reentrada-direta.md)
+- [0015 | Prova de contrato com n8n](0015-flow-laboratorio-n8n.md)
+- [0016 | Regras de migração no simulador](0016-flow-regras-isoladas.md)
+- [0017 | Revisão dos conectores e recibos isolados](0017-flow-conectores.md)

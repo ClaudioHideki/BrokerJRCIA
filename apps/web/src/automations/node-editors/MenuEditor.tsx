@@ -1,3 +1,4 @@
+import {moveOptionFields} from '../StudioOptions.js';
 import { useId, useLayoutEffect, useRef } from 'react';
 import type { FlowGraph, FlowNode } from '@jrc/contracts';
 
@@ -47,8 +48,8 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
   const invalid = options.some((raw, index) => !validNumber(values[index]!) ||
     values.filter(value => value === values[index]).length > 1 ||
     !text(record(raw).label).trim() || text(record(raw).label).trim().length > 120);
-  function save(next: unknown[], nextEdges = edges) {
-    if (editable) onChange({ ...node.data, options: next }, nextEdges);
+  function save(next: unknown[], nextEdges = edges, data = node.data) {
+    if (editable) onChange({ ...data, options: next }, nextEdges);
   }
   function move(index: number, direction: -1 | 1) {
     const target = index + direction;
@@ -65,14 +66,14 @@ export function MenuEditor({ node, edges, editable, onChange, allowAttemptLimit 
     const nextEdges = uniqueOldValue
       ? edges.map(edge => edge.source === node.id && edge.port === 'option-' + oldValue ? { ...edge, port: 'option-' + value } : edge)
       : edges;
-    save(options.map((option, at) => at === index ? { ...record(option), value } : option), nextEdges);
+    save(options.map((option, at) => at === index ? { ...record(option), value } : option), nextEdges, uniqueOldValue ? moveOptionFields(node.data,oldValue,value) : node.data);
   }
   function remove(index: number) {
     if (options.length <= 2) return;
     const value = values[index]!;
     const stillUsed = values.some((other, at) => at !== index && other === value);
     save(options.filter((_, at) => at !== index),
-      stillUsed ? edges : edges.filter(edge => edge.source !== node.id || edge.port !== 'option-' + value));
+      stillUsed ? edges : edges.filter(edge => edge.source !== node.id || edge.port !== 'option-' + value), stillUsed ? node.data : moveOptionFields(node.data,value));
   }
   const limit=allowAttemptLimit?30:10;
   function add(at=options.length) {

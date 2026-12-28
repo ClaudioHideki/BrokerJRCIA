@@ -7,6 +7,7 @@ import {blockNames,diagramFamily,entryId,type Branch} from './diagram-family.js'
 import './diagram-studio.css';
 import {TrialPanel} from './TrialPanel.js';
 import {readRule} from './trial.js';
+import {blockOutputNames} from './block-outputs.js';
 
 export interface Studio {
  client?:ApiClient;item:Bot;openLibrary?:boolean;branches:Branch[];dirty:boolean;suffix:string;close:()=>void;busy?:boolean;save?:()=>void;test?:()=>void;
@@ -50,16 +51,8 @@ function DraftResources({nodes,kind,jump,create,close}:{
  const variable=kind==='variable';
  const label=variable?'Variáveis':'Tags';
  const matches=nodes.flatMap(n=>{
-  if(n.type==='unsupported'){
-   const rule=readRule(n.data);
-   if(variable&&rule?.op==='form')return rule.fields.map(f=>({name:f.variable,id:n.id,label:n.label}));
-   return variable&&rule&&'variable' in rule&&rule.op!=='post'?[{name:rule.variable,id:n.id,label:n.label}]:[];
-  }
   if(!variable)return n.type==='tag'?[{name:n.label,id:n.id,label:'Tag'}]:[];
-  // Only names of output fields. Never render stored values, credentials or resource IDs.
-  const names=[n.data.variable,n.data.target,n.data.errorVariable].filter((v):v is string=>
-   typeof v==='string'&&/^[a-zA-Z_][a-zA-Z0-9_.-]{0,119}$/.test(v));
-  return Array.from(new Set(names),name=>({name,id:n.id,label:n.label}));
+  return blockOutputNames(n).map(name=>({name,id:n.id,label:n.label}));
  }).filter(r=>(r.name+' '+r.label).toLowerCase().includes(filter.trim().toLowerCase()));
  return <aside className="jrc-list" aria-label={label}>
   <button type="button" className="jrc-x" aria-label="Fechar painel" onClick={close}>×</button>

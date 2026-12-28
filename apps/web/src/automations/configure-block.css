@@ -1,0 +1,11 @@
+.flows-inspector .flow-config{display:grid;gap:.65rem;padding:.8rem;margin:.65rem 0;border:1px solid #b8cce3;border-radius:10px;background:#f5f9ff;min-width:0;max-width:100%}
+.flows-inspector .flow-config legend{font-weight:650;color:#163a61;padding:0 .25rem}
+.flows-inspector .flow-config p{font-size:.85rem;color:#385570;margin:0;line-height:1.45;overflow-wrap:anywhere}
+.flows-inspector .flow-config label{min-width:0;display:grid;gap:.25rem}
+.flows-inspector .flow-config select,.flows-inspector .flow-config textarea,.flows-inspector .flow-config input{min-width:0;max-width:100%;box-sizing:border-box}
+.flows-inspector .flow-config .flow-empty{display:flex;align-items:center;gap:.5rem}
+.flows-inspector .flow-config input[type=checkbox]{width:auto}
+.flow-change-type{margin-block:.65rem}
+.flow-change-type>button{width:100%}
+.flow-config button:first-of-type:not([disabled]){color:#fff;background:#175aaa}
+.flow-config button:disabled{opacity:.65;cursor:default}

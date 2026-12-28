@@ -1,5 +1,6 @@
 import {getNodeDefinition} from '@jrc/contracts';
 import {references} from './ligo-palette.js';
+import {getDraftDefinition} from './block-draft.js';
 
 export function normalizeBlockSearch(value: string) {
   return value
@@ -32,7 +33,7 @@ export const native: Readonly<Record<string, string>> = {
 export type CatalogBlock = {type:string;label:string;description:string;category?:string;version?:number;availability?:string};
 export type LibraryBlock = {
   id:string; name:string; category:string; type?:string|undefined;
-  hint:string; aliases:string; preview?:boolean;
+  hint:string; aliases:string; preview?:boolean; draft?:boolean;
 };
 
 const variants:Record<string,string> = {
@@ -58,7 +59,7 @@ const help:Record<string,string>={
   'JRC-034':'Compare uma variável e ligue as saídas Sim e Não.',
 };
 const aliases:Record<string,string> = {
-  http:'webhook https', condition:'condição', variable:'variável variáveis', handoff:'atendente atendimento',
+  http:'webhook https api v2 payload json post integração n8n', condition:'condição', variable:'variável variáveis', handoff:'atendente atendimento fila',
   input:'pergunta resposta', message:'mensagem enviar texto', subflow:'subfluxo', switch:'decidir',
 };
 export function available(item:CatalogBlock) {
@@ -69,6 +70,10 @@ export function available(item:CatalogBlock) {
 export function libraryBlocks(catalog:readonly CatalogBlock[],canPreview:boolean):LibraryBlock[] {
   const allowed=catalog.filter(available);
   const rows:LibraryBlock[]=references.filter(r=>r[1]==='Chatbot').map(([id,,category,name])=>{
+    const draft=getDraftDefinition(id);
+    if(draft)return {id,name,category,type:'unsupported',draft:true,
+      aliases:draft.fields.map(f=>f.label).join(' '),
+      hint:'Configure '+name+' em rascunho. A execução e a publicação continuam bloqueadas.'};
     const preview=id==='JRC-024'&&canPreview;
     const item=allowed.find(c=>c.type===variants[id]);
     const type=preview?'whatsapp-flow':item?.type;
@@ -94,8 +99,27 @@ export function libraryBlocks(catalog:readonly CatalogBlock[],canPreview:boolean
 }
 
 export const voiceBlocks:LibraryBlock[]=references.filter(item=>item[1]==='URA').map(([id,,category,name])=>({
-  id,category,name,aliases:'',hint:'Referência de voz. O fluxo de chatbot não recebe blocos de telefonia.',
+  id,category,name,type:'unsupported',draft:true,aliases:'',hint:'Projeto de voz em rascunho. Sem execução de telefonia.',
 }));
+
+// A single authoring entry for each common operation. Resolve against the
+// organization's catalog so a shortcut never grants access to a missing type.
+const basicChat = [
+  'JRC-001','JRC-002','JRC-004','JRC-007',
+  'JRC-027','JRC-029','JRC-034','JRC-031','JRC-033',
+  'JRC-021','native-media','native-schedule','native-end',
+];
+const basicVoice = [
+  'JRC-083','JRC-084','JRC-085','JRC-086','JRC-088','JRC-089',
+  'JRC-090','JRC-091','JRC-100','JRC-110','JRC-112','JRC-129',
+];
+export function basicBlocks(rows:LibraryBlock[],voice:boolean) {
+  const index=new Map(rows.filter(r=>r.type).map(r=>[r.id,r]));
+  return (voice?basicVoice:basicChat).flatMap(id=>{
+    const row=index.get(id);
+    return row?[row]:[];
+  });
+}
 
 export function matchesBlock(block:LibraryBlock,term:string) {
   if(block.id.startsWith('native-')&&term.length<3)return normalizeBlockSearch(block.name).startsWith(term);

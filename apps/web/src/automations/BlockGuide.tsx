@@ -35,13 +35,13 @@ export function BlockGuide({rows,initial,close,editable,host}:{host?:ShadowRoot;
     <article ref={article} tabIndex={0} aria-live="polite">
       <small>{row.category}</small>
       <h2>{row.name}</h2>
-      <strong className="guide-access">{!row.type?'Somente consulta':row.preview?'Prévia no Playground':!editable?'Acesso de leitura':'Disponível no editor'}</strong>
+      <strong className="guide-access">{!row.type?'Somente consulta':row.preview?'Prévia no Playground':!editable?'Acesso de leitura':row.draft?'Rascunho sem execução':'Disponível no editor'}</strong>
       {row.type&&<p>{row.hint}</p>}
       <h3>{row.type?'Como configurar':'Disponibilidade'}</h3>
       <ol>{guide.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
       {guide.example&&<><h3>Exemplo em JSON</h3><pre><code>{guide.example}</code></pre></>}
       <aside><b>{row.type?'Como testar':'Limite atual'}</b><p>{guide.verify}</p></aside>
-      {row.type&&<details><summary>Como montar e salvar um bot</summary><p>Em Flows e automações, escolha Criar bot e Do zero. Para reaproveitar um arquivo do Broker, escolha Importar JSON e confira a prévia.</p><p>Em Blocos, selecione o tipo e dê um nome ao bloco. Ligue as saídas. Variáveis recebem nomes sem chaves e são lidas no texto com {'{{nome}}'}. Salve o mapa e teste o rascunho antes de publicar. O vínculo com a caixa é uma etapa separada.</p></details>}
+      {row.type&&!row.draft&&<details><summary>Como montar e salvar um bot</summary><p>Em Flows e automações, escolha Criar bot e Do zero. Para reaproveitar um arquivo do Broker, escolha Importar JSON e confira a prévia.</p><p>Em Blocos, selecione o tipo e dê um nome ao bloco. Ligue as saídas. Variáveis recebem nomes sem chaves e são lidas no texto com {'{{nome}}'}. Salve o mapa e teste o rascunho antes de publicar. O vínculo com a caixa é uma etapa separada.</p></details>}
     </article>
    </div>
  </dialog>,host??document.body);

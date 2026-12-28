@@ -12,7 +12,7 @@ it('runs the draft locally with undo, variables and reset',()=>{
   {id:'c',label:'Fila',data:{trial:{op:'set',variable:'destino',value:'comercial'}}},
   {id:'d',label:'Fim',data:{trial:{op:'handoff'}}}
  ],edges:[{source:'a',target:'b',port:'next'},{source:'b',target:'c',port:'option-1'},{source:'c',target:'d',port:'next'}]};
- const branches=[{item:{draft:{graph}},depth:0}] as unknown as Branch[];
+ const branches=[{item:{id:'draft-local',draft:{graph}},depth:0}] as unknown as Branch[];
  const page=render(<TrialPanel branches={branches} close={vi.fn()}/>);
  fireEvent.click(page.getByRole('button',{name:'1 · Atendimento'}));
  expect(page.getByText('Transferência simulada')).toBeVisible();

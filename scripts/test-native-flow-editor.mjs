@@ -66,6 +66,10 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Salvar', exact: true }).isEnabled(), true);
   assert.equal(await page.locator('#host-title').evaluate(el => getComputedStyle(el).color), 'rgb(90, 50, 10)');
   assert.equal(await page.getByRole('button', { name: 'Publicar', exact: true }).evaluate(el => getComputedStyle(el).fontSize) === '41px', false);
+  const extra = page.getByRole('button', { name: 'MAIS BLOCOS JRC', exact: true });
+  assert.equal(await extra.getAttribute('aria-expanded'), 'false');
+  await extra.click();
+  assert.equal(await extra.getAttribute('aria-expanded'), 'true');
   await page.getByRole('button', { name: 'Manual de Decidir por vários valores', exact: true }).click();
   const guide = page.getByRole('dialog', { name: 'Manual do Flow JRC', exact: true });
   await guide.waitFor();
