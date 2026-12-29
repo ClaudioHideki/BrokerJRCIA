@@ -18,7 +18,7 @@ export function clearPortableReferences(graph: AutomationGraphV1, flowKey: strin
       requirements.push({ flowKey, nodeId: node.id, kind, fields });
       for (const field of fields) delete node.data[field];
     };
-    if (credentialTypes.has(node.type)) clear('CREDENTIAL', ['credentialId', 'credentialRevision']);
+    if (credentialTypes.has(node.type) && !(node.type === 'http' && node.data.jadeConfigVersion === 1)) clear('CREDENTIAL', ['credentialId', 'credentialRevision']);
     if (node.type === 'ai-generate') delete node.data.knowledge;
     if (node.type === 'handoff' && node.data.handoffVersion === 4) {
       // Only the explicit queue intent is portable. The new inbox must be selected locally.

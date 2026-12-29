@@ -27,6 +27,8 @@ export interface RuntimeInput { text:string; eventType:'MESSAGE'|'RESUME'|'TIMER
   boxDirectory?:BoxDirectorySnapshot;
   /** Internal canonical reference or an explicit pure-simulation fixture; never a URL. */
   media?:AutomationInputMedia;
+  /** In-memory worker result bound to a verified Meta attachment. Never taken from a public payload. */
+  jadeVoice?:{messageId:string;mediaId:string;text:string|null};
   /** Internal simulation reconstruction only; public schemas never accept this callback. */
   flowSimulation?:true;
   flowResponse?:import('@jrc/contracts').WhatsAppFlowResponse;

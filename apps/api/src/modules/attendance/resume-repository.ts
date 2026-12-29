@@ -81,6 +81,22 @@ export async function captureResume(tx:TenantTransaction,org:string,input:Resume
   if(hasConnection&&(!scope||!account||c.controlIntegration!==scope.integrationId||c.controlDestination!==scope.destinationRevision||Number(c.controlAccount)!==scope.accountId||Number(c.controlInbox)!==scope.inboxId||c.remoteId===null))throw new AttendanceError('ATTENDANCE_DESTINATION_NOT_READY',409);
   if(scope&&!(await tx.query('SELECT 1 FROM chatwoot_conversations WHERE organization_id=$1 AND conversation_id=$2 AND integration_id=$3 AND remote_conversation_id=$4',[org,input.conversationId,scope.integrationId,c.remoteId])).rowCount)
     throw new AttendanceError('ATTENDANCE_DESTINATION_NOT_READY',409);
+  // A manual return to the bot clears the agent and team on the remote inbox.
+  // Keep the current team in control until a real customer message permits a reply.
+  // captureResume is also called by the worker before each remote mutation.
+  if(scope&&c.sessionExecution&&(await tx.query(`
+    SELECT 1 FROM attendance_handoff_operations h
+    JOIN messaging_channels ch ON ch.organization_id=h.organization_id AND ch.id=h.channel_id
+    WHERE h.organization_id=$1 AND h.channel_id=$2 AND h.conversation_id=$3 AND h.execution_id=$4
+      AND h.integration_id=$5 AND h.state='APPLIED' AND h.snapshot#>>'{target,teamId}' IS NOT NULL
+      AND ch.provider='META' AND ch.transport='BROKER_TRANSPORT'
+      AND NOT EXISTS (
+        SELECT 1 FROM messaging_messages m WHERE m.organization_id=h.organization_id AND m.channel_id=h.channel_id
+          AND m.conversation_id=h.conversation_id AND m.direction='INCOMING' AND m.source='CONTACT'
+          AND NOT m.is_historical AND m.created_at<=statement_timestamp()
+          AND m.created_at>statement_timestamp()-interval '24 hours')
+    LIMIT 1`,[org,c.channelId,input.conversationId,c.sessionExecution,scope.integrationId])).rowCount)
+    throw new AttendanceError('CUSTOMER_SERVICE_WINDOW_CLOSED',409);
   if((await tx.query(`SELECT 1 FROM automation_outbox x JOIN automation_executions e ON e.organization_id=x.organization_id AND e.id=x.execution_id
       WHERE e.organization_id=$1 AND e.conversation_id=$2 AND x.status IN ('UNKNOWN','SENDING')
     UNION ALL SELECT 1 FROM messaging_messages WHERE organization_id=$1 AND conversation_id=$2 AND state IN ('UNKNOWN','SENDING')

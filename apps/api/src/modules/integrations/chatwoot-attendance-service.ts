@@ -45,9 +45,9 @@ export function createChatwootAttendanceService(options:Options) {
       catch(error){if(error instanceof AttendanceError)throw new IntegrationError(error.code,error.statusCode);throw error;}
       const account=await readChatwootAccount(tx,org);
       if(!scope||scope.integrationId!==id||!account)throw new IntegrationError('CHATWOOT_ACCOUNT_NOT_READY',409);
-      const transport=(await tx.query<{transport:string}>('SELECT transport FROM messaging_channels WHERE organization_id=$1 AND id=$2',[org,scope.channelId])).rows[0]?.transport;
+      const channel=(await tx.query<{transport:string;provider:string|null}>('SELECT transport,provider FROM messaging_channels WHERE organization_id=$1 AND id=$2',[org,scope.channelId])).rows[0];
       const authority=await classificationScope(tx,{...scope,credentialRevision:account.credential_version});
-      return {scope,account,transport,brokerBotId:authority.brokerBotId??null};
+      return {scope,account,transport:channel?.transport,provider:channel?.provider,brokerBotId:authority.brokerBotId??null};
     });
   }
   async function catalog(org:string,id:string):Promise<AttendanceCatalog> {
@@ -104,6 +104,10 @@ export function createChatwootAttendanceService(options:Options) {
         if(!observed.teams.some(team=>team.id===target.teamId))throw new IntegrationError('ATTENDANCE_TEAM_NOT_FOUND',409);
       }
       if(target.agentId!==null&&!observed.agents.some(agent=>agent.id===target.agentId&&agent.inboxMember))throw new IntegrationError('ATTENDANCE_AGENT_NOT_IN_INBOX',409);
+      if(target.teamId!==null&&target.agentId===null&&initial.provider==='META'&&initial.transport==='BROKER_TRANSPORT'){
+        const members=await options.client(initial.account).teamAgents(scope.accountId,target.teamId);
+        if(!eligibleTeamAgentIds(members,observed.agents).length)throw new IntegrationError('ATTENDANCE_TEAM_WITHOUT_INBOX_AGENTS',409);
+      }
       if(target.teamId!==null&&target.agentId!==null){
         const members=await options.client(initial.account).teamAgents(scope.accountId,target.teamId);
         if(!members.some(agent=>agent.id===target.agentId))throw new IntegrationError('ATTENDANCE_AGENT_NOT_IN_TEAM',409);

@@ -1,6 +1,9 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Montar a [Jade nativa](docs/adr/0021-jade-nativa.md) com subfluxos, voz, confirmação do cliente e transferência por time.
+- [ ] Homologar os fornecedores e os recibos das duas pontas antes da [troca controlada de mensagens](docs/operations/jade-migracao.md).
+
 - [x] Mapear e exercitar as [142 opções configuráveis](docs/validation/flow-142-etapa2.md) com dados sintéticos e distinguir ensaio local de execução por fornecedor.
 
 - [x] Integrar localmente as revisões do editor e dos eventos da central para [autoria e respostas configuráveis](docs/adr/0018-flow-autoria-e-respostas.md).

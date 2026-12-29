@@ -1,4 +1,5 @@
 import {railsAttributes} from './direct-source-policy.js';
+import {clockAttributes} from './meta-api-inbox-clock.js';
 import {humanReplyMediaFingerprint,humanReplyRecipientFingerprint} from './chatwoot-human-intent.js';
 import {canonicalCampaignRecipient} from './chatwoot-campaign-authority.js';
 import { z } from "zod";
@@ -933,7 +934,7 @@ export class ChatwootClient {
   async sendMessage(
     accountId: number,
     conversationId: number,
-    input: { text: string; incoming: boolean; brokerMessageId: string; dispatchProof?: string; messageOrigin?:'EXTERNAL_OBSERVED'; delayedMirror?:boolean },
+    input: { text: string; incoming: boolean; brokerMessageId: string; dispatchProof?: string; messageOrigin?:'EXTERNAL_OBSERVED'; delayedMirror?:boolean; metaReceivedAt?:number },
   ): Promise<number> {
     const data = record(
       await this.request(
@@ -945,6 +946,7 @@ export class ChatwootClient {
           message_type: input.incoming ? "incoming" : "outgoing",
           private: false,
           content_attributes: { jrc_broker_message_id: input.brokerMessageId,
+            ...clockAttributes(input),
             ...(input.incoming&&input.delayedMirror?{jrc_broker_historical:true}:{}),
             ...(input.messageOrigin==='EXTERNAL_OBSERVED'?{jrc_broker_message_origin:input.messageOrigin}:{}),
             ...(input.dispatchProof ? {jrc_broker_dispatch_proof: z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(input.dispatchProof)} : {}) },
@@ -959,7 +961,7 @@ export class ChatwootClient {
     file: BinaryMedia,
     input: { incoming: boolean; brokerMessageId: string; messageOrigin?:'EXTERNAL_OBSERVED'; dispatchProof?:string;
       /** Internal mirror presentation, separate from the provider caption limit. */
-      presentationText?:string; qr?:boolean; delayedMirror?:boolean; voice?:boolean },
+      presentationText?:string; qr?:boolean; delayedMirror?:boolean; voice?:boolean; metaReceivedAt?:number },
   ): Promise<number> {
     (input.qr ? validateQrMedia : validateMedia)(file);
     if (input.voice) {
@@ -977,6 +979,7 @@ export class ChatwootClient {
     form.set(
       "content_attributes",
       JSON.stringify({ jrc_broker_message_id: input.brokerMessageId,
+        ...clockAttributes(input),
         ...(input.incoming&&input.delayedMirror?{jrc_broker_historical:true}:{}),
         ...(input.dispatchProof?{jrc_broker_dispatch_proof:z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(input.dispatchProof)}:{}),
         ...(input.messageOrigin==='EXTERNAL_OBSERVED'?{jrc_broker_message_origin:input.messageOrigin}:{}) }),

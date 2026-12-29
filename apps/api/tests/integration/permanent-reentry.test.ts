@@ -13,7 +13,7 @@ it('requires an authenticated resolved predecessor and consumes its current rout
 create table messaging_conversations(organization_id text,id text,channel_id text,contact_id text,remote_conversation_key text unique,mode text,recipient_kind text);
 create table chatwoot_conversations(organization_id text,integration_id text,conversation_id text,contact_id bigint,source_id text,remote_conversation_id bigint,unique(organization_id,integration_id,remote_conversation_id),unique(organization_id,integration_id,conversation_id));
 create table chatwoot_attendance_controls(organization_id text,channel_id text,conversation_id text,integration_id text,remote_conversation_id bigint unique,account_id bigint,inbox_id bigint,destination_revision int,last_observation_id text,observed_remote_updated_at float8);
-create table chatwoot_attendance_observations(organization_id text,id text,conversation_id text,channel_id text,integration_id text,account_id bigint,inbox_id bigint,destination_revision int,credential_revision int,remote_conversation_id bigint,disposition text,event jsonb);
+create table chatwoot_attendance_observations(organization_id text,id text,conversation_id text,channel_id text,integration_id text,account_id bigint,inbox_id bigint,destination_revision int,credential_revision int,remote_conversation_id bigint,disposition text,event jsonb,created_at timestamptz default now(),cycle int default 1);
 create table messaging_messages(organization_id text,id text,conversation_id text,direction text,state text,sequence_number bigint,source text,channel_id text,is_historical boolean);
 create table integration_jobs(organization_id text,integration_id text,message_id text,status text,id text,kind text,payload jsonb);
 create table chatwoot_messages(organization_id text,integration_id text,message_id text,remote_message_id bigint);
@@ -83,6 +83,35 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
     await rotate(db as unknown as TenantTransaction,scope,'new',42,7,'src',true);
     assert.equal(await owner(),'new');
     await db.query('ROLLBACK TO SAVEPOINT manual');
+    await db.query('SAVEPOINT public_followup');
+    await db.query(`
+      insert into chatwoot_attendance_observations
+        (organization_id,id,conversation_id,channel_id,integration_id,account_id,inbox_id,destination_revision,credential_revision,remote_conversation_id,disposition,event)
+        values ('o','followup','old','c','i',3,13,1,2,42,'APPLIED','{"kind":"HUMAN_PUBLIC","remoteMessageId":123}');
+      update chatwoot_attendance_controls set last_observation_id='followup';
+    `);
+    const resumeAfterVerifiedClosure = (observationId = 'followup') =>
+      rotate(db as unknown as TenantTransaction, scope, 'new', 42, 7, 'src', false, observationId);
+    await run();
+    assert.equal(await owner(), 'old');
+    assert.equal(await resumeAfterVerifiedClosure('event'), false);
+    await db.query("update chatwoot_attendance_observations set event=jsonb_set(event,'{kind}','\"HUMAN_PRIVATE\"') where id='followup'");
+    assert.equal(await resumeAfterVerifiedClosure(), false);
+    await db.query("update chatwoot_attendance_observations set event=jsonb_set(event,'{kind}','\"HUMAN_PUBLIC\"') where id='followup'");
+    await db.query("insert into messaging_messages values ('o','pending','old','OUTGOING','UNKNOWN',100,'OPERATOR','c',false)");
+    assert.equal(await resumeAfterVerifiedClosure(), false);
+    await db.query("delete from messaging_messages where id='pending'");
+    await db.query(`
+      insert into integration_jobs values ('o','i',null,'PENDING','reply','CHATWOOT_REPLY','{"attendanceObservationId":"followup"}');
+    `);
+    await assert.rejects(resumeAfterVerifiedClosure(), /CHATWOOT_REENTRY_REPLY_PENDING/);
+    assert.equal(await owner(), 'old');
+    await db.query("update integration_jobs set status='UNKNOWN' where id='reply'");
+    await assert.rejects(resumeAfterVerifiedClosure(), /CHATWOOT_REENTRY_REPLY_UNCERTAIN/);
+    await db.query("update integration_jobs set status='SUCCEEDED' where id='reply'");
+    assert.equal(await resumeAfterVerifiedClosure(), true);
+    assert.equal(await owner(), 'new');
+    await db.query('ROLLBACK TO SAVEPOINT public_followup');
     await run();await run();assert.equal(await owner(),'new');
     assert.equal(await prior(),undefined);
     assert.equal((await db.query('select * from integration_audit')).rows.length,1);

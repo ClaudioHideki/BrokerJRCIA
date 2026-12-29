@@ -1,3 +1,4 @@
+import {readJadeReopen} from './jade-human-accepted.js';
 import {dispatchTraceOrganizations} from '../evolution-fleet/dispatch-trace.js';
 import {readPausedOrganizations} from '../whatsapp-groups/operational-pause.js';
 import {humanGroupIngressOrganizations} from '../whatsapp-groups/human-ingress.js';
@@ -218,6 +219,7 @@ export function createIntegrationRuntime(
   const options: ChatwootOptions | undefined = config.chatwoot
     ? {
         ...config.chatwoot,
+        jadeReopen:readJadeReopen(environment,resolveMetaClient),
         groupPausedOrganizations,
         humanGroupIngressOrganizations: ingressOrganizations,
         preDispatchTimeoutOrganizations: new Set((environment.CHATWOOT_PRE_DISPATCH_TIMEOUT_ORGANIZATIONS ?? '')

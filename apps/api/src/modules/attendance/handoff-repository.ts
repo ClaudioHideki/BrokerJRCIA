@@ -124,19 +124,28 @@ export function createPostgresHandoffRepository():HandoffRepository {
       if(scope.integrationId!==d.integrationId||scope.destinationRevision!==d.destinationRevision||scope.accountId!==d.accountId||scope.inboxId!==d.inboxId||account.credential_version!==d.credentialRevision)
         return bad('HANDOFF_CONTEXT_CHANGED');
       const gate=await readChatwootAttendanceGate(tx,{organizationId:item.organizationId,channelId:c.channelId,conversationId:c.conversationId});
-      const predecessors=(await tx.query<{status:string;messageState:string|null}>(`SELECT o.status,m.state AS "messageState" FROM automation_outbox o
-        LEFT JOIN messaging_messages m ON m.organization_id=o.organization_id AND m.id::text=o.remote_reference
-          AND m.channel_id=$3 AND m.conversation_id=$4 AND m.source='AUTOMATION' AND m.idempotency_key='automation:'||o.id::text
-        WHERE o.organization_id=$1 AND o.execution_id=$2 AND o.kind='SEND_TEXT' AND o.ordinal<$5`,
-        [item.organizationId,item.executionId,c.channelId,c.conversationId,item.ordinal])).rows;
+      const branef=process.env.BRANEF_PERMANENT_REENTRY_SCOPE===[item.organizationId,c.channelId,scope.integrationId,scope.accountId,scope.inboxId].join('/');
+      const requireMetaHistory=!branef&&c.individualBrokerMeta&&
+        (config.data.handoffVersion===4||config.data.target.teamId!==null);
+      // Media stores the provider ID on confirmation. An unconfirmed send still has
+      // its effect key, so its FAILED/UNKNOWN state must be visible before that ID exists.
+      const predecessors=(await tx.query<{status:string;messageState:string|null;referenceMatches:boolean|null}>(`
+        SELECT o.status,m.state AS "messageState",
+          o.remote_reference=CASE WHEN o.kind='SEND_MEDIA' THEN m.upstream_message_id ELSE m.id::text END AS "referenceMatches"
+        FROM automation_outbox o
+        LEFT JOIN messaging_messages m ON m.organization_id=o.organization_id AND m.channel_id=$3
+          AND m.conversation_id=$4 AND m.source='AUTOMATION' AND m.direction='OUTGOING' AND NOT m.is_historical
+          AND m.idempotency_key=(CASE WHEN o.kind='SEND_MEDIA' THEN 'automation-media:' ELSE 'automation:' END)||o.id::text
+        WHERE o.organization_id=$1 AND o.execution_id=$2 AND o.ordinal<$5
+          AND (o.kind='SEND_TEXT' OR ($6::boolean AND o.kind='SEND_MEDIA'))`,
+        [item.organizationId,item.executionId,c.channelId,c.conversationId,item.ordinal,requireMetaHistory])).rows;
       const uncertain=predecessors.some(p=>p.messageState==='UNKNOWN'||p.messageState==='SENDING');
       const failed=predecessors.some(p=>['FAILED','CANCELED'].includes(p.status)||p.messageState==='FAILED');
-      const pending=predecessors.some(p=>p.status!=='SENT'||!['SENT','DELIVERED','READ'].includes(p.messageState??''));
+      const pending=predecessors.some(p=>p.status!=='SENT'||!p.referenceMatches||!['SENT','DELIVERED','READ'].includes(p.messageState??''));
       if(failed)return bad('HANDOFF_PREVIOUS_MESSAGE_FAILED');
       const ready=gate.allowed&&c.controlState==='READY'&&c.remoteId!==null&&c.remoteId===c.mappedRemoteId;
       // A live message in JRC can advance the revision between context and open.
       // Wait before reserving the handoff, never replay a dispatched command.
-      const branef=process.env.BRANEF_PERMANENT_REENTRY_SCOPE===[item.organizationId,c.channelId,scope.integrationId,scope.accountId,scope.inboxId].join('/');
       let copying=branef&&ready&&!pending&&Boolean((await tx.query(`SELECT 1 FROM integration_jobs j
         JOIN messaging_messages m ON m.organization_id=j.organization_id AND m.id=j.message_id
         WHERE j.organization_id=$1 AND j.integration_id=$2 AND m.channel_id=$3 AND m.conversation_id=$4
@@ -145,7 +154,7 @@ export function createPostgresHandoffRepository():HandoffRepository {
           AND j.payload->>'historySyncVersion' IS DISTINCT FROM '2'
           AND m.source IN ('CONTACT','AUTOMATION') LIMIT 1`,
         [item.organizationId,scope.integrationId,c.channelId,c.conversationId])).rowCount);
-      if(!branef&&config.data.handoffVersion===4&&c.individualBrokerMeta&&ready&&!pending){
+      if(requireMetaHistory&&ready&&!pending){
         // The trigger queues one job per state. A later status job need not hold an
         // already copied message. Only inputs and sends of this execution count.
         copying=Boolean((await tx.query(`SELECT 1 FROM messaging_messages m

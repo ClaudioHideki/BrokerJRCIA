@@ -2,6 +2,7 @@ import {canLookUpRoute,canResumeVerifiedRoute,canReuse,previousRoute,rotate} fro
 import {branefN3Scope,branefN3Text,readBranefN3Notice} from './branef-n3-notice.js';
 import {configureNativeCsatPlan,independentNativeCsatSql} from './chatwoot-native-csat-proof.js';
 import {isDelayedContactMirror} from './chatwoot-delayed-mirror.js';
+import {metaInboxClock} from './meta-api-inbox-clock.js';
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1396,6 +1397,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
         await options.assertIdentity?.(org,c.channel_id);
         await validateBrokerInbox();
         await verifyReviewedContact(client,accountId,inboxId,remote,{...prior,phone:contact.external_id});
+        // Recheck the observed event under the channel lock after reading the current JRC state.
+        const observed=await tx(org,async t=>(await t.query<{last_observation_id:string|null}>(`
+          SELECT last_observation_id FROM chatwoot_attendance_controls
+          WHERE organization_id=$1 AND channel_id=$2 AND integration_id=$3 AND remote_conversation_id=$4
+            AND account_id=$5 AND inbox_id=$6 AND destination_revision=$7`,
+          [org,c.channel_id,c.id,remote,accountId,inboxId,attendanceScope.destinationRevision])).rows[0]);
         const canonical=await client.attendanceConversation(accountId,remote);
         if(!canResumeVerifiedRoute(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,attendanceScope,canonical,remote,person))
           throw new IntegrationError('CHATWOOT_CONTROL_INVALID',409);
@@ -1411,7 +1418,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           const checked=await previousRoute(t,attendanceScope,message.conversation_id);
           if(!valid.rowCount || checked?.remote_conversation_id!==prior.remote_conversation_id ||
             checked.contact_id!==prior.contact_id || checked.source_id!==prior.source_id ||
-            !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id))
+            !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id,false,observed?.last_observation_id??undefined))
             throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
           await initializeChatwootAttendanceMap(t,attendanceScope,{conversationId:message.conversation_id,
             remoteConversationId:remote,canonical,rotated:true});
@@ -1724,6 +1731,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
               incoming: message.direction === "INCOMING",
               qr: message.channel_provider === "BAILEYS",
               brokerMessageId: message.id,
+              ...metaInboxClock(process.env.JRC_META_API_CLOCK_SCOPE,attendanceScope,message,delayedMirror),
               ...(delayedMirror?{delayedMirror:true}:{}),
               ...(externalObserved?{messageOrigin:'EXTERNAL_OBSERVED' as const}:{}),
               ...(externalObserved?{presentationText}:{}),
@@ -1736,6 +1744,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
               text: text!,
               incoming: message.direction === "INCOMING",
               brokerMessageId: message.id,
+              ...metaInboxClock(process.env.JRC_META_API_CLOCK_SCOPE,attendanceScope,message,delayedMirror),
               ...(delayedMirror?{delayedMirror:true}:{}),
               ...(externalObserved?{messageOrigin:'EXTERNAL_OBSERVED' as const}:{}),
             },
@@ -1887,6 +1896,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       const retry =
         (error instanceof IntegrationError &&
             ['INTEGRATION_PAUSED', 'IDENTITY_UNVERIFIED', 'IDENTITY_CONFIRMATION_REQUIRED', 'CHATWOOT_NATIVE_RECEIPT_REQUIRED'].includes(error.code)) ||
+        (error instanceof IntegrationError && error.code === 'CHATWOOT_REENTRY_REPLY_PENDING' && job.attempts < 6) ||
         ((error instanceof ChatwootError || error instanceof MediaError) &&
           error.retrySafe &&
           job.attempts < 6);

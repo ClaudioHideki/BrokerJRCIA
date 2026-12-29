@@ -13,6 +13,8 @@ export interface PublicIngressRateLimitOptions {
 }
 
 const PUBLIC_INGRESS_ROUTES = new Set([
+  '/v1/jade/identity',
+  '/v1/jade/documents',
   '/hooks/:token',
   '/v1/webhooks/whatsapp/:id',
   '/v1/webhooks/meta',

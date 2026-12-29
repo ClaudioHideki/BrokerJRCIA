@@ -34,6 +34,7 @@ import { ScheduleEditor } from '../automations/node-editors/ScheduleEditor.js';
 import {SubflowEditor} from '../automations/node-editors/SubflowEditor.js';
 import {AiNodeEditor} from '../automations/node-editors/AiNodeEditor.js';
 import {HttpQueryEditor} from '../automations/node-editors/HttpQueryEditor.js';
+import {JadeStepEditor} from '../automations/node-editors/JadeStepEditor.js';
 import { ConversationActionEditor } from '../automations/node-editors/ConversationActionEditor.js';
 import type { ConversationActionTransport } from '../automations/conversation-api.js';
 
@@ -351,9 +352,9 @@ export function FlowCanvas({studio,preferredChannel,graph:stored,onChange:store,
     {node.type==='unsupported'&&!config&&<p className="jrc-warning">{humanType(node)} · Referência em revisão. Sem execução externa.</p>}
     <Neighbours graph={graph} node={node} go={jump}/>
    </>}{node?.type==='variable'&&<ScriptDesk key={node.id} node={node} names={outputNames(studio?studio.branches.filter(b=>b.item.organizationId===studio.item.organizationId).flatMap(b=>b.item.id===studio.item.id?graph.nodes:b.item.draft.graph.nodes):graph.nodes)} apply={editable?data=>patch({data}):undefined}/>}
-   {node&&library&&<ConfigureBlock key={node.id+'-'+node.type} graph={graph} node={node} editable={editable} rows={rows} defaults={defaultsFor}
+   {node&&library&&!Object.hasOwn(node.data,'jadeConfigVersion')&&<ConfigureBlock key={node.id+'-'+node.type} graph={graph} node={node} editable={editable} rows={rows} defaults={defaultsFor}
     save={next=>{setConnecting(null);emitGraph(next)}}/>}
-   {library&&node&&<StudioOptions key={'more-'+node.id} node={node} graph={graph} names={names()} editable={editable} onChange={data=>patch({data})}/>}
+   {library&&node&&!Object.hasOwn(node.data,'jadeConfigVersion')&&<StudioOptions key={'more-'+node.id} node={node} graph={graph} names={names()} editable={editable} onChange={data=>patch({data})}/>}
    {node?<fieldset disabled={!editable}>
    {config==='draft'&&<BlockDraftEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='draft'&&<ChatbotDraftTools key={'chatbot-'+node.id} node={node} graph={graph} catalog={catalog}
@@ -362,7 +363,7 @@ export function FlowCanvas({studio,preferredChannel,graph:stored,onChange:store,
     editable={editable} save={next=>{setConnecting(null);emitGraph(next)}}/>}
    {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} nodes={graph.nodes} edges={graph.edges} editable={editable} names={names()} onChange={editDraft}/>}
    {config==='review'&&<ReviewRuleEditor key={node.id} node={node} editable={editable} names={names()} onChange={editDraft}/>}
-   {!config&&node.type!=='annotation'&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}
+   {!config&&node.type!=='annotation'&&!Object.hasOwn(node.data,'jadeConfigVersion')&&(studio||node.type==='variable')&&<TrialFields key={'trial-'+node.id} node={node} change={data=>patch({data})}/>}
    {node.type==='whatsapp-flow'&&(handoffContext?<WhatsAppFlowEditor preferredId={preferredChannel} key={handoffContext.organizationId+':'+node.id} data={node.data} client={handoffContext.client} editable={editable} onChange={next=>patch({data:next})}/>:<p>Abra este rascunho no editor de automações da empresa.</p>)}
    {node.type==='start'&&catalog.some(item=>item.type==='start'&&item.version===1)&&<EntryEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>}
    {node.type==='directory-menu'&&<DirectoryMenuEditor key={node.id} node={node} routes={boxRoutes} editable={editable} canCreateRoute={Boolean(start&&(start.data.boxRoutes===undefined||declared.success))} onChange={next=>patch({data:next})} onCreateRoute={(pt,en)=>{
@@ -402,10 +403,12 @@ export function FlowCanvas({studio,preferredChannel,graph:stored,onChange:store,
    {isDataNodeType(node.type)&&<DataNodeEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} onChange={next=>patch({data:next})}/>}
    {ioTypes.includes(node.type)&&node.type!=='http'&&!node.type.startsWith('ai-')&&<label>Variável de destino<input value={String(node.data.target??'')} onChange={e=>data('target',e.target.value)}/></label>}
    {ioTypes.includes(node.type)&&node.type!=='code'&&node.type!=='http'&&!node.type.startsWith('ai-')&&<label>ID da credencial<input value={String(node.data.credentialId??'')} onChange={e=>data('credentialId',e.target.value)} placeholder="UUID do cofre"/></label>}
-   {node.type==='http'&&(httpContext?<HttpQueryEditor node={node} editable={editable} {...httpContext} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para escolher a credencial da empresa pelo nome.</p>)}
+   {node.type==='http'&&(Object.hasOwn(node.data,'jadeConfigVersion')?
+     <JadeStepEditor node={node} editable={editable} onChange={next=>patch({data:next})}/>:
+     httpContext?<HttpQueryEditor node={node} editable={editable} {...httpContext} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para escolher a credencial da empresa pelo nome.</p>)}
    {node.type==='sql'&&<label>Consulta somente leitura<textarea rows={6} value={String(node.data.query??'')} onChange={e=>data('query',e.target.value)}/></label>}
    {node.type==='code'&&<label>JavaScript isolado<textarea rows={8} value={String(node.data.code??'')} onChange={e=>data('code',e.target.value)}/></label>}
-   {node.type.startsWith('ai-')&&(aiContext?<AiNodeEditor key={aiContext.organizationId+':'+node.id} node={node} editable={editable} {...aiContext} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para selecionar uma credencial e modelo pelo nome.</p>)}
+   {node.type.startsWith('ai-')&&(aiContext?<AiNodeEditor key={aiContext.organizationId+':'+node.id} node={node} editable={editable} {...aiContext} siblings={graph.nodes} onChange={next=>patch({data:next})}/>:<p>Abra este bloco no editor de Automações para selecionar uma credencial e modelo pelo nome.</p>)}
    {node.type==='unsupported'&&choices.length>0&&<label>Adaptar bloco importado
     <select value="" disabled={!editable} onChange={event=>{
       const option=choices.find(value=>value.type===event.target.value);

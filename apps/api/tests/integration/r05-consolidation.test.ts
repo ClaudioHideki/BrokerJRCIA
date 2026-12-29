@@ -64,7 +64,7 @@ it.each(['R05', 'R05-lab', 'QR', '0104', 'diverged'] as const)('consolidates the
         }
       }
       if (origin === '0104') {
-        const pending = { state: 'PENDING', appliedCount: 105, pending: ['0105_flow_authors'] };
+        const pending = { state: 'PENDING', appliedCount: 105, pending: ['0105_flow_authors','0106_jade_identity'] };
         expect(await inspectSchemaStatus(db.connectionString)).toMatchObject(pending);
         // Contention must leave the table, trigger, purge catalogue and journal unchanged.
         const writer = await db.pool.connect();
@@ -86,7 +86,7 @@ it.each(['R05', 'R05-lab', 'QR', '0104', 'diverged'] as const)('consolidates the
       }
       await runMigrations(db.connectionString,{ reconcileR05:origin !== 'QR' && origin !== '0104' });
       await runMigrations(db.connectionString);
-      expect(await inspectSchemaStatus(db.connectionString)).toMatchObject({state:'CURRENT',compatible:true,appliedCount:106,appliedVersion:'0105_flow_authors'});
+      expect(await inspectSchemaStatus(db.connectionString)).toMatchObject({state:'CURRENT',compatible:true,appliedCount:107,appliedVersion:'0106_jade_identity'});
       if (origin === '0104') {
         expect((await db.pool.query('SELECT count(*)::int AS n FROM flow_author_grants')).rows).toEqual([{n:0}]);
         expect((await db.pool.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgname='clear_flow_author_grant' AND tgrelid='public.memberships'::regclass AND tgenabled='O'")).rows).toEqual([{n:1}]);
@@ -95,6 +95,7 @@ it.each(['R05', 'R05-lab', 'QR', '0104', 'diverged'] as const)('consolidates the
         ...original,
         'e4a6d48ed2a7b323193f1a8b609fcb98a16e3e0b811aa12b65405c2a4b8a7d42', // 0104
         '26c5097fba538e43b89bc9a2e0c3e15f2381dbf76f5ac91c6932b804f0502b7a', // 0105
+        '94401c66784175f50e13b89004446ba8e524d4a208829be28933a66cdc502e00', // 0106
       ]);
       const rows = await db.pool.query("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid='messaging_media'::regclass AND conname='messaging_media_byte_size_check'");
       expect(rows.rows[0].def).toContain('20971520');

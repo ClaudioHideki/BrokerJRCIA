@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Jade nativa e caixa de API
+
+- [x] Exercitar os conectores do Bem-te-vi e do KSYS com dados sintéticos e respostas incertas.
+- [x] Validar o menu, a confirmação escrita, a expiração do formulário, o aceite humano e a reserva única da retomada.
+- [ ] Validar com os fornecedores os campos de identidade, autenticação, classificação e leitura após gravação.
+- [ ] Homologar a caixa, os times, a credencial e o modelo com o mesmo escopo oficial. [Critérios e reversão](docs/operations/jade-migracao.md).
+
 ## Agente e fila geral · 29/12/2026
 
 - [x] Preservar a intenção da fila V4 na migração e confirmar o destino local ao editar. [Decisão 0020](docs/adr/0020-flow-agente-e-fila.md).

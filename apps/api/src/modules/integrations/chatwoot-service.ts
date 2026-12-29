@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { consumeJadeHumanAccepted, type JadeReopen } from './jade-human-accepted.js';
 import {readTerminalInboundMedia} from '../messaging/inbound-notices.js';
 import {readDeliverySummary} from './delivery-summary.js';
 import {readJobFailureDiagnostic} from './job-failure-diagnostics.js';
@@ -40,6 +41,7 @@ import type { AuthenticationContext } from '../../http/plugins/authorization.js'
 export { IntegrationError } from './integration-error.js';
 export { readChatwootAccount, type AccountRow } from './chatwoot-context.js';
 export interface ChatwootOptions extends DirectSourcePolicy {
+  jadeReopen?: JadeReopen | undefined;
   groupPausedOrganizations?: ReadonlySet<string>;
   groupHumanAssignmentTargets?: readonly import('./chatwoot-worker.js').LiveMirrorTarget[];
   humanGroupIngressOrganizations?: ReadonlySet<string>;
@@ -726,7 +728,7 @@ export function createChatwootService(options: ChatwootOptions) {
         }
         return;
       }
-      await tx(org, async (t) => {
+      const acceptance=await tx(org, async (t) => {
         const c = await readChatwootConnection(t, org, id),
           a = await readChatwootAccount(t, org);
         if (!c?.encrypted_webhook_secret || !c.inbox_id || !a?.account_id)
@@ -746,6 +748,10 @@ export function createChatwootService(options: ChatwootOptions) {
           throw new IntegrationError("INVALID_WEBHOOK_PAYLOAD", 400);
         }
         if(!a.destination)throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
+        if(payload&&typeof payload==='object'&&'event' in payload&&payload.event==='jrc_human_accepted'){
+          if(!options.jadeReopen||options.jadeReopen.scope.organizationId!==org||options.jadeReopen.scope.integrationId!==id)return;
+          return {account:a,connection:c,payload};
+        }
         const observation=await recordChatwootAttendanceEvent(t,{organizationId:org,channelId:c.channel_id,integrationId:id,
           destinationRevision:a.destination.revision,credentialRevision:a.credential_version,accountId:Number(a.account_id),inboxId:Number(c.inbox_id)},payload,guardDirectSource(options,id),{willObserveSignedCallback:true,groupRepliesPaused:options.groupPausedOrganizations?.has(org)===true});
         if(!observation.observationId)return;
@@ -753,6 +759,9 @@ export function createChatwootService(options: ChatwootOptions) {
         await t.query(`INSERT INTO chatwoot_connection_health(organization_id,integration_id,channel_id,callback_verified_at,callback_destination_revision,callback_credential_version)
           VALUES($1,$2,$3,now(),$4,$5) ON CONFLICT(organization_id,integration_id) DO UPDATE SET
           callback_verified_at=now(),callback_destination_revision=$4,callback_credential_version=$5`, [org, id, c.channel_id, a.destination?.revision ?? null, a.credential_version]);
+      });
+      if(acceptance&&options.jadeReopen)await consumeJadeHumanAccepted(options.jadeReopen,acceptance,{
+        transact:tx,client:env.client,validateTarget:attendance.validateTarget,
       });
     },
     async jobsSummary(org:string){

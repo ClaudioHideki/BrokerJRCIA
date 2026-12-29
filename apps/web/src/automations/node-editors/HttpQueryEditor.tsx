@@ -5,9 +5,14 @@ import {HttpQueryNodeConfigSchema,type FlowNode,type HttpCredentialCatalogPage} 
 import {HttpPayloadEditor} from './HttpPayloadEditor.js';
 import type {ApiClient} from '../../api/client.js';
 import {getHttpCredentialCatalogPage} from '../api.js';
+import {JadeStepEditor} from './JadeStepEditor.js';
 
 type Credential=HttpCredentialCatalogPage['data'][number];
-export function HttpQueryEditor({node,editable,client,organizationId,rootAutomationId,onChange}:{node:FlowNode;editable:boolean;client:ApiClient;organizationId:string;rootAutomationId:string;onChange:(data:Record<string,unknown>)=>void}){
+type HttpProps={node:FlowNode;editable:boolean;client:ApiClient;organizationId:string;rootAutomationId:string;onChange:(data:Record<string,unknown>)=>void};
+export function HttpQueryEditor(props:HttpProps){
+ return Object.hasOwn(props.node.data,'jadeConfigVersion')?<JadeStepEditor {...props}/>:<ExternalQueryEditor {...props}/>;
+}
+function ExternalQueryEditor({node,editable,client,organizationId,rootAutomationId,onChange}:HttpProps){
  const [rows,setRows]=useState<Credential[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(''),[localError,setLocalError]=useState(''),[cursor,setCursor]=useState<string|null>(null);
  const generation=useRef(0),controller=useRef<AbortController|null>(null),seen=useRef(new Set<string>());
  const context=useRef(''),key=organizationId+':'+rootAutomationId+':'+node.id;context.current=key;

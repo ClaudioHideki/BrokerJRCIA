@@ -355,7 +355,7 @@ export function createGroupAutomationRuntime(options:GroupRuntimeOptions) {
       await tx.query("UPDATE whatsapp_group_transport_facts SET disposition='ROUTED' WHERE organization_id=$1 AND id=$2",[org,inserted.id]);
       return{duplicate:false,executionId:routed.execution.id,reason:null};
     },
-    async executeOnce(org:string){if(!await ready(org))return{processed:false};const result=await executor.runOnce(org);
+    async executeOnce(org:string,voice?:Parameters<typeof executor.runOnce>[1]){if(!await ready(org))return{processed:false};const result=await executor.runOnce(org,voice);
       if(options.pausedOrganizations?.has(org))return result;
       // The canonical administrative cancellation may happen outside this
       // worker. Mirror only its terminal fact, including an otherwise idle turn.

@@ -66,10 +66,17 @@ export const HttpQueryNodeConfigSchema=z.discriminatedUnion('httpConfigVersion',
    ?!!v.responseFields&&fieldName.safeParse(v.target).success&&v.responseFields.every(f=>f.target!==v.target)
    :v.responseFields===undefined,{path:['responseFields'],message:'Selecione de 1 a 16 campos e use uma variável separada para o código HTTP.'});
 export type HttpQueryNodeConfig=z.infer<typeof HttpQueryNodeConfigSchema>;
+// A native ERP step has no arbitrary URL, headers, credential or payload.
+export const JadeStepSchema=z.strictObject({
+ jadeConfigVersion:z.literal(1),
+ operation:z.enum(['ISSUE','WAIT','CHECK_TICKET','CHECK_BILLING','CREATE_TICKET','SECOND_COPY']),
+ target:fieldName,
+});
 export function compatibleHttpQuerySchema(legacy:z.ZodType):z.ZodType{
  return z.unknown().superRefine((value,context)=>{
   const marker=value&&typeof value==='object'&&!Array.isArray(value)?(value as Record<string,unknown>).httpConfigVersion:undefined;
-  const result=(marker===undefined?legacy:HttpQueryNodeConfigSchema).safeParse(value);
+  const internal=value&&typeof value==='object'&&'jadeConfigVersion' in value;
+  const result=(internal?JadeStepSchema:marker===undefined?legacy:HttpQueryNodeConfigSchema).safeParse(value);
   if(!result.success)for(const issue of result.error.issues)context.addIssue({...issue,path:issue.path});
  });
 }

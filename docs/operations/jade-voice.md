@@ -1,0 +1,62 @@
+# Jade no Flow · voz e materiais
+
+O piloto inicia desligado. Ele se aplica a uma única versão publicada em uma organização e um canal do Broker. A Conta 1 e a caixa API 62 devem ser conferidas no vínculo do canal antes do teste. O número, o provedor atual e as regras de distribuição na Meta permanecem inalterados nesta etapa.
+
+## Editor
+
+1. No início do fluxo, ative a entrada por áudio e selecione a resposta no formato da última mensagem. O contrato usa `audioInputVersion=1` e `audioReplyMode=MATCH`. Com `TEXT` a resposta fica por escrito. Com `PREFERENCE`, a preferência vem da variável `preferenciaResposta` preenchida com “áudio”.
+2. Em **Jade · informação da empresa**, selecione o modelo da empresa, ative **Usar conhecimento deste bot** e abra **Materiais deste bot**. Adicione um arquivo TXT ou Markdown em UTF-8, ou copie o texto e as perguntas de outro bloco de geração deste mesmo bot. Revise o conteúdo e a resposta padrão. A cópia mantém a personalidade e as restrições do bloco que recebe o material.
+3. Para aproveitar material da empresa, clique em **Consultar bots publicados**, selecione o bot e a versão, escolha o bloco de origem e pressione **Adicionar material publicado**. A origem precisa constar no catálogo de subfluxos autorizado e ter uma base válida. O editor confere a empresa, o bot, a versão e o checksum da publicação. O limite é de 16 KiB para o conjunto e 20 perguntas por bloco. Publique apenas material aprovado para envio ao modelo. A cópia acompanha a versão do fluxo e fica fora do pacote portátil. Atualizações do original exigem nova importação e revisão. Não há indexação ou sincronização automática.
+4. Os blocos internos de ERP mostram a ação e a variável de destino. Trocar o nome da variável exige revisar quem a lê. Consultar e emitir são operações diferentes. A ação fica vinculada à etapa do pacote. O editor não fornece acesso aos segredos do fornecedor.
+
+## Ativação restrita em homologação
+
+Confirme o mesmo valor de `JADE_VOICE_SCOPE_JSON` no processo que encaminha a entrada canônica ao Flow e no `automation-worker`. Este exemplo usa identificadores sintéticos. Substitua os IDs e as revisões pelos valores verificados na homologação. A cota é um exemplo.
+
+```json
+{
+  "organizationId": "10000000-0000-4000-8000-000000000001",
+  "channelId": "10000000-0000-4000-8000-000000000002",
+  "automationId": "10000000-0000-4000-8000-000000000003",
+  "version": 1,
+  "credentialId": "10000000-0000-4000-8000-000000000004",
+  "credentialRevision": 1,
+  "inputNodes": ["clarify", "menu", "continue", "support_detail", "sales_detail"],
+  "replyNodes": ["answer", "continue"],
+  "maxMonthlyCalls": 50
+}
+```
+
+- A primeira mensagem usa o início publicado do fluxo. Os IDs em `inputNodes` permitem voz apenas em perguntas V2 de texto do fluxo principal. Mantenha as confirmações de abertura e emissão por escrito. Se importar novamente o pacote, confira os IDs no grafo publicado antes de usar o exemplo.
+- No `automation-worker`, o mesmo piloto deve estar descrito em `JADE_NATIVE_CONFIG_JSON`. São necessários organização, canal, automação e versão idênticos aos da voz, além dos campos `integrationId`, `accountId`, `inboxId` e `destinationRevision`. O vínculo precisa permanecer aprovado e pronto. A leitura desses campos para voz dispensa a chave de assinatura da identificação.
+- O trabalhador de automações precisa do armazenamento privado de mídias e do acesso ao cofre do Broker. Autorize uma credencial ativa `AI_PROVIDER` desta empresa, origem `https://api.openai.com`, com os modelos `gpt-4o-mini-transcribe` e `gpt-4o-mini-tts` permitidos na política da credencial. O servidor consulta o cofre por ID e revisão. Nenhum segredo vai no grafo ou no JSON acima.
+- A cota de voz conta separadamente transcrição e síntese, por organização e mês UTC. Uma reserva em `automation_io_audit` com tipo `JADE_VOICE` consome uma chamada inclusive em caso de falha. O limite é por chamadas, sem conciliação monetária com o orçamento de tokens de texto. Confira também o limite de gasto configurado no fornecedor.
+- O transporte aceita notas OGG Opus mono de até 2 MiB. A síntese aceita até 900 caracteres, mantém links, protocolos, documentos, números e cobranças por escrito e valida a mídia antes de registrá-la. A geração e o armazenamento ocorrem antes de enfileirar uma única resposta. Uma falha de síntese antes da fila preserva o texto. Uma gravação incerta na fila requer conciliação.
+- O áudio original precisa chegar ao provedor de transcrição antes da filtragem. Na Jade nativa, o motor oculta padrões de documentos, sequências de dígitos e links na entrada e no contexto que prepara para a IA de conversa. A IA recebe apenas o conteúdo permitido para a operação. O link gerado no servidor continua disponível para envio ao cliente. A filtragem por padrões tem limites, especialmente com números ditados por extenso. Revise acessos e retenção, pois o canal de origem conserva a mensagem original. Informe ao cliente que a voz é gerada por IA.
+- O recebimento de uma nota da Meta e a identificação de um arquivo disponível são etapas distintas. Se o download ainda estiver pendente após a espera limitada, a Jade pede texto.
+
+## Comparação controlada
+
+Use ambiente isolado e entradas sintéticas. Para a comparação inicial, mantenha a concessão ausente e registre a saída de um fluxo de referência em texto. Para a segunda execução, habilite somente a concessão do piloto, mantenha a mesma versão e repita os casos. A configuração seleciona o canal inteiro. Testar apenas um contato em um número ativo exige isolamento adicional no ingresso.
+
+| Caso | Critério |
+| --- | --- |
+| Texto, áudio, texto | O assunto permanece na conversa. Só as respostas autorizadas ao áudio usam voz. |
+| Anexo vazio, inválido, atrasado ou sem transcrição | Solicitar texto, manter a pergunta e impedir que uma transcrição tardia avance a conversa. |
+| Ouvir “sim” na confirmação de uma cobrança | Nenhuma emissão. A confirmação exige o caminho escrito autorizado. |
+| Falha de voz antes da saída | Conferir um único envio em texto. |
+| Repetição do mesmo webhook ou recibo incerto | Conferir a chave canônica no Broker e o recibo antes de qualquer reconciliação. |
+| Início de transferência durante a síntese | Descartar a resposta tardia. Conferir o time e o histórico na mesma conversa. |
+| Outra organização, versão, caixa, grupo ou canal | Nenhum uso do provedor de voz do piloto. |
+
+Meça a latência mediana e o percentil 95 da entrada ao primeiro recibo e compare também filas e tempo de resposta de outros canais. A chamada externa ocorre fora da transação SQL, mas ocupa o trabalhador enquanto espera a resposta. Homologue a concorrência antes de aumentar o tráfego.
+
+Para encerrar o piloto, suspenda novas entradas do canal de teste, confira a fila de saídas e os casos incertos, depois remova a concessão dos processos em conjunto. Só retome após conferir a versão ativa. Nenhuma dessas etapas exige trocar a rota de produção.
+
+## Testes locais
+
+```powershell
+node node_modules/vitest/vitest.mjs run --maxWorkers=1 apps/api/tests/unit/jade-voice.test.ts apps/api/tests/unit/jade-privacy.test.ts apps/api/tests/unit/voice-note.test.ts apps/api/tests/unit/automation-media-capture.test.ts apps/web/src/automations/node-editors/JadeEditor.test.tsx
+```
+
+Esses testes usam dados sintéticos e transporte injetado. A compatibilidade do áudio real com o fornecedor, o recebimento e o envio pelo número oficial, a mídia na caixa 62 e a transferência humana exigem homologação ponta a ponta.

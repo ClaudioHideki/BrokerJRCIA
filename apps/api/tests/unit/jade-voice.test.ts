@@ -1,0 +1,178 @@
+import {describe,expect,it,vi} from 'vitest';
+import {createJadeSpeechAdapter,loadJadeVoiceScope,transcribeJadeAudio,voiceReplyText} from '../../src/modules/automations/jade-voice.js';
+import {admitJadeAudio,markJadeReplies} from '../../src/modules/automations/jade-voice.js';
+import type {SafeConnectionInput} from '../../src/modules/integrations/chatwoot-safe-http.js';
+import {executeAutomation} from '../../src/modules/automations/engine.js';
+import {createAutomationEffectDispatcher} from '../../src/commands/automation-worker.js';
+import {createJadeVoiceRuntime} from '../../src/modules/automations/jade-voice-runtime.js';
+import type {OutboxRow} from '../../src/modules/automations/repository.js';
+import type {PublishedAutomation,RuntimeInput} from '../../src/modules/automations/types.js';
+
+const id = (n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const audio = {source:'CANONICAL_MESSAGE' as const,kind:'audio' as const,fileName:'teste.ogg',messageId:id(1),mediaId:id(2)};
+const entry = {entryConfigVersion:1,trigger:'MESSAGE_RECEIVED',reentry:'ALWAYS',audioInputVersion:1,audioReplyMode:'MATCH'};
+const root:PublishedAutomation = {
+  automationId:id(3),version:5,runtimeStateVersion:2,
+  graph:{schemaVersion:1,nodes:[
+    {id:'start',type:'start',data:entry},
+    {id:'question',type:'input',data:{inputConfigVersion:2,inputType:'text',variable:'assunto',text:'Qual o assunto?',maxAttempts:2}},
+    {id:'end',type:'end',data:{}}
+  ].map(n=>({...n,label:n.id,position:{x:0,y:0}})) as PublishedAutomation['graph']['nodes'],
+  edges:[{id:'a',source:'start',target:'question',port:'next'},
+    ...['next','exhausted','success'].map(port=>({id:port,source:'question',target:'end',port}))]},
+};
+const start:RuntimeInput = {eventType:'MESSAGE',now:new Date(),media:audio,text:'forjado',payload:{jadeVoice:{text:'forjado'}}};
+const run = (input:RuntimeInput)=>executeAutomation(root,input,async()=>root);
+const policy={organizationId:id(4),channelId:id(5),automationId:id(3),version:5,credentialId:id(6),credentialRevision:1,
+  inputNodes:['question'],replyNodes:['natural'],maxMonthlyCalls:25};
+describe('saída de voz no despacho canônico',()=>{
+  it('will not start the adapter without a matching native destination scope',()=>{
+    const native={organizationId:id(4),channelId:id(5),automationId:id(3),version:5,integrationId:id(15),
+      accountId:1,inboxId:62,destinationRevision:4};
+    const runtime=(value:object)=>createJadeVoiceRuntime({media:undefined,transact:async()=>{throw Error('unexpected');},
+      environment:{JADE_VOICE_SCOPE_JSON:JSON.stringify(policy),JADE_NATIVE_CONFIG_JSON:JSON.stringify(value)}});
+    expect(runtime({})).toBeUndefined();
+    expect(runtime({...native,channelId:id(99)})).toBeUndefined();
+    expect(runtime({...native,destinationRevision:0})).toBeUndefined();
+    expect(runtime(native)?.scope).toEqual(policy);
+  });
+  const item:OutboxRow={id:id(8),organizationId:id(4),channelId:id(5),conversationId:id(7),executionId:id(9),
+    leaseToken:id(11),kind:'SEND_TEXT',nodeId:'natural',ordinal:1,attempts:1,
+    payload:{text:'Tudo bem?',jadeVoice:{automationId:id(3),version:5}}};
+  function dispatcher(phase:'ready'|'no-media'|'human'){
+    const enqueueOutgoing=vi.fn(async(_tx,output)=>({message:{id:id(12),...output}}));
+    const command=createAutomationEffectDispatcher({
+      messaging:{enqueueOutgoing} as never,
+      transact:async(_org,run)=>run({query:async()=>({rows:[{transport:'BROKER_TRANSPORT'}],rowCount:1})} as never),
+      jadeVoice:{prepareReply:async()=>({
+        content:phase==='ready'?{type:'MEDIA',kind:'audio',mediaId:id(13),fileName:'jade.ogg',voice:true}:undefined,
+        validate:async()=>{if(phase==='human')throw Error('JADE_VOICE_AUTHORITY_LOST');},
+      })} as never,
+    });
+    return {command,enqueueOutgoing};
+  }
+  it('queues a single note with the existing text effect key',async()=>{
+    const {command,enqueueOutgoing}=dispatcher('ready');
+    await expect(command.dispatch(item)).resolves.toMatchObject({kind:'SENT'});
+    expect(enqueueOutgoing).toHaveBeenCalledTimes(1);
+    expect(enqueueOutgoing.mock.calls[0]![1]).toMatchObject({idempotencyKey:'automation:'+item.id,
+      content:{type:'MEDIA',kind:'audio',voice:true,mediaId:id(13)}});
+  });
+  it('queues only text if synthesis fails before enqueue',async()=>{
+    const {command,enqueueOutgoing}=dispatcher('no-media');
+    await command.dispatch(item);
+    expect(enqueueOutgoing.mock.calls.map(c=>c[1].content)).toEqual([{type:'TEXT',text:'Tudo bem?'}]);
+  });
+  it('does not fall back to text or retry after authority was lost',async()=>{
+    const {command,enqueueOutgoing}=dispatcher('human');
+    await expect(command.dispatch(item)).resolves.toMatchObject({kind:'FAILED'});
+    expect(enqueueOutgoing).not.toHaveBeenCalled();
+  });
+});
+function opus(channels=1){
+  const bytes=new Uint8Array(100);
+  bytes.set(Buffer.from('OggS'));bytes[5]=2;bytes.set([1,19],26);bytes.set(Buffer.from('OpusHead'),28);
+  bytes[36]=1;bytes[37]=channels;
+  return {fileName:'entrada.ogg',bytes,kind:'audio' as const,mimeType:'audio/ogg'};
+}
+describe('adaptador de voz da Jade',()=>{
+  const connect=async(input:SafeConnectionInput)=>{
+    expect(input.approvedAddresses).toEqual(['8.8.8.8']);
+    expect(input.servername).toBe('api.openai.com');
+    if(input.target.pathname==='/v1/audio/transcriptions'){
+      const data=await new Response(Buffer.from(input.body!),{headers:input.headers}).formData();
+      expect(data.get('language')).toBe('pt');
+      expect(data.get('file')).toMatchObject({name:'audio.ogg',size:100});
+      return Response.json({text:'  Preciso de ajuda  '});
+    }
+    expect(input.target.pathname).toBe('/v1/audio/speech');
+    expect(JSON.parse(Buffer.from(input.body!).toString())).toMatchObject({input:'Tudo bem?',response_format:'opus'});
+    return new Response(opus().bytes);
+  };
+  const safe={apiKey:'synthetic',connect,resolve:async()=>['8.8.8.8']};
+  it('transcribes the binary audio in Portuguese and returns valid WhatsApp mono Opus',async()=>{
+    const adapter=createJadeSpeechAdapter(safe);
+    await expect(adapter.transcribe(opus())).resolves.toBe('Preciso de ajuda');
+    await expect(adapter.synthesize('Tudo bem?')).resolves.toMatchObject({kind:'audio',mimeType:'audio/ogg',bytes:opus().bytes});
+  });
+  it('does not connect to private addresses or send malformed audio',async()=>{
+    const socket=vi.fn(connect);
+    await expect(createJadeSpeechAdapter({...safe,connect:socket,resolve:async()=>['127.0.0.1']}).transcribe(opus())).rejects.toThrow();
+    await expect(createJadeSpeechAdapter({...safe,connect:socket}).transcribe(opus(2))).rejects.toThrow();
+    expect(socket).not.toHaveBeenCalled();
+  });
+  it('rejects redirected, non-audio or stereo responses',async()=>{
+    for(const response of [new Response(null,{status:302}),Response.json({ok:true}),new Response(opus(2).bytes)]){
+      await expect(createJadeSpeechAdapter({...safe,connect:async()=>response}).synthesize('Olá')).rejects.toThrow();
+    }
+  });
+  it('returns silence for a late transcript, an empty result or spoken confirmation',async()=>{
+    const late=vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await transcribeJadeAudio(opus(),{transcribe:async()=>'fora do prazo'},late)).toBeNull();
+    for(const text of ['','sim','Confirmo!','  ','{{segredo}}']){
+      expect(await transcribeJadeAudio(opus(),{transcribe:async()=>text},async()=>true)).toBeNull();
+    }
+  });
+  it('requires one explicit, bounded voice policy and keeps protected replies in writing',()=>{
+    expect(loadJadeVoiceScope('')).toBeUndefined();
+    expect(loadJadeVoiceScope(JSON.stringify({...policy,channelId:'*'}))).toBeUndefined();
+    expect(loadJadeVoiceScope(JSON.stringify(policy))).toEqual(policy);
+    for(const text of ['https://example.test','Protocolo X','Boleto','CPF','Meu Pix','Seu código 12345','Informe seu e-mail','R$ 40,00','Acesse example.com.br']){
+      expect(voiceReplyText(text)).toBeNull();
+    }
+    expect(voiceReplyText('  O que houve?  ')).toBe('O que houve?');
+  });
+});
+describe('voz da Jade no Flow',()=>{
+  it('only promotes a second verified audio in a scoped free-text wait',async()=>{
+    const first=await run(start);
+    const execution={...policy,state:first.state,status:'WAITING'};
+    expect(admitJadeAudio(policy,execution,root.graph,audio)).toBe(true);
+    expect(admitJadeAudio(policy,{...execution,version:6},root.graph,audio)).toBe(false);
+    expect(admitJadeAudio(policy,{...execution,channelId:id(9)},root.graph,audio)).toBe(false);
+    expect(admitJadeAudio(policy,{...execution,status:'HANDOFF'},root.graph,audio)).toBe(false);
+    expect(admitJadeAudio(policy,execution,root.graph,{source:'SIMULATION_FIXTURE',fileName:'teste',kind:'audio'})).toBe(false);
+    expect(admitJadeAudio(undefined,execution,root.graph,audio)).toBe(false);
+    const confirm={...root.graph,nodes:root.graph.nodes.map(n=>n.id==='question'?{...n,data:{...n.data,variable:'confirmacao'}}:n)};
+    expect(admitJadeAudio(policy,execution,confirm,audio)).toBe(false);
+  });
+  it('applies voice only on approved reply effects after audio',async()=>{
+    const result=await run(start);
+    const execution={...policy,state:result.state,status:'WAITING'};
+    result.effects=['natural','other'].map((nodeId,ordinal)=>({nodeId,ordinal,kind:'SEND_TEXT',payload:{text:'Tudo bem?'}}));
+    markJadeReplies(policy,execution,root.graph,result);
+    expect(result.effects[0]?.payload.jadeVoice).toEqual({automationId:id(3),version:5});
+    expect(result.effects[1]?.payload.jadeVoice).toBeUndefined();
+    result.state.lastInputFormat='text';
+    result.effects[0]!.payload={text:'Tudo bem?'};
+    markJadeReplies(policy,execution,root.graph,result);
+    expect(result.effects[0]?.payload.jadeVoice).toBeUndefined();
+  });
+  it('only a worker transcript for this exact Meta audio can supply message',async()=>{
+    expect((await run(start)).state.variables.message).toBe('');
+    expect((await run({...start,jadeVoice:{messageId:id(7),mediaId:id(2),text:'outro'}})).state.variables.message).toBe('');
+    const result = await run({...start,jadeVoice:{messageId:id(1),mediaId:id(2),text:'Quero suporte'}});
+    expect(result.state.variables.message).toBe('Quero suporte');
+    expect(result.state.lastInputFormat).toBe('audio');
+  });
+  it('accepts speech at a text wait and switches back to text on a typed turn',async()=>{
+    const previous = (await run(start)).state;
+    const input = {...start,inputWait:{waitId:previous.waiting!.waitId!,admittedAt:Date.now()}};
+    const result = await executeAutomation(root,{...input,jadeVoice:{messageId:id(1),mediaId:id(2),text:'Sem sinal'}},async()=>root,previous);
+    expect(result.state.variables.assunto).toBe('Sem sinal');
+    expect(result.state.lastInputFormat).toBe('audio');
+    const typed = await executeAutomation(root,{...input,media:undefined,text:'Digitado'} as RuntimeInput,async()=>root,previous);
+    expect(typed.state.variables.assunto).toBe('Digitado');
+    expect(typed.state.lastInputFormat).toBe('text');
+    await expect(executeAutomation(root,input,async()=>root,previous)).rejects.toThrow('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
+  });
+  it('retains the question on missing speech without counting a bad attempt',async()=>{
+    const previous=(await run(start)).state;
+    const result=await executeAutomation(root,{...start,jadeVoice:{messageId:id(1),mediaId:id(2),text:null},
+        inputWait:{waitId:previous.waiting!.waitId!,admittedAt:Date.now()}},async()=>root,previous);
+    expect(result.state.waiting?.invalidAttempts).toBe(0);
+    expect(result.state.waiting?.waitId).not.toBe(previous.waiting?.waitId);
+    expect(result.state.variables.assunto).toBeUndefined();
+    expect(result.effects).toMatchObject([{kind:'SEND_TEXT',payload:{text:expect.stringMatching(/texto/iu)}}]);
+  });
+});

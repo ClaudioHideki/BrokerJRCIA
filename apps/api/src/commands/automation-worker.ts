@@ -21,6 +21,7 @@ import { reserveCentralAutomationSend } from '../modules/messaging/central-dispa
 import {createConversationEffectRuntime} from '../modules/automations/conversation-runtime.js';
 import {createProtocolGreeting,PendingProtocolRead,type ProtocolGreeting} from '../modules/automations/protocol-greeting.js';
 import {createResolvedHandoffReconciler} from '../modules/attendance/resolved-handoff.js';
+import {createJadeVoiceRuntime,type JadeVoiceRuntime} from '../modules/automations/jade-voice-runtime.js';
 
 export function loadAutomationWorkerConfig(environment:NodeJS.ProcessEnv){const databaseUrl=z.string().url().parse(environment.DATABASE_URL);
   if(new URL(databaseUrl).username!=='jrc_app')throw new Error('AUTOMATION_WORKER_REQUIRES_APP_ROLE');return {databaseUrl,intervalMs:z.coerce.number().int().min(100).max(60000).default(1000).parse(environment.AUTOMATION_WORKER_INTERVAL_MS)};}
@@ -48,6 +49,7 @@ export function createAutomationEffectDispatcher(options:{
   transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;
   messaging:MessagingRepository;handoff?:Pick<ReturnType<typeof createNativeHandoffService>,'dispatch'>;
   protocolGreeting?:ProtocolGreeting;
+  jadeVoice?:Pick<JadeVoiceRuntime,'prepareReply'>;
 }):ExternalEffectDispatcher {
   const {transact,messaging}=options;
   const localHandoff=createLocalHandoffService({transact});
@@ -63,18 +65,24 @@ export function createAutomationEffectDispatcher(options:{
       const greeting=item.payload.jrcAttendanceProtocolVersion===1
         ?await (()=>{if(!options.protocolGreeting)throw Error('ATTENDANCE_PROTOCOL_UNAVAILABLE');return options.protocolGreeting.prepare(item);})():undefined;
       const text=greeting?.text??(typeof item.payload.text==='string'?item.payload.text:'');if(!text)return {kind:'FAILED',error:'AUTOMATION_TEXT_REQUIRED'};
+      const voice=!greeting&&item.payload.jadeVoice?await options.jadeVoice?.prepareReply(item):undefined;
+      if(item.payload.jadeVoice&&!voice)return {kind:'FAILED',error:'JADE_VOICE_AUTHORITY_LOST'};
       const queued=await transact(item.organizationId,async tx=>{
         await lockAttendanceChannel(tx,item.organizationId,item.channelId);
         await greeting?.validate(tx);
+        await voice?.validate(tx);
         const transport=(await tx.query<{transport:string}>('SELECT transport FROM messaging_channels WHERE organization_id=$1 AND id=$2',[item.organizationId,item.channelId])).rows[0]?.transport;
-        const queued=await messaging.enqueueOutgoing(tx,{id:randomUUID(),organizationId:item.organizationId,channelId:item.channelId,conversationId:item.conversationId!,source:'AUTOMATION',content:{type:'TEXT',text},idempotencyKey:`automation:${item.id}`,bodyHash:createHash('sha256').update(text).digest('hex'),policy:{requireOptIn:false}});
+        if(voice&&transport!=='BROKER_TRANSPORT')throw Error('JADE_VOICE_AUTHORITY_LOST');
+        const content=voice?.content??{type:'TEXT' as const,text};
+        const queued=await messaging.enqueueOutgoing(tx,{id:randomUUID(),organizationId:item.organizationId,channelId:item.channelId,conversationId:item.conversationId!,source:'AUTOMATION',content,idempotencyKey:`automation:${item.id}`,bodyHash:createHash('sha256').update(voice?.content?JSON.stringify(content):text).digest('hex'),policy:{requireOptIn:false}});
         if(transport==='CENTRAL_TRANSPORT')await reserveCentralAutomationSend(tx,item,queued.message);
         return queued;
       });
       return {kind:'SENT',remoteReference:queued.message.id};
     }catch(error){
       const code=error instanceof Error?error.message:'AUTOMATION_EFFECT_FAILED';
-      if(['CONVERSATION_PAUSED','CONTACT_SUPPRESSED','CONTACT_CONSENT_REQUIRED'].includes(code))return {kind:'FAILED',error:code};
+      if(['CONVERSATION_PAUSED','CONTACT_SUPPRESSED','CONTACT_CONSENT_REQUIRED','JADE_VOICE_AUTHORITY_LOST'].includes(code))return {kind:'FAILED',error:code};
+      if(item.payload.jadeVoice)return {kind:'UNKNOWN',error:'JADE_VOICE_ENQUEUE_UNKNOWN'};
       // Only the local preflight can signal a missing mirror. No remote call
       // or provider send has started. Back off again for persistent failures.
       const waiting=code==='ATTENDANCE_PROTOCOL_WAITING_MIRROR'&&item.payload.jrcAttendanceProtocolVersion===1
@@ -90,6 +98,7 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
   const instanceId=workerInstanceId();
   const integrations=createIntegrationRuntime(environment,pool);
   const enabled=automationRuntimeEnabled(environment),repository=createPostgresAutomationRepository(integrations.groupPolicy),transact=<T>(org:string,work:Parameters<typeof withOrganizationTransaction<T>>[2])=>withOrganizationTransaction(pool,org,work);
+  const jadeVoice=createJadeVoiceRuntime({environment,transact,media:integrations.media});
   // GROUP delegates to the canonical executor, with its physical authority policy.
   // Claim once per tenant; never run a second engine beside this wrapper.
   const execution=integrations.groupAutomation?{runOnce:integrations.groupAutomation.executeOnce}:createExecutionService({transact,repository,enabled,...(integrations.boxRouting?{boxRouting:integrations.boxRouting}:{})});
@@ -98,12 +107,12 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
     attendanceService:{validateTarget:integrations.chatwoot.validateHumanDestination,catalog:integrations.chatwoot.attendanceCatalog}}):undefined;
   const protocolGreeting=integrations.dashboardClient?createProtocolGreeting({transact,client:integrations.dashboardClient}):undefined;
   const resolvedHandoffs=integrations.dashboardClient?createResolvedHandoffReconciler({transact,client:integrations.dashboardClient}):undefined;
-  const outbox=createOutboxDispatcher({transact,repository,enabled},createAutomationEffectDispatcher({transact,messaging:createPostgresMessagingRepository(),...(handoff?{handoff}:{}),...(protocolGreeting?{protocolGreeting}:{})}));
+  const outbox=createOutboxDispatcher({transact,repository,enabled},createAutomationEffectDispatcher({transact,messaging:createPostgresMessagingRepository(),...(jadeVoice?{jadeVoice}:{}),...(handoff?{handoff}:{}),...(protocolGreeting?{protocolGreeting}:{})}));
   const conversationEffects=integrations.conversationEffects??createConversationEffectRuntime({transact,...(integrations.media?{media:integrations.media}:{}),
     ...(integrations.dashboardClient?{client:integrations.dashboardClient}:{})});
   const conversationOutbox=createOutboxDispatcher({transact,repository,enabled},conversationEffects.dispatcher,['IO_CONVERSATION','SEND_MEDIA']);
   const abort=new AbortController(),stop=()=>abort.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
-  const execute=singleTurn(async org=>{await execution.runOnce(org);});
+  const execute=singleTurn(async org=>{if(jadeVoice)await execution.runOnce(org,jadeVoice);else await execution.runOnce(org);});
   const dispatch=singleTurn(async org=>{await outbox.runOnce(org);});
   const turns=watch&&enabled?createInteractiveTurns({
     scope:environment.BRANEF_PERMANENT_REENTRY_SCOPE,signal:abort.signal,intervalMs:700,

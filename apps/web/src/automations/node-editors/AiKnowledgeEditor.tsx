@@ -2,12 +2,16 @@ import {
   AiKnowledgeSchema, AiNodeConfigSchema, maximumAiCost,
   type AiKnowledge, type AiModelPolicy,
 } from '@jrc/contracts';
+import {BotMaterials,type BotMaterialSource} from './BotMaterials.js';
+import type {ApiClient} from '../../api/client.js';
 
 type Props = {
   data: Record<string, unknown>;
   organizationId: string;
   automationId: string;
   editable: boolean;
+  sources?: readonly BotMaterialSource[];
+  client?: ApiClient;
   model: AiModelPolicy | undefined;
   onChange: (value: AiKnowledge | undefined) => void;
 };
@@ -23,7 +27,7 @@ function editableShape(value: unknown, organizationId: string, automationId: str
     data.faq.every(item => item && typeof item.question === 'string' && typeof item.answer === 'string');
 }
 
-export function AiKnowledgeEditor({ data, organizationId, automationId, editable, model, onChange }: Props) {
+export function AiKnowledgeEditor({ data, organizationId, automationId, editable, model, onChange, sources=[],client }: Props) {
   const raw = data.knowledge;
   const profile = editableShape(raw, organizationId, automationId) ? raw : null;
   const checked = AiKnowledgeSchema.safeParse(profile);
@@ -56,6 +60,7 @@ export function AiKnowledgeEditor({ data, organizationId, automationId, editable
         placeholder="Descreva produtos, horários ou regras de atendimento."
         onChange={event => update({ text: event.target.value })} /></label>
       <p>O conjunto aceita até 16 KiB e 20 perguntas. As variáveis do Flow são preenchidas somente no conteúdo de IA.</p>
+      {editable&&<BotMaterials key={organizationId+':'+automationId} profile={profile} sources={sources} onChange={onChange} client={client}/>}
       {profile.faq.map((item, index) => <fieldset key={index}>
         <legend>Pergunta frequente {index + 1}</legend>
         <label>Pergunta {index + 1}<input maxLength={300} value={item.question}

@@ -2,6 +2,7 @@ import {automationEntryConfig,AutomationInputMediaSchema,matchesAutomationEntry,
 import type { TenantTransaction } from '../../db/tenant-transaction.js';
 import type { RuntimeResult, RuntimeState } from './types.js';
 import {withQueueNotice} from './branef-queue-notice.js';
+import {admitJadeAudio,loadJadeVoiceScope,matchesJadeVoiceScope} from './jade-voice.js';
 import { automationMessageInput,promoteAttendanceInput } from '../attendance/event-router.js';
 import { runtimeAuthorityAllows } from '../attendance/runtime-authority.js';
 import { AttendanceError } from '../attendance/types.js';
@@ -139,7 +140,14 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
       const media=AutomationInputMediaSchema.safeParse(row.input.inputMedia);
       audioStart=!current&&binding.status==='ACTIVE'&&!!row.conversationId&&media.success&&
         media.data.kind==='audio'&&media.data.source!=='SIMULATION_FIXTURE';
-      if(!audioStart){
+      const pilot=current&&media.success&&media.data.kind==='audio'?loadJadeVoiceScope():undefined;
+      const version=current&&matchesJadeVoiceScope(pilot,current)&&binding.status==='ACTIVE'
+        ?await this.getVersion(tx,row.org,current.automationId,current.version):null;
+      if(current&&version&&media.success&&media.data.source==='CANONICAL_MESSAGE'&&admitJadeAudio(pilot,current,version.graph,media.data)){
+        // Only this active V2 text wait may receive a transcription. Keep the
+        // wait ID so that a later question cannot consume this audio.
+        row.input={eventType:'MESSAGE',text:'',messageId:media.data.messageId,jadeAudioWait:current.state.waiting!.waitId};
+      }else if(!audioStart){
         await tx.query("update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now() where organization_id=$1 and id=$2 and status='PENDING'",[row.org,row.eventId,current?.id??null]);
         return current?{execution:current,resumed:false}:null;
       }
@@ -255,7 +263,7 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
       const {automationId,version}=locked.state;
       const published=await this.getVersion(tx,row.org,automationId,version);
       const node=published?.graph.nodes.find(n=>n.id===waiting.nodeId);
-      if(node?.type==='http'&&node.data.requestProfile==='N8N_AGENT_HML')return false;
+      if(node?.type==='http'&&(node.data.requestProfile==='N8N_AGENT_HML'||node.data.jadeConfigVersion!==undefined))return false;
     }
     // A capture is settled only by an admitted MESSAGE or its own deadline.
     if(locked.state?.waiting?.kind==='EVENT'&&locked.state.waiting.waitId!==undefined)return false;

@@ -1,4 +1,5 @@
 import {projectHttpResponse} from './http-projection.js';
+import {jadeModelInput,redactJadeText} from './jade-privacy.js';
 import {ResponseFieldsSchema} from '@jrc/contracts';
 import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
@@ -63,6 +64,13 @@ export async function executeAutomation(
   root:PublishedAutomation,input:RuntimeInput,resolve:(automationId:string,version:number)=>Promise<PublishedAutomation>,previous?:RuntimeState,
 ):Promise<RuntimeResult>{
   const voiceEntry=automationEntryConfig(root.graph);
+  const jadeVoice=voiceEntry?.audioInputVersion===1&&input.eventType==='MESSAGE'&&
+    input.media?.source==='CANONICAL_MESSAGE'&&input.media.kind==='audio'&&
+    input.jadeVoice?.messageId===input.media.messageId&&input.jadeVoice.mediaId===input.media.mediaId
+    ?input.jadeVoice:undefined;
+  if(jadeVoice)input={...input,text:jadeVoice.text??''};
+  const nativeJade=root.graph.nodes.some(node=>node.type==='http'&&node.data.jadeConfigVersion===1);
+  if(nativeJade&&input.eventType==='MESSAGE')input={...input,text:redactJadeText(input.text)};
   const audioStart=!previous&&input.eventType==='MESSAGE'&&voiceEntry?.audioInputVersion===1&&input.media?.kind==='audio';
   if(input.media&&!previous?.waiting&&!audioStart)throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
   const dependencyPolicy=publishedDependencyPolicy(root.graph);
@@ -76,7 +84,7 @@ export async function executeAutomation(
   const admitted=inputWaiting&&envelope!==undefined&&envelope.waitId===inputWaiting.waitId&&Number.isFinite(envelope.admittedAt)
     &&(inputWaiting.deadlineAt===undefined||envelope.admittedAt!<=inputWaiting.deadlineAt);
   const acceptsMessage=input.eventType==='MESSAGE'&&(!previous?.waiting||previous.waiting.kind==='EVENT')&&(!inputWaiting||admitted);
-  const approvedTranscript=voiceEntry?.audioTranscription==='JRC_READY'&&input.media?.source==='CENTRAL_ATTACHMENT_REFERENCE';
+  const approvedTranscript=!!jadeVoice||voiceEntry?.audioTranscription==='JRC_READY'&&input.media?.source==='CENTRAL_ATTACHMENT_REFERENCE';
   if(stateVersion===1&&!inputWaiting||!previous||acceptsMessage)variables.message=runtimeJson(audioStart&&!approvedTranscript?'':input.text);
   const state:RuntimeState=previous?{...previous,runtimeStateVersion:stateVersion,variables,stack:[...previous.stack]}:{runtimeStateVersion:stateVersion,automationId:root.automationId,version:root.version,
     nodeId:root.graph.nodes.find(node=>node.type==='start')!.id,variables,steps:0,stack:[]};
@@ -102,7 +110,8 @@ export async function executeAutomation(
   if(state.waiting){
     const waiting=published.graph.nodes.find(node=>node.id===state.waiting!.nodeId);
     if(!waiting)throw new Error('AUTOMATION_WAIT_NODE_MISSING');
-    if(input.media&&(waiting.type!=='input'||waiting.data.inputConfigVersion!==3))throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
+    const voiceAnswer=jadeVoice&&waiting.type==='input'&&waiting.data.inputConfigVersion===2&&waiting.data.inputType==='text';
+    if(input.media&&!voiceAnswer&&(waiting.type!=='input'||waiting.data.inputConfigVersion!==3))throw new Error('AUTOMATION_INPUT_MEDIA_VERSION_MISMATCH');
     // Only opt in validated identity fields whose published question offers the command.
     // The field itself isn't on the menu trail, so restore its parent without popping it.
     const identityBack=menuNavigation&&waiting.type==='input'&&waiting.data.inputConfigVersion===2&&
@@ -232,7 +241,12 @@ export async function executeAutomation(
         current=next(published.graph,waiting.id,'timeout')??null;
       }else if(input.eventType==='MESSAGE'&&Number.isFinite(input.inputWait.admittedAt)){
         if(saved.deadlineAt!==undefined&&input.inputWait.admittedAt!>saved.deadlineAt)current=next(published.graph,waiting.id,'timeout')??null;
-        else if(config.inputConfigVersion!==1){
+        else if(voiceAnswer&&!jadeVoice.text){
+          state.waiting={...saved,waitId:randomUUID()};
+          effects.push({nodeId:waiting.id,ordinal:effects.length,kind:'SEND_TEXT',
+            payload:{text:'Não consegui entender o áudio. Pode me responder por texto, por favor?'}});
+          return pending();
+        }else if(config.inputConfigVersion!==1){
           if(stateVersion!==2)throw new Error('AUTOMATION_INPUT_RUNTIME_VERSION_MISMATCH');
           const captured=config.inputConfigVersion===3?parseMediaInputCapture(config.inputType,input.media):parseInputCapture(config.inputType,input.text);
           if(captured.valid){
@@ -498,7 +512,8 @@ export async function executeAutomation(
           throw Error('AUTOMATION_AI_KNOWLEDGE_SCOPE');
       }
       const kind=node.type==='http'?'IO_HTTP':node.type==='sql'?'IO_SQL':node.type==='code'?'IO_CODE':'IO_AI';
-      const payload={...node.data,nodeType:node.type,runtimeStateVersion:stateVersion,variables};record.output={queued:true,kind};effects.push({nodeId:node.id,ordinal:effects.length,kind,payload});
+      const values=nativeJade&&kind==='IO_AI'?jadeModelInput(node.data,variables):{...node.data,variables};
+      const payload={...values,nodeType:node.type,runtimeStateVersion:stateVersion};record.output={queued:true,kind};effects.push({nodeId:node.id,ordinal:effects.length,kind,payload});
       state.nodeId=node.id;state.waiting={kind:'IO',nodeId:node.id};return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:node.id}});
     }
     if(node.type==='variable'){

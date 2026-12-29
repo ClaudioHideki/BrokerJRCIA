@@ -4,7 +4,7 @@ import type {ApiClient} from '../../api/client.js';
 import {getAiCredentialCatalogPage} from '../api.js';
 import {AiKnowledgeEditor} from './AiKnowledgeEditor.js';
 type Credential=AiCredentialCatalogPage['data'][number];
-export function AiNodeEditor({node,editable,client,organizationId,rootAutomationId,onChange}:{node:FlowNode;editable:boolean;client:ApiClient;organizationId:string;rootAutomationId:string;onChange:(data:Record<string,unknown>)=>void}){
+export function AiNodeEditor({node,editable,client,organizationId,rootAutomationId,onChange,siblings=[]}:{node:FlowNode;editable:boolean;client:ApiClient;organizationId:string;rootAutomationId:string;onChange:(data:Record<string,unknown>)=>void;siblings?:readonly FlowNode[]}){
  const [rows,setRows]=useState<Credential[]>([]),[cursor,setCursor]=useState<string|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
  const generation=useRef(0),controller=useRef<AbortController|null>(null),seen=useRef(new Set<string>()),context=useRef('');const key=organizationId+':'+rootAutomationId+':'+node.id;context.current=key;
  const modern=node.data.aiConfigVersion!==undefined,operation=node.type.replace('ai-','');
@@ -25,7 +25,8 @@ export function AiNodeEditor({node,editable,client,organizationId,rootAutomation
   <label>Modelo aprovado<select disabled={!editable||!selected||loading} value={String(node.data.model??'')} onChange={event=>patch({model:event.target.value})}><option value="">Selecione o modelo</option>{selected?.models.map(model=><option value={model.name} key={model.name}>{model.name}</option>)}</select></label>
   {warning&&<p role="alert">{warning}</p>}{!loading&&!rows.length&&!error&&<p>Nenhuma credencial de IA ativa. Cadastre a credencial e sua política em Credenciais.</p>}
   <label>Conteúdo de IA<textarea disabled={!editable} rows={6} value={String(node.data.content??'')} onChange={event=>patch({content:event.target.value})}/></label><label>Guardar resposta na variável<input disabled={!editable} value={String(node.data.target??'')} onChange={event=>patch({target:event.target.value})}/></label>
-  {operation==='generate'&&<AiKnowledgeEditor data={node.data} organizationId={organizationId}
+  {operation==='generate'&&<AiKnowledgeEditor data={node.data} organizationId={organizationId} client={client}
+    sources={siblings.filter(n=>n.id!==node.id&&n.type==='ai-generate').map(n=>({id:n.id,label:n.label,knowledge:n.data.knowledge}))}
     automationId={rootAutomationId} editable={editable} model={selected?.models.find(model=>model.name===node.data.model)}
     onChange={knowledge=>{
       if(knowledge)patch({knowledge});

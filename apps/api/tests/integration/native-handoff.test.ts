@@ -9,10 +9,11 @@ import { createAutomationEffectDispatcher } from '../../src/commands/automation-
 import { createPostgresHandoffRepository } from '../../src/modules/attendance/handoff-repository.js';
 import { createMessagingService } from '../../src/modules/messaging/service.js';
 import { createPostgresMessagingRepository } from '../../src/modules/messaging/repository.js';
+import { registerPendingMedia } from '../../src/modules/messaging/media-store.js';
 import { createNativeHandoffService } from '../../src/modules/attendance/handoff-service.js';
 import { createChatwootAttendanceService } from '../../src/modules/integrations/chatwoot-attendance-service.js';
 import { ChatwootClient } from '../../src/modules/integrations/chatwoot-client.js';
-import { initializeChatwootAttendanceMap, recordChatwootAttendanceEvent } from '../../src/modules/integrations/chatwoot-attendance-store.js';
+import { beginChatwootMirrorAttempt, confirmChatwootMirrorAttempt, initializeChatwootAttendanceMap, recordChatwootAttendanceEvent } from '../../src/modules/integrations/chatwoot-attendance-store.js';
 import { probeRequiredRuntimeSchema } from '../../src/db/runtime-schema.js';
 import { createAttendanceResumeService } from '../../src/modules/attendance/resume-service.js';
 import { createAttendanceResumeWorker } from '../../src/modules/attendance/resume-worker.js';
@@ -21,6 +22,13 @@ describe('native handoff durable PostgreSQL state',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
   beforeAll(async()=>{db=await attendanceDatabase();},600000);
   afterAll(async()=>{await db?.dispose();});
+  async function voice(t:{org:string;channel:string}) {
+    const sourceKey='84721';
+    const mediaId=await db.transact(t.org,tx=>registerPendingMedia(tx,t.org,t.channel,{
+      source:'META',sourceKey,kind:'audio',fileName:'audio',descriptor:{mediaId:sourceKey},
+    }));
+    return JSON.stringify({type:'MEDIA',kind:'audio',voice:true,mediaId,fileName:'audio'});
+  }
   async function fixture(target:HumanTarget={teamId:4,agentId:null},eligibleAgents=[12]) {
     const t=await seedAttendanceTenant(db.database),binding=randomUUID(),execution=randomUUID(),outbox=randomUUID(),lease=randomUUID();
     await db.database.pool.query(`INSERT INTO flow_features(organization_id,enabled) VALUES($1,true) ON CONFLICT(organization_id) DO UPDATE SET enabled=true`,[t.org]);
@@ -83,7 +91,20 @@ describe('native handoff durable PostgreSQL state',()=>{
       session:(await db.database.pool.query('SELECT * FROM attendance_sessions WHERE organization_id=$1',[t.org])).rows[0],
       conversation:(await db.database.pool.query('SELECT mode FROM messaging_conversations WHERE id=$1',[t.conversation])).rows[0]});
     const expire=async()=>{await db.database.pool.query("UPDATE automation_outbox SET lease_expires_at=now()-interval '1 second' WHERE id=$1",[outbox]);await db.database.pool.query("UPDATE attendance_handoff_operations SET next_check_at=now()-interval '1 second' WHERE organization_id=$1",[t.org]);};
-    return {...t,binding,execution,outbox,item,fetch,service,requests,state,human,expire,canonical,record,
+    const confirmMirror=async(messageId:string,remoteMessageId:number)=>{
+      const leaseToken=randomUUID();
+      const job=await db.database.pool.query(`UPDATE integration_jobs SET status='RUNNING',lease_token=$4,lease_expires_at=now()+interval '2 minutes'
+        WHERE organization_id=$1 AND integration_id=$2 AND message_id=$3 AND kind='MIRROR_MESSAGE' AND status='PENDING'
+        AND dedupe_key IN ('message:'||$3::uuid::text||':SENT','message:'||$3::uuid::text||':DELIVERED') RETURNING id`,
+        [t.org,t.integration,messageId,leaseToken]);
+      expect(job.rows).toHaveLength(1);
+      const jobId=job.rows[0].id;
+      const attempt=await db.transact(t.org,tx=>beginChatwootMirrorAttempt(tx,scope,
+        {jobId,leaseToken,messageId,conversationId:t.conversation,remoteConversationId:51}));
+      await db.transact(t.org,tx=>confirmChatwootMirrorAttempt(tx,scope,{attemptId:attempt.id,remoteMessageId}));
+      await db.database.pool.query("UPDATE integration_jobs SET status='SUCCEEDED',lease_token=NULL,lease_expires_at=NULL WHERE organization_id=$1 AND id=$2",[t.org,jobId]);
+    };
+    return {...t,binding,execution,outbox,item,fetch,service,requests,state,human,expire,canonical,record,confirmMirror,attendanceService,
       setTeamDistribution:(enabled:boolean,agentId:number|null=12)=>{teamAutoAssignment=enabled;teamAssignee=agentId;},
       setTeamMembers:(ids:number[])=>{teamMembers=ids;},
       duringTeamMembers:(fn:()=>Promise<void>)=>{duringTeamMembers=fn;},
@@ -147,8 +168,17 @@ describe('native handoff durable PostgreSQL state',()=>{
     expect(t.requests.some(r=>r.path.endsWith('/teams/4/team_members'))).toBe(true);
     expect(t.requests.filter(r=>r.method==='POST')).toHaveLength(2);
   });
+  it('rejects a Meta team with no inbox agent before opening the conversation',async()=>{
+    const t=await fixture();
+    t.setTeamMembers([99]);
+    await expect(t.attendanceService.validateTarget(t.scope,{teamId:4,agentId:null}))
+      .rejects.toMatchObject({code:'ATTENDANCE_TEAM_WITHOUT_INBOX_AGENTS'});
+    expect(await t.service().dispatch(t.item)).toMatchObject({kind:'FAILED',error:'ATTENDANCE_TEAM_WITHOUT_INBOX_AGENTS'});
+    expect(t.requests.filter(r=>r.method==='POST')).toEqual([]);
+    expect((await t.state()).operation.state).toBe('ACTION_REQUIRED');
+  });
   it('does not confirm an actual team assignee who is absent from the authenticated team membership',async()=>{
-    const t=await fixture();t.setTeamDistribution(true);t.setTeamMembers([]);
+    const t=await fixture({teamId:4,agentId:null},[12,13]);t.setTeamDistribution(true);t.setTeamMembers([13]);
     await expect(t.service().dispatch(t.item)).rejects.toThrow('HANDOFF_REMOTE_OUTCOME_UNKNOWN');
     const state=await t.state();expect(state.operation.state).toBe('UNKNOWN');expect(state.session.state).toBe('HUMAN_ACTIVE');
     expect(state.operation.last_error).toBe('ATTENDANCE_AGENT_NOT_IN_TEAM');
@@ -156,6 +186,7 @@ describe('native handoff durable PostgreSQL state',()=>{
   it('does not confirm a competing assignee observed during membership validation',async()=>{
     const t=await fixture();t.setTeamDistribution(true);
     t.duringTeamMembers(async()=>{
+      if(t.canonical.meta.team===null)return;
       t.canonical.meta.assignee={id:13,type:'user'};t.canonical.updated_at++;
       await t.record();
     });
@@ -203,8 +234,9 @@ describe('native handoff durable PostgreSQL state',()=>{
     expect(await dispatcher.runOnce(t.org)).toMatchObject({status:'NOT_SENT'});expect(t.requests.filter(r=>r.method==='POST')).toHaveLength(0);
     // The provider is synthetic here. Its persisted successful transport receipt
     // is deliberately separate from the earlier automation enqueue acknowledgment.
-    await db.database.pool.query("UPDATE messaging_messages SET state='SENT' WHERE organization_id=$1 AND source='AUTOMATION'",[t.org]);
+    const prior=await db.database.pool.query("UPDATE messaging_messages SET state='SENT' WHERE organization_id=$1 AND source='AUTOMATION' RETURNING id",[t.org]);
     await db.database.pool.query('DELETE FROM messaging_outbox WHERE organization_id=$1',[t.org]);
+    for(const [i,row] of prior.rows.entries())await t.confirmMirror(row.id,201+i);
     await db.database.pool.query("UPDATE automation_outbox SET available_at=now() WHERE organization_id=$1 AND kind='HANDOFF'",[t.org]);
     expect(await dispatcher.runOnce(t.org)).toMatchObject({status:'SENT'});
     const handoff=(await db.database.pool.query("SELECT status,payload,remote_reference FROM automation_outbox WHERE organization_id=$1 AND kind='HANDOFF'",[t.org])).rows[0];
@@ -216,6 +248,14 @@ describe('native handoff durable PostgreSQL state',()=>{
     await t.human();
     const resumeService=createAttendanceResumeService({transact:db.transact}),context=await resumeService.getContext(t.org,t.conversation);
     const actor=(await db.database.pool.query('select user_id from memberships where organization_id=$1',[t.org])).rows[0].user_id;
+    const inbound=await db.database.pool.query(`INSERT INTO messaging_messages(organization_id,channel_id,conversation_id,direction,source,content,state,created_at)
+      VALUES($1,$2,$3,'INCOMING','CONTACT','{"type":"TEXT","text":"Synthetic"}','DELIVERED',now()-interval '24 hours') RETURNING id`,[t.org,t.channel,t.conversation]);
+    await expect(resumeService.requestAttendanceResume(t.org,actor,randomUUID(),{conversationId:t.conversation,expectedOwnerRevision:context.ownerRevision,
+      expectedControlRevision:context.diagnostic.controlRevision,target:{kind:'MENU',nodeId:'menu'}}))
+      .rejects.toMatchObject({code:'CUSTOMER_SERVICE_WINDOW_CLOSED'});
+    expect(t.canonical.meta.team).toEqual({id:4});
+    expect((await t.state()).conversation.mode).toBe('HUMAN');
+    await db.database.pool.query('UPDATE messaging_messages SET created_at=now() WHERE organization_id=$1 AND id=$2',[t.org,inbound.rows[0].id]);
     const resume=await resumeService.requestAttendanceResume(t.org,actor,randomUUID(),{conversationId:t.conversation,expectedOwnerRevision:context.ownerRevision,
       expectedControlRevision:context.diagnostic.controlRevision,target:{kind:'MENU',nodeId:'menu'}});
     const resumeClient=()=>new ChatwootClient({baseUrl:`https://${t.org}.example.test`,token:'synthetic-only',fetch:t.fetch});
@@ -295,7 +335,43 @@ describe('native handoff durable PostgreSQL state',()=>{
     expect(await t.service().dispatch(t.item)).toMatchObject({kind:'NOT_SENT',error:'HANDOFF_WAITING_MESSAGE_DELIVERY'});
     expect((await t.state()).conversation.mode).toBe('BOT');expect(t.fetch).not.toHaveBeenCalled();
     await db.database.pool.query("UPDATE messaging_messages SET state='SENT' WHERE id=$1",[message]);
+    expect(await t.service().dispatch(t.item)).toMatchObject({kind:'NOT_SENT',error:'HANDOFF_WAITING_MESSAGE_MIRROR'});
+    expect(t.requests).toEqual([]);
+    await t.confirmMirror(message,201);
     expect(await t.service().dispatch(t.item)).toMatchObject({kind:'SENT'});
+  });
+  it('waits for an admitted Meta voice input to appear in the same central before assigning a team',async()=>{
+    const t=await fixture(),message=randomUUID();
+    await db.database.pool.query(`INSERT INTO messaging_messages(id,organization_id,channel_id,conversation_id,direction,source,content,state)
+      VALUES($1,$2,$3,$4,'INCOMING','CONTACT',$5,'DELIVERED')`,
+      [message,t.org,t.channel,t.conversation,await voice(t)]);
+    await db.database.pool.query(`INSERT INTO automation_events(organization_id,execution_id,event_key,type,status,admitted_at,consumed_at)
+      VALUES($1,$2,$3,'MESSAGE','CONSUMED',now(),now())`,[t.org,t.execution,'message:'+message]);
+    expect(await t.service().dispatch(t.item)).toMatchObject({kind:'NOT_SENT',error:'HANDOFF_WAITING_MESSAGE_MIRROR'});
+    expect(t.requests).toEqual([]);
+    await t.confirmMirror(message,203);
+    expect(await t.service().dispatch(t.item)).toMatchObject({kind:'SENT'});
+    expect(t.canonical.meta).toMatchObject({team:{id:4},assignee:null});
+  });
+  it.each([
+    ['ACCEPTED','HANDOFF_WAITING_MESSAGE_DELIVERY'],['UNKNOWN','HANDOFF_PREVIOUS_MESSAGE_UNCERTAIN'],
+    ['FAILED','HANDOFF_PREVIOUS_MESSAGE_FAILED'],['SENT','HANDOFF_WAITING_MESSAGE_MIRROR'],
+  ] as const)('guards team assignment on a %s voice reply, not just the automation receipt',async(state,error)=>{
+    const t=await fixture(),message=randomUUID(),effect=randomUUID(),wamid='synthetic-'+randomUUID();
+    await db.database.pool.query(`INSERT INTO messaging_messages(id,organization_id,channel_id,conversation_id,direction,source,content,state,
+        idempotency_key,idempotency_body_hash,upstream_message_id)
+      VALUES($1,$2,$3,$4,'OUTGOING','AUTOMATION',$5,$6,$7,$8,$9)`,
+      [message,t.org,t.channel,t.conversation,await voice(t),
+        state,'automation-media:'+effect,'b'.repeat(64),state==='SENT'?wamid:null]);
+    // A media effect stores the provider reference, whereas SEND_TEXT stores the local UUID.
+    await db.database.pool.query(`INSERT INTO automation_outbox(organization_id,id,execution_id,node_id,ordinal,kind,status,remote_reference)
+      VALUES($1,$2,$3,'voice',0,'SEND_MEDIA',$4,$5)`,[t.org,effect,t.execution,state==='SENT'?'SENT':'UNKNOWN',state==='SENT'?wamid:null]);
+    expect(await t.service().dispatch(t.item)).toMatchObject({kind:state==='FAILED'?'FAILED':'NOT_SENT',error});
+    expect(t.requests).toEqual([]);
+    if(state!=='SENT')return;
+    await t.confirmMirror(message,202);
+    expect(await t.service().dispatch(t.item)).toMatchObject({kind:'SENT'});
+    expect(t.canonical.meta).toMatchObject({team:{id:4},assignee:null});
   });
   it('pauses and fails legacy empty payload without any remote success claim',async()=>{
     const t=await fixture();await db.database.pool.query("UPDATE automation_outbox SET payload='{}' WHERE id=$1",[t.outbox]);

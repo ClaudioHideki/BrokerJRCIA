@@ -1,3 +1,4 @@
+import {assertJadeScope} from './jade-native-runtime.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { LigoOriginSchema, type LigoOrigin, AUTOMATION_ORIGIN, AutomationGraphV1Schema, AutomationHandoffConfigSchema, AutomationSubflowCatalogPageSchema, nodeDiagnosticsToStrings, publishedDependencyPolicy, type AutomationGraphV1, type ActionResourceWrite } from '@jrc/contracts';
 import { z } from 'zod';
@@ -17,6 +18,8 @@ import { readAttendanceDiagnostic } from '../attendance/diagnostics.js';
 import { unknownOutboxDiagnostic } from './outbox-diagnostics.js';
 import {AutomationError} from './errors.js';
 import {readCanonicalInputMedia,readCanonicalCentralInputMedia} from './media-capture.js';
+import {markJadeReplies} from './jade-voice.js';
+import type {JadeVoiceRuntime} from './jade-voice-runtime.js';
 import {prepareSubflowSnapshot,type SubflowSnapshot} from './subflow-dependencies.js';
 import {assertAiPolicies,readAiCredentialCatalog} from './ai-policy.js';
 import {assertHttpQueryPolicies,readHttpCredentialCatalog} from './http-query-policy.js';
@@ -289,6 +292,7 @@ export function createAutomationService(options:AutomationServiceOptions){
       const prepared=await options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id);const selected=input.version??row.activeVersion;if(!selected)throw new AutomationError('AUTOMATION_NOT_PUBLISHED',409);const version=await repository.getVersion(tx,org,id,selected);if(!version)throw new AutomationError('AUTOMATION_VERSION_NOT_FOUND',404);return version;});
       const resourceSnapshot=await options.transact(org,tx=>prepareSubflowSnapshot(tx,org,{automationId:id,version:prepared.version,graph:prepared.graph,runtimeStateVersion:prepared.runtimeStateVersion??1},repository,'HISTORICAL'));
       assertAgentLabScope(org,resourceSnapshot,prepared.version,input.channelId);
+      assertJadeScope(org,resourceSnapshot,prepared.version,input.channelId);
       await resources.refreshGraphs(org,resourceSnapshot.versions.map(value=>value.graph));
       const readiness=await prepareHandoffs(org,prepared.graph,input.channelId,resourceSnapshot,{automationId:id,version:prepared.version,...(input.expectedProfileRevision===undefined?{}:{expectedRevision:input.expectedProfileRevision})});
       return options.transact(org,async tx=>{await lockOwnershipMutations(tx,org);await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id,true);if(row.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);const selected=input.version??row.activeVersion;if(selected!==prepared.version)throw new AutomationError('AUTOMATION_CHANGED',409);if(!await repository.getVersion(tx,org,id,selected))throw new AutomationError('AUTOMATION_VERSION_NOT_FOUND',404);
@@ -307,6 +311,7 @@ export function createAutomationService(options:AutomationServiceOptions){
         await available(org);
         const snapshot=await options.transact(org,async tx=>{const binding=(await repository.listBindings(tx,org,automationId)).find(item=>item.id===bindingId);if(!binding)throw new AutomationError('AUTOMATION_BINDING_NOT_FOUND',404);if(binding.revision!==input.revision)throw new AutomationError('AUTOMATION_BINDING_CHANGED',409);const version=await repository.getVersion(tx,org,automationId,binding.version);if(!version)throw new AutomationError('AUTOMATION_VERSION_NOT_FOUND',404);return {binding,version};});
         resourceSnapshot=await options.transact(org,tx=>prepareSubflowSnapshot(tx,org,{automationId,version:snapshot.version.version,graph:snapshot.version.graph,runtimeStateVersion:snapshot.version.runtimeStateVersion??1},repository,'HISTORICAL'));
+        assertJadeScope(org,resourceSnapshot,snapshot.version.version,snapshot.binding.channelId);
         await resources.refreshGraphs(org,resourceSnapshot.versions.map(value=>value.graph));
         readiness=await prepareHandoffs(org,snapshot.version.graph,snapshot.binding.channelId,resourceSnapshot,{automationId,version:snapshot.version.version,source:'ACTIVE',...(input.expectedProfileRevision===undefined?{}:{expectedRevision:input.expectedProfileRevision})});
       }
@@ -334,7 +339,8 @@ export function createEventRouter(options:AutomationServiceOptions){
   // of opening another connection which would wait on the caller's own lock.
   const routeWithinTransaction=async(tx:TenantTransaction,org:string,event:RouteAutomationEvent)=>{
     if(options.enabled===false)return {duplicate:false,execution:null};
-    const {inputMedia:_untrustedMedia,centralMediaReferenceId:_untrustedReference,centralTranscript:_untrustedTranscript,...publicPayload}=event.payload??{};
+    const {inputMedia:_untrustedMedia,centralMediaReferenceId:_untrustedReference,centralTranscript:_untrustedTranscript,
+      jadeAudioWait:_untrustedWait,jadeVoice:_untrustedVoice,...publicPayload}=event.payload??{};
     if(event.centralMedia&&event.mediaMessageId)throw new AutomationError('AUTOMATION_INPUT_MEDIA_NOT_FOUND',404);
     const media=event.centralMedia?await readCanonicalCentralInputMedia(tx,org,event.channelId,event.conversationId??null,event.centralMedia):
       event.mediaMessageId===undefined?undefined:await readCanonicalInputMedia(tx,org,event.channelId,event.conversationId??null,event.mediaMessageId);
@@ -377,16 +383,18 @@ export function createExecutionService(options:AutomationServiceOptions){
       return options.transact(org,tx=>readExecutionPage(tx,search));
     },
     get:(org:string,id:string)=>options.transact(org,async tx=>{const row=await repository.getExecution(tx,org,id);if(!row)throw new AutomationError('AUTOMATION_EXECUTION_NOT_FOUND',404);const nodes=await repository.listNodeExecutions(tx,org,id),outbox=await repository.listExecutionOutbox(tx,org,id),context=await repository.getExecutionContext(tx,org,id);const diagnostic=context.conversationId?await readAttendanceDiagnostic(tx,{organizationId:org,channelId:row.channelId,conversationId:context.conversationId}):undefined;return {...execution(row),...(diagnostic?{attendanceDiagnostic:diagnostic}:{}),conversationRef:context.conversationId,contactRef:context.contactId,state:redact(row.state),errorCode:row.errorCode,input:redact(row.input),durationMs:(row.completedAt?new Date(row.completedAt):new Date()).getTime()-new Date(row.startedAt).getTime(),nodes:nodes.map(node=>({...node,attempt:Math.floor(node.ordinal/1000)+1,durationMs:node.completedAt?Math.max(0,new Date(node.completedAt).getTime()-new Date(node.startedAt).getTime()):null,input:redact(node.input),output:redact(node.output),startedAt:iso(node.startedAt),completedAt:node.completedAt?iso(node.completedAt):null})),outbox:outbox.map(item=>({...item,lastError:item.lastError,createdAt:iso(item.createdAt),updatedAt:iso(item.updatedAt)}))};}),
-    runOnce:async(org:string)=>{
+    runOnce:async(org:string,jadeVoice?:JadeVoiceRuntime)=>{
       if(options.enabled===false)return {processed:false};
-      const separate=options.boxRouting!==undefined,token=randomUUID();
+      const separate=options.boxRouting!==undefined||jadeVoice?.scope.organizationId===org,token=randomUUID();
       const outside=separate?await options.transact(org,tx=>repository.claimExecution(tx,org,token,120000)):null;
       if(separate&&!outside)return {processed:false};
       let boxDirectory:BoxDirectorySnapshot|undefined;
-      if(outside&&(Object.keys(outside.state??{}).length===0||!outside.state.boxDirectory&&outside.state.steps===0&&!outside.state.waiting&&outside.state.stack?.length===0)){
+      if(outside&&options.boxRouting&&(Object.keys(outside.state??{}).length===0||!outside.state.boxDirectory&&outside.state.steps===0&&!outside.state.waiting&&outside.state.stack?.length===0)){
         try{boxDirectory=await options.boxRouting!.prepareSession(org,outside.automationId,outside.version,outside.channelId);}
         catch(error){await options.transact(org,tx=>repository.failExecution(tx,org,outside.id,token,error instanceof Error?error.message.slice(0,120):'FLOW_BOX_DIRECTORY_FAILED',false));return {processed:true,executionId:outside.id,status:'FAILED' as const};}
       }
+      // Media reads and speech provider I/O must finish before acquiring channel locks.
+      const prepared=outside&&jadeVoice?await jadeVoice.prepareInput(outside):undefined;
       return options.transact(org,async tx=>{const leaseToken=token,claimed=outside??await repository.claimExecution(tx,org,leaseToken,120000);if(!claimed)return {processed:false};
       if(outside){
         await lockAttendanceChannel(tx,org,claimed.channelId);
@@ -400,11 +408,16 @@ export function createExecutionService(options:AutomationServiceOptions){
         const rawWait=claimed.input.inputWait;
         const inputWait=rawWait&&typeof rawWait==='object'&&!Array.isArray(rawWait)&&typeof (rawWait as Record<string,unknown>).waitId==='string'
           ?rawWait as {waitId:string;admittedAt?:number}:undefined;
-        const media=kind==='MESSAGE'&&Object.hasOwn(claimed.input,'inputMedia')
+        const speechWait=Object.hasOwn(claimed.input,'jadeAudioWait');
+        if(speechWait&&(!inputWait?.waitId||inputWait.waitId!==claimed.input.jadeAudioWait))throw Error('JADE_VOICE_WAIT_CHANGED');
+        const media=kind==='MESSAGE'&&(Object.hasOwn(claimed.input,'inputMedia')||speechWait)
           ?Object.hasOwn(claimed.input,'centralMediaReferenceId')
             ?await readCanonicalCentralInputMedia(tx,org,claimed.channelId,claimed.conversationId,{type:'MEDIA',referenceId:claimed.input.centralMediaReferenceId})
             :await readCanonicalInputMedia(tx,org,claimed.channelId,claimed.conversationId,String(claimed.input.messageId??'')):undefined;
-        const result=await executeAutomation(dependencies?.root??root,{text:String(claimed.input.text??''),eventType:kind,now:new Date(),payload:claimed.input,...(boxDirectory?{boxDirectory}:{}),...(media?{media}:{}),...(inputWait?{inputWait}:{})},dependencies?.resolve??((id,v)=>resolve(tx,org,id,v)),Object.keys(claimed.state??{}).length?claimed.state as RuntimeState:undefined);
+        const voice=media?.source==='CANONICAL_MESSAGE'&&media.kind==='audio'&&(speechWait||prepared)
+          ?{messageId:media.messageId,mediaId:media.mediaId,text:prepared?await prepared.validate(tx,media):null}:undefined;
+        const result=await executeAutomation(dependencies?.root??root,{text:String(claimed.input.text??''),eventType:kind,now:new Date(),payload:claimed.input,...(voice?{jadeVoice:voice}:{}),...(boxDirectory?{boxDirectory}:{}),...(media?{media}:{}),...(inputWait?{inputWait}:{})},dependencies?.resolve??((id,v)=>resolve(tx,org,id,v)),Object.keys(claimed.state??{}).length?claimed.state as RuntimeState:undefined);
+        if(jadeVoice&&(!voice||voice.text))markJadeReplies(jadeVoice.scope,claimed,root.graph,result);
         await repository.saveExecutionResult(tx,claimed,result);return {processed:true,executionId:claimed.id,status:result.status};
       }catch(error){await repository.failExecution(tx,org,claimed.id,leaseToken,error instanceof Error?error.message.slice(0,120):'AUTOMATION_EXECUTION_FAILED',false);return {processed:true,executionId:claimed.id,status:'FAILED' as const};}});
     },
@@ -443,7 +456,7 @@ export function createOutboxDispatcher(options:AutomationServiceOptions,external
         if(result.commit)await result.commit(tx);
         if(result.resumePayload){
           const resumed=await repository.resumeExecution(tx,{org,id:item.executionId,eventId:randomUUID(),eventKey:`io:${item.id}`,payload:result.resumePayload,...(item.kind==='IO_CONVERSATION'||item.kind==='SEND_MEDIA'?{effectReceiptId:item.id}:{})});
-          if(!resumed&&item.kind==='IO_HTTP'&&item.payload.requestProfile==='N8N_AGENT_HML')
+          if(!resumed&&item.kind==='IO_HTTP'&&(item.payload.requestProfile==='N8N_AGENT_HML'||item.payload.jadeConfigVersion===1))
             throw new AutomationError('AUTOMATION_AGENT_AUTHORITY_CHANGED',409);
         }
         await settleTerminal(tx,org,item,leaseToken,result);
