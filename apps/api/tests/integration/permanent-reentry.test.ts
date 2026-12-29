@@ -106,6 +106,8 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
     `);
     await assert.rejects(resumeAfterVerifiedClosure(), /CHATWOOT_REENTRY_REPLY_PENDING/);
     assert.equal(await owner(), 'old');
+    await db.query("update integration_jobs set status='UNKNOWN' where id='reply'");
+    await assert.rejects(resumeAfterVerifiedClosure(), /CHATWOOT_REENTRY_REPLY_UNCERTAIN/);
     await db.query("update integration_jobs set status='SUCCEEDED' where id='reply'");
     assert.equal(await resumeAfterVerifiedClosure(), true);
     assert.equal(await owner(), 'new');

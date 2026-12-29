@@ -1893,6 +1893,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       const retry =
         (error instanceof IntegrationError &&
             ['INTEGRATION_PAUSED', 'IDENTITY_UNVERIFIED', 'IDENTITY_CONFIRMATION_REQUIRED', 'CHATWOOT_NATIVE_RECEIPT_REQUIRED'].includes(error.code)) ||
+        (error instanceof IntegrationError && error.code === 'CHATWOOT_REENTRY_REPLY_PENDING' && job.attempts < 6) ||
         ((error instanceof ChatwootError || error instanceof MediaError) &&
           error.retrySafe &&
           job.attempts < 6);

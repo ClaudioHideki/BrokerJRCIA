@@ -1,4 +1,5 @@
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
+import {IntegrationError} from './integration-error.js';
 
 type Scope = {organizationId:string;channelId:string;integrationId:string;accountId:number;inboxId:number};
 type Remote = {id:number;account_id:number;inbox_id:number;status:string;
@@ -106,10 +107,26 @@ export function canReuse(config:string|undefined,s:Scope,r:Remote,id:number,cont
       r.meta.team === null && r.meta.assignee === null && r.meta.assignee_type==null);
 }
 
+async function assertClosureRepliesSettled(tx:TenantTransaction,s:Scope & {destinationRevision:number;credentialRevision:number},remote:number) {
+  // A reply may be queued from an observation before it has a local message ID.
+  const reply=(await tx.query<{uncertain:boolean}>(`
+    SELECT bool_or(j.status='UNKNOWN') AS uncertain
+    FROM integration_jobs j
+    JOIN chatwoot_attendance_observations o ON o.organization_id=j.organization_id
+      AND o.integration_id=j.integration_id AND o.id::text=j.payload->>'attendanceObservationId'
+    WHERE j.organization_id=$1 AND j.integration_id=$2 AND j.kind='CHATWOOT_REPLY'
+      AND j.status IN ('PENDING','RUNNING','UNKNOWN') AND o.channel_id=$3 AND o.remote_conversation_id=$4
+      AND o.account_id=$5 AND o.inbox_id=$6 AND o.destination_revision=$7 AND o.credential_revision=$8
+    HAVING count(*)>0`,
+  [s.organizationId,s.integrationId,s.channelId,remote,s.accountId,s.inboxId,s.destinationRevision,s.credentialRevision])).rows[0];
+  if (reply) throw new IntegrationError(reply.uncertain?'CHATWOOT_REENTRY_REPLY_UNCERTAIN':'CHATWOOT_REENTRY_REPLY_PENDING',409);
+}
+
 // Only inside the worker transaction under the existing channel lock.
 // The prior physical cycle remains fenced and its authenticated observation and receipts stay intact.
 export async function rotate(tx:TenantTransaction,s:Scope & {destinationRevision:number;credentialRevision:number},
   next:string,remote:number,contact:number,source:string,reviewedOpen=false,verifiedClosureObservationId?:string) {
+  if (verifiedClosureObservationId) await assertClosureRepliesSettled(tx,s,remote);
   const args=[s.organizationId,s.integrationId,s.channelId,s.accountId,s.inboxId,s.destinationRevision,s.credentialRevision,
     next,remote,contact,source,reviewedOpen,verifiedClosureObservationId??null];
   const prior=await tx.query<{id:string}>(`SELECT m.id FROM messaging_conversations m
