@@ -42,6 +42,30 @@ export const AutomationGraphV1Schema = FlowGraphSchema.superRefine((graph, conte
   if (key) context.addIssue({ code: 'custom', message: `Secret field is not allowed in automation DTO: ${key}` });
 });
 
+function configMessage(node: FlowNode, path: readonly PropertyKey[], fallback: string): string {
+  const [field, part] = path;
+  if (node.type === 'http' && (node.data.httpConfigVersion === 1 || node.data.httpConfigVersion === 2)) {
+    if (field === 'credentialId') return 'Selecione uma credencial pelo nome em “Credencial da consulta”.';
+    if (field === 'credentialRevision') return node.data.credentialId
+      ? 'Use “Atualizar credenciais” e selecione novamente a “Credencial da consulta”.'
+      : 'A revisão é preenchida automaticamente ao escolher a “Credencial da consulta”.';
+  }
+  const version = node.data.handoffVersion;
+  if (node.type === 'handoff' && (version === 1 || version === 4)) {
+    if (field === 'destination') {
+      if (!part || part === 'integrationId') return 'Selecione a caixa da central em “Caixa de atendimento”.';
+      const labels: Record<string, string> = { accountId: 'a conta', inboxId: 'a caixa',
+        destinationRevision: 'a versão do vínculo', credentialRevision: 'a versão da credencial' };
+      const label = labels[String(part)];
+      if (label) return 'Use “Atualizar destinos” e selecione o destino para confirmar ' + label + ' da central.';
+    }
+    if (field === 'target' && version === 4) return 'Confirme “Fila geral da caixa” na caixa de atendimento selecionada.';
+    if (field === 'target' && !node.data.target) return 'Escolha “Time de atendimento” ou “Agente de atendimento”.' +
+      (node.data.intake === undefined ? ' Para atendimento sem atribuição, use “Fila geral da caixa” se disponível.' : '');
+  }
+  return fallback;
+}
+
 /** Version-1 graph semantics. Creation availability never rejects existing nodes. */
 export function validateAutomationGraph(input: unknown): NodeDiagnostic[] {
   const parsed = AutomationGraphV1Schema.safeParse(input);
@@ -88,7 +112,7 @@ export function validateAutomationGraph(input: unknown): NodeDiagnostic[] {
     }
     for (const port of definition.ports(node)) if (!connected.has(JSON.stringify([node.id, port]))) add(node.id, `ports.${port}`, 'MISSING_CONNECTION', `conecte a saída ${port}.`);
     const configured = definition.schema.safeParse(node.data);
-    if (!configured.success) for (const issue of configured.error.issues) add(node.id, ['data', ...issue.path].join('.'), 'INVALID_CONFIG', issue.message);
+    if (!configured.success) for (const issue of configured.error.issues) add(node.id, ['data', ...issue.path].join('.'), 'INVALID_CONFIG', configMessage(node, issue.path, issue.message));
   }
   const reachable = new Set<string>(), active = new Set<string>(), visited = new Set<string>();
   const walk = (id: string) => { if (reachable.has(id)) return; reachable.add(id); for (const edge of graph.edges.filter(item => item.source === id)) walk(edge.target); };

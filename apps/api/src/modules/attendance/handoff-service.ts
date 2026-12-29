@@ -1,4 +1,4 @@
-import type { AttendanceCatalog, AttendanceScope, HumanTarget } from '@jrc/contracts';
+import { hasInboxQueueMembers, type AttendanceCatalog, type AttendanceScope, type HumanTarget } from '@jrc/contracts';
 import type { OutboxRow } from '../automations/repository.js';
 import type { OutboxDispatchResult } from '../automations/service.js';
 import type { ChatwootClient } from '../integrations/chatwoot-client.js';
@@ -38,10 +38,20 @@ function confirmed(op:HandoffOperation,value:Canonical) {
     value.meta.team?.id!==target.teamId||(value.meta.assignee!==null?!human:value.meta.assignee_type!=null):
     value.meta.assignee?.id!==target.agentId||!human||value.meta.team!==null))throw new NativeHandoffError('HANDOFF_REMOTE_RESULT_UNCONFIRMED');
 }
+function inboxQueue(op:HandoffOperation) {
+  const s=op.snapshot!;
+  if(s.inboxQueue!==true)return false;
+  if(s.target.teamId!==null||s.target.agentId!==null||s.routeTeamId!==undefined||
+    s.intakeRequest!==undefined||s.intakeDispatchProof!==undefined)
+    throw new NativeHandoffError('HANDOFF_QUEUE_TARGET_INVALID');
+  return true;
+}
 function policy(op:HandoffOperation,catalog:AttendanceCatalog,recovery=false) {
   const s=op.snapshot!;
   if(!catalog.scope||Object.entries(s.scope).some(([key,value])=>catalog.scope[key as keyof AttendanceScope]!==value)||catalog.credentialRevision!==s.credentialRevision)
     throw new NativeHandoffError('HANDOFF_CONTEXT_CHANGED');
+  if(inboxQueue(op)&&!hasInboxQueueMembers(catalog))
+    throw new NativeHandoffError('ATTENDANCE_QUEUE_WITHOUT_MEMBERS');
   if(catalog.inboxPolicy?.greetingEnabled!==false||catalog.inboxPolicy?.autoAssignmentEnabled!==false||
     catalog.capabilities?.agentBot!=='SUPPORTED'||catalog.remoteBot!==null&&catalog.remoteBot.id!==catalog.brokerBotId||
     s.target.teamId!==null&&!catalog.teams.some(team=>team.id===s.target.teamId&&typeof team.autoAssignment==='boolean')||
@@ -63,6 +73,13 @@ export function createNativeHandoffService(options:Options) {
     await guard(op,lease,settlement);return value;
   }
   async function confirmObservedTarget(op:HandoffOperation,value:Canonical) {
+    if(inboxQueue(op)){
+      // Opening is the only allowed mutation. Reconciliation may only inspect it.
+      if(op.phase!=='OPEN_DISPATCHED')throw new NativeHandoffError('HANDOFF_PHASE_CHANGED');
+      unassigned(op,value,false);
+      op.settlementTarget={teamId:null,agentId:null};
+      return;
+    }
     confirmed(op,value);
     const snapshot=op.snapshot!;
     if(snapshot.target.teamId!==null&&value.meta.assignee!==null){
@@ -83,8 +100,11 @@ export function createNativeHandoffService(options:Options) {
       let dispatched=false;
       try {
         const s=op.snapshot;
-        const validated=await options.attendanceService.validateTarget(s.scope,s.routeTeamId===undefined?s.target:{teamId:s.routeTeamId,agentId:s.target.agentId});
-        if(validated.credentialRevision!==s.credentialRevision)throw new NativeHandoffError('HANDOFF_CONTEXT_CHANGED');
+        const queue=inboxQueue(op);
+        if(!queue){
+          const validated=await options.attendanceService.validateTarget(s.scope,s.routeTeamId===undefined?s.target:{teamId:s.routeTeamId,agentId:s.target.agentId});
+          if(validated.credentialRevision!==s.credentialRevision)throw new NativeHandoffError('HANDOFF_CONTEXT_CHANGED');
+        }
         const initialCatalog=await options.attendanceService.catalog(op.organizationId,s.scope.integrationId);policy(op,initialCatalog);
         unassigned(op,await canonical(op,true),true,initialCatalog.brokerBotId);
         let account=await options.transact(op.organizationId,async t=>{
@@ -100,6 +120,12 @@ export function createNativeHandoffService(options:Options) {
           return {kind:'SENT',remoteReference:`chatwoot-handoff:${op.id}`};
         }
         await options.client(account).handoffFlowConversation(s.scope.accountId,s.remoteConversationId);
+        if(queue){
+          policy(op,await options.attendanceService.catalog(op.organizationId,s.scope.integrationId));
+          await confirmObservedTarget(op,await canonical(op,true,true));
+          await options.transact(op.organizationId,t=>repository.confirm(t,op));
+          return {kind:'SENT',remoteReference:'chatwoot-handoff:'+op.id};
+        }
         unassigned(op,await canonical(op,true),false);
         op=await options.transact(op.organizationId,t=>repository.stage(t,op,'OPENED'));
         // Recheck policy and the canonical conversation immediately before the
@@ -142,6 +168,7 @@ export function createNativeHandoffService(options:Options) {
       try {
         // Reads only. An UNKNOWN open/assignment is never automatically replayed,
         // nor does observing one phase authorize the next phase after a restart.
+        if(inboxQueue(op))policy(op,await options.attendanceService.catalog(op.organizationId,op.snapshot.scope.integrationId));
         const value=await canonical(op,false,true);
         await confirmObservedTarget(op,value);
         await options.transact(org,t=>repository.confirm(t,op,'CANONICAL_RECONCILIATION'));return {processed:true,id:op.id,state:'APPLIED'};

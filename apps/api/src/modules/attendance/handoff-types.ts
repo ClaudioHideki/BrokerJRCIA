@@ -12,6 +12,8 @@ export interface HandoffSnapshot {
   sessionId:string; sessionRevision:number; cycle:number; remoteConversationId:number; target:HumanTarget;
   intakeRequest?:IntakeHandoffRequest;intakeDispatchProof?:string;
   routeTeamId?:number;
+  /** Explicitly admitted V4. Never derive this flag from missing or null targets. */
+  inboxQueue?:true;
 }
 export interface HandoffOperation {
   id:string; organizationId:string; outboxId:string; executionId:string; channelId:string; conversationId:string;

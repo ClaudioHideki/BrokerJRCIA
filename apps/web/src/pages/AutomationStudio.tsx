@@ -43,6 +43,7 @@ const statusLabel=(status:string)=>({DRAFT:'Rascunho',PUBLISHED:'Publicada',ARCH
 function simulatedHandoffLabel(payload:Record<string,unknown>) {
  const parsed=('intakeRequest' in payload ? AutomationHandoffDispatchV1Schema : AutomationHandoffConfigSchema).safeParse(payload);
  if(!parsed.success)return 'Transferência legada sem destino configurado: requer configuração antes de uma execução real.';
+ if(parsed.data.handoffVersion===4)return 'Fila geral da caixa simulada. Nenhuma conversa foi aberta na central.';
  if(parsed.data.handoffVersion===2)return 'Fila humana do Broker simulada. Nenhuma transferência real foi executada.';
  return `Transferência simulada para ${parsed.data.target.teamId!==null?`time ${parsed.data.target.teamId}`:`agente ${parsed.data.target.agentId}`}. Nenhuma atribuição foi feita na central.`;
 }

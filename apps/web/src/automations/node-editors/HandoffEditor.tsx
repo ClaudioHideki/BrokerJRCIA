@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AutomationHandoffConfigV1Schema, type AttendanceCatalog, type FlowNode } from '@jrc/contracts';
+import { AutomationHandoffConfigV1Schema, AutomationInboxQueueV4Schema, hasInboxQueueMembers, type AttendanceCatalog, type FlowNode } from '@jrc/contracts';
 import { ApiClientError, type ApiClient } from '../../api/client.js';
 import { getHandoffCatalog, listHandoffConnections } from '../api.js';
 import { LocalHandoffEditor } from './LocalHandoffEditor.js';
@@ -79,6 +79,8 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
   const teamMissing = Boolean(catalog && storedTarget.teamId != null && !teams.some(team => team.id === storedTarget.teamId));
   const agentMissing = Boolean(catalog && storedTarget.agentId != null && !agents.some(agent => agent.id === storedTarget.agentId));
   const requirements = catalog ? readinessRequirements(catalog,storedTarget.teamId) : [];
+  const queue = AutomationInboxQueueV4Schema.safeParse(node.data).success;
+  const hasMembers = Boolean(catalog && hasInboxQueueMembers(catalog));
   const targetValue = (kind:'teamId'|'agentId') => stale ? '' : String(storedTarget[kind] ?? '');
   function selectTarget(kind:'teamId'|'agentId',value:string) {
     if (!editable || !catalog) return;
@@ -87,7 +89,7 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
     onChange({handoffVersion:1,destination:destinationFor(catalog),target:{teamId:kind==='teamId'?id:null,agentId:kind==='agentId'?id:null}});
   }
   return <fieldset className="automation-handoff-editor">
-    <p>O bot pausa antes da transferência. A central precisa confirmar a atribuição ao time ou agente escolhido.</p>
+    <p>O bot pausa antes da transferência. A central precisa confirmar a abertura na fila geral ou a atribuição ao time ou agente escolhido.</p>
     {node.data.handoffVersion === undefined && <p role="note">Bloco legado: selecione uma caixa e um destino para habilitar a transferência confirmada.</p>}
     {connections === null ? <p role="status">Carregando caixas de atendimento…</p> : <label>Caixa de atendimento<select value={integrationId} onChange={event=>{
       setCatalog(null);onChange(event.target.value?{handoffVersion:1,destination:{integrationId:event.target.value}}:{handoffVersion:1});
@@ -97,9 +99,15 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
     {integrationId && connections && !catalog && !error && <p role="status">Consultando times e agentes autorizados…</p>}
     {catalog && <>
       {requirements.length>0&&<div role="alert"><p>A publicação e a transferência ficam bloqueadas até revisar a central:</p><ul>{requirements.map(requirement=><li key={requirement}>{requirement}</li>)}</ul><p>O destino salvo será preservado enquanto você corrige essas configurações.</p></div>}
-      {stale && <p role="alert">O destino mudou desde a configuração salva. Selecione novamente um time ou agente para revisar a nova vinculação.</p>}
+      {stale && <p role="alert">O destino mudou desde a configuração salva. Selecione novamente a fila, o time ou o agente para revisar a nova vinculação.</p>}
       {teamMissing && <p role="alert">O time configurado está indisponível neste catálogo. Selecione outro destino.</p>}
       {agentMissing && <p role="alert">O agente configurado está indisponível ou não pertence mais à caixa. Selecione outro destino.</p>}
+      <button type="button" aria-pressed={queue&&!stale} disabled={!hasMembers||requirements.length>0||node.data.intake!==undefined}
+        onClick={()=>onChange({handoffVersion:4,destination:destinationFor(catalog),target:{kind:'INBOX_QUEUE'}})}>
+        Fila geral da caixa
+      </button>
+      {!hasMembers&&<p>Caixa sem membros confirmados. Verifique a composição da equipe na central.</p>}
+      {queue&&<p>O atendimento precisa estar aberto, sem time ou agente. Confira o acesso compartilhado e a distribuição automática na central.</p>}
       <label>Time de atendimento<select disabled={catalog.capabilities.teams!=='SUPPORTED'} value={targetValue('teamId')} onChange={event=>selectTarget('teamId',event.target.value)}>
         <option value="">Nenhum time</option>{!stale&&teamMissing&&<option value={String(storedTarget.teamId)}>Time indisponível</option>}{teams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
       </select></label>
@@ -107,8 +115,8 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
         <option value="">Nenhum agente</option>{!stale&&agentMissing&&<option value={String(storedTarget.agentId)}>Agente indisponível</option>}{agents.map(agent=><option key={agent.id} value={agent.id}>{agent.name}</option>)}
       </select></label>
       <p>Salvar o destino não confirma uma transferência. A publicação e cada execução conferem novamente a configuração na central.</p>
-      <p>Escolha um time ou um agente. Selecionar um substitui o outro. Apenas agentes participantes desta caixa podem ser escolhidos.</p>
-      {!AutomationHandoffConfigV1Schema.safeParse(node.data).success && <p role="alert">Selecione uma caixa e um time ou agente válido antes de publicar.</p>}
+      <p>Escolha fila geral, time ou agente. Selecionar um destino substitui o anterior. Apenas agentes participantes desta caixa podem ser escolhidos.</p>
+      {!queue && !AutomationHandoffConfigV1Schema.safeParse(node.data).success && <p role="alert">Selecione uma caixa e uma fila, um time ou um agente válido antes de publicar.</p>}
     </>}
     <button type="button" onClick={()=>setRefresh(value=>value+1)}>Atualizar destinos</button>
   </fieldset>;

@@ -1,4 +1,4 @@
-import { AutomationHandoffConfigSchema, type AttendanceCatalog, type AttendanceScope, type AutomationGraphV1, type HumanTarget,type LocalHumanTarget } from '@jrc/contracts';
+import { AutomationHandoffConfigSchema, hasInboxQueueMembers, type AttendanceCatalog, type AttendanceScope, type AutomationGraphV1, type HumanTarget,type LocalHumanTarget } from '@jrc/contracts';
 import type { OrganizationTransaction, TenantTransaction } from '../../db/tenant-transaction.js';
 import { readChatwootAccount } from '../integrations/chatwoot-context.js';
 import { requireActiveOrganization } from '../tenancy/operational-limits.js';
@@ -48,6 +48,11 @@ export function createHandoffReadiness(options:Options):HandoffReadiness {
       if(catalog.inboxPolicy.greetingEnabled!==false)throw new AttendanceError('ATTENDANCE_DISABLE_INBOX_GREETING',409);
       if(catalog.inboxPolicy.autoAssignmentEnabled!==false)throw new AttendanceError('ATTENDANCE_DISABLE_INBOX_AUTO_ASSIGNMENT',409);
       if(catalog.capabilities.agentBot!=='SUPPORTED'||catalog.remoteBot!==null&&catalog.remoteBot.id!==catalog.brokerBotId)throw new AttendanceError('ATTENDANCE_REMOVE_COMPETING_AGENT_BOT',409);
+      if(config.handoffVersion===4){
+        if(!hasInboxQueueMembers(catalog))throw new AttendanceError('ATTENDANCE_QUEUE_WITHOUT_MEMBERS',409);
+        snapshots.push(snapshot);
+        continue;
+      }
       if(config.target.teamId!==null&&typeof catalog.teams.find(team=>team.id===config.target.teamId)?.autoAssignment!=='boolean')
         throw new AttendanceError('ATTENDANCE_DISABLE_TEAM_AUTO_ASSIGNMENT',409);
       const target=await options.validateTarget(snapshot.scope,config.target);

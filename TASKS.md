@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Transferência para a fila geral do JRC Conversas
+
+- [x] Criar o destino explícito de fila por caixa e revisar as orientações em português para credencial, vínculo e atendimento.
+- [x] Testar reabertura, concorrência humana, perda da resposta, isolamento de empresas e ausência de membros. Ver [limites do contrato](docs/validation/flow-fila-central-v4.md).
+- [ ] Homologar em caixa autorizada com visibilidade compartilhada e acesso comprovado da equipe antes de vincular uma automação real.
+
 ## 28/12 · Reserva da fila de atendimento
 
 - [x] Reproduzir a espera com espelhos bloqueados e validar a seleção por chave das respostas humanas em PostgreSQL 16.
