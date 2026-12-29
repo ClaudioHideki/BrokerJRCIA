@@ -47,6 +47,26 @@ describe('Jade runtime boundaries',()=>{
    expect((await jadeAction({scope,identity,step:'SECOND_COPY',subject:'boleto',run})).outcome).toBe('client_error');
    expect(run).not.toHaveBeenCalled();
  });
+ it('keeps the original report while sending a single-line ticket subject',async()=>{
+   const run=vi.fn().mockResolvedValue({kind:'CONFIRMED',reference:'123'});
+   const text='Ramal sem sinal\r\n  desde cedo';
+   await jadeAction({scope:{...scope,purpose:'SUPPORT'},identity,step:'CREATE_TICKET',subject:text,confirmationId:randomUUID(),run});
+   expect(run.mock.calls[0]?.[2]).toMatchObject({subject:'Ramal sem sinal desde cedo',description:text});
+ });
+ it('relies on the direct driver ownership check once and keeps the separate lookup for normalized profiles',async()=>{
+   const run=vi.fn().mockResolvedValue({kind:'SUCCESS',customerRef:'opaque',duplicate:false,chargeRefs:['open']});
+   for(const support of [true,false]){
+     const args:Parameters<typeof jadeAction>[0]={scope:{...scope,purpose:support?'SUPPORT':'BILLING'},identity,
+       step:support?'CHECK_TICKET':'CHECK_BILLING',subject:'ajuda',run};
+     const check=support?'KSYS_CHECK_TICKET_DUPLICATE':'BTV_GET_CLIENT_CONTEXT';
+     run.mockClear();
+     expect((await jadeAction({...args,driver:'CORE_V1'})).outcome).toBe('success');
+     expect(run.mock.calls.map(c=>c[2].kind)).toEqual([check]);
+     run.mockClear();
+     expect((await jadeAction(args)).outcome).toBe('success');
+     expect(run.mock.calls.map(c=>c[2].kind)).toEqual([support?'KSYS_FIND_CLIENT':'BTV_FIND_CLIENT',check]);
+   }
+ });
  it('never reports an uncertain ticket as opened or calls the supplier twice',async()=>{
    const run=vi.fn().mockResolvedValue({kind:'UNKNOWN'});
    const result=await jadeAction({scope:{...scope,purpose:'SUPPORT'},identity,step:'CREATE_TICKET',subject:'sem sinal',confirmationId:randomUUID(),run});

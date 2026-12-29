@@ -124,7 +124,9 @@ describe('Jade | execução vinculada ao formulário',()=>{
    const post={token:new URL((await h.read()).input.output).hash.slice(1),document:h.document};
    await h.wait('wait_identity','WAIT');
    expect(await h.bridge.service.submit(post)).toBe(true);
+   const start=h.calls.length;
    await h.wait('billing_lookup','CHECK_BILLING');
+   expect(h.calls.slice(start)).toEqual(['GET /cliente','GET /cobrancas']);
    expect(await h.read()).toMatchObject({status:'QUEUED',input:{output:'CLEAR'}});
    await h.confirm('billing_confirm');
    expect(await h.wait('billing_write','SECOND_COPY')).toMatchObject({status:'SENT'});

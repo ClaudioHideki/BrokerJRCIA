@@ -1,3 +1,4 @@
+import {probeRequiredRuntimeSchema} from '../../src/db/runtime-schema.js';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
@@ -9,6 +10,24 @@ describe('Jade | isolamento e consumo atômico',()=>{
   let h:Awaited<ReturnType<typeof attendanceDatabase>>;
   beforeAll(async()=>{h=await attendanceDatabase()});
   afterAll(async()=>{await h?.dispose()});
+  it('recusa a prontidão se faltar a proteção ou a permissão de uma tabela da Jade',async()=>{
+    const client=await h.database.pool.connect();
+    const ready=()=>probeRequiredRuntimeSchema(sql=>client.query(sql));
+    try{
+      await client.query('BEGIN');
+      expect(await ready()).toBe(true);
+      for(const change of [
+        'ALTER TABLE jade_identity_challenges NO FORCE ROW LEVEL SECURITY',
+        'REVOKE UPDATE(reference) ON jade_operation_receipts FROM jrc_app',
+        'GRANT UPDATE(organization_id) ON jade_identity_results TO jrc_app',
+      ]){
+        await client.query('SAVEPOINT previous');
+        await client.query(change);
+        expect.soft(await ready(),change).toBe(false);
+        await client.query('ROLLBACK TO previous');
+      }
+    }finally{await client.query('ROLLBACK');client.release();}
+  });
   it('deduplica reserva e recibo por ação mesmo com outra confirmação e bloqueia a alteração da requisição',async()=>{
     const a=await seedAttendanceTenant(h.database),b=await seedAttendanceTenant(h.database);
     const store=createJadeReceipts(h.transact);

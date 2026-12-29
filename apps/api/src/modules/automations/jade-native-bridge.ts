@@ -155,7 +155,7 @@ export function createJadeBridge(env:NodeJS.ProcessEnv,options:Options){
   }
   const action=await jadeAction({scope,identity:{verified:true,customerRef:s.customerRef},step:step as JadeStep,
     subject:s.subject??'',run:adapters(item).operations.execute,...(confirmationId?{confirmationId}:{}),
-    ...(s.chargeRef?{chargeRef:s.chargeRef}:{}),...(policy!.profiles.driver==='CORE_V1'?{documentOrigin:policy!.publicOrigin,redeemAtBroker:true}:
+    ...(s.chargeRef?{chargeRef:s.chargeRef}:{}),...(policy!.profiles.driver==='CORE_V1'?{documentOrigin:policy!.publicOrigin,redeemAtBroker:true,driver:'CORE_V1' as const}:
       policy!.documentOrigin?{documentOrigin:policy!.documentOrigin}:{})});
   if(action.outcome==='unknown')return reject();
   const reply=result(action.outcome,action.output);

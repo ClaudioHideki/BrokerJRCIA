@@ -63,7 +63,7 @@ export function assertJadeScope(org:string,snapshot:SubflowSnapshot,version:numb
 
 export type ActionInput={
  scope:JadeIdentityScope; identity:{verified:true;customerRef:string}; step:JadeStep;subject:string;
- confirmationId?:string;chargeRef?:string;documentOrigin?:string;redeemAtBroker?:boolean;
+ confirmationId?:string;chargeRef?:string;documentOrigin?:string;redeemAtBroker?:boolean;driver?:'CORE_V1';
  run:(scope:JadeIdentityScope,identity:{verified:true;customerRef:string},operation:JadeOperation)=>Promise<JadeOperationResult>;
 };
 export interface ActionResult{outcome:'success'|'client_error'|'unknown';output:string;chargeRef?:string}
@@ -73,12 +73,15 @@ export async function jadeAction(input:ActionInput):Promise<ActionResult>{
  const pending:ActionResult={outcome:'unknown',output:'PENDING'};
  const request=(op:JadeOperation)=>input.run(scope,identity,op);
  const description=input.subject.trim().slice(0,2500);
- const subject=description.slice(0,180);
+ const subject=description.replace(/\s+/g,' ').slice(0,180).trim();
  const support=scope.purpose==='SUPPORT';
  if(!subject||support!==['CHECK_TICKET','CREATE_TICKET'].includes(step))return review;
  if(step==='CHECK_TICKET'||step==='CHECK_BILLING'){
-  const lookup=await request({kind:support?'KSYS_FIND_CLIENT':'BTV_FIND_CLIENT'});
-  if(lookup.kind!=='SUCCESS'||lookup.customerRef!==identity.customerRef)return review;
+  // CORE_V1 reads the bound customer in the same driver as the operation.
+  if(input.driver!=='CORE_V1'){
+   const lookup=await request({kind:support?'KSYS_FIND_CLIENT':'BTV_FIND_CLIENT'});
+   if(lookup.kind!=='SUCCESS'||lookup.customerRef!==identity.customerRef)return review;
+  }
   const result=await request(support?{kind:'KSYS_CHECK_TICKET_DUPLICATE',subject}:{kind:'BTV_GET_CLIENT_CONTEXT'});
   if(result.kind!=='SUCCESS'||result.customerRef!==identity.customerRef)return review;
   if(support)return result.duplicate===false?{outcome:'success',output:'CLEAR'}:review;

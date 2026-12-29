@@ -27,6 +27,9 @@ type SchemaProbeQuery = (sql: string) => Promise<{ rows: Array<{ ready: boolean 
 const requiredObjectsSql = `SELECT
   NOT EXISTS (
     SELECT 1 FROM (VALUES
+      ('jade_identity_challenges','jade_identity_tenant','claimed_at,completed_at','jade_identity_challenges_pkey',false),
+      ('jade_operation_receipts','jade_receipts_tenant','status,reference,settled_at','jade_operation_receipts_pkey',false),
+      ('jade_identity_results','jade_results_tenant','selected_charge_ref,confirmation_message_id','jade_identity_results_pkey',false),
       ('flow_author_grants','flow_author_tenant','policy','flow_author_grants_pkey',false),
       ('meta_inboxes','meta_inboxes_tenant','connection_id','meta_inboxes_name',false),
       ('meta_flow_waits','meta_flow_tenant','receipt_hash','meta_flow_pending',true)
@@ -51,9 +54,9 @@ const requiredObjectsSql = `SELECT
         AND has_table_privilege('jrc_app',c.oid,'SELECT') AND has_table_privilege('jrc_app',c.oid,'INSERT')
         AND has_table_privilege('jrc_app',c.oid,'DELETE')=v.can_delete
         AND NOT has_table_privilege('jrc_app',c.oid,'UPDATE,TRUNCATE,REFERENCES,TRIGGER')
-        AND (SELECT array_agg(a.attname::text) FROM pg_catalog.pg_attribute a
+        AND (SELECT array_agg(a.attname::text ORDER BY a.attnum) FROM pg_catalog.pg_attribute a
           WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-          AND has_column_privilege('jrc_app',c.oid,a.attnum,'UPDATE'))=ARRAY[v.writable]
+          AND has_column_privilege('jrc_app',c.oid,a.attnum,'UPDATE'))=string_to_array(v.writable,',')
     )
   ) AND
   EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
