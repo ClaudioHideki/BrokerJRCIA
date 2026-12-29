@@ -8,6 +8,33 @@ const item=(payload:Record<string,unknown>)=>({id:'outbox',organizationId:org,pa
 const credential={type:'BEARER' as const,secret:{token:'private-test-token'},revision:3,metadata:{allowedOrigins:['https://api.example.test']}};
 const fixture=()=>({request:vi.fn().mockResolvedValue({status:200,headers:{},body:'ok',bytes:2,outcome:'success'}),audit:vi.fn().mockResolvedValue(undefined),resolveCredential:vi.fn().mockResolvedValue(credential)});
 describe('bounded HTTP query dispatch through the canonical adapter',()=>{
+ it.each(['GET','POST'])('renders scalar ERP query parameters once without changing the JSON types for %s',async method=>{
+  const options=fixture(),secret='synthetic-http-header';
+  options.resolveCredential.mockResolvedValue({...credential,type:'HTTP_HEADER',secret:{name:'token',value:secret}});
+  const body=JSON.stringify({pedido:{status:'ok',detalhe:'private'}});
+  options.request.mockResolvedValue({outcome:'success',status:200,headers:{},body,bytes:body.length});
+  const variables={codigo:42,ativo:false,pagina:0,serie:'0007'};
+  const payload={...config,runtimeStateVersion:2,nodeType:'http',retryAttempts:0,variables,
+   queryParameters:{codigo:'{{codigo}}',ativo:'{{ativo}}',pagina:'{{pagina}}',serie:'{{serie}}'},
+   responseMode:'selected',responseFields:[{path:'pedido.status',target:'situacao'}],
+   ...(method==='POST'?{method,httpConfigVersion:2,headers:{},bodyJson:'{"codigo":"{{codigo}}","ativo":"{{ativo}}"}'}:{})};
+  const result=await createAutomationHttpEffectDispatcher(options).dispatch(item(payload));
+  expect(result).toMatchObject({kind:'SENT',resumePayload:{output:{fields:{situacao:'ok'}}}});
+  expect(options.request).toHaveBeenCalledTimes(1);
+  const request=options.request.mock.calls[0]![0];
+  expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({codigo:'42',ativo:'false',pagina:'0',serie:'0007'});
+  expect(request.headers.token).toBe(secret);
+  if(method==='POST')expect(JSON.parse(request.body)).toEqual({codigo:42,ativo:false});
+  expect(JSON.stringify([result,options.audit.mock.calls])).not.toContain(secret);
+  expect(JSON.stringify(result)).not.toContain('private');
+ });
+ it.each([{message:[1,2]},{message:{id:42}},{message:null}])('rejects non-scalar query references before reading the credential %j',async variables=>{
+  const options=fixture();
+  const result=await createAutomationHttpEffectDispatcher(options).dispatch(item({...config,runtimeStateVersion:2,variables}));
+  expect(result.kind).toBe('FAILED');
+  expect(options.resolveCredential).not.toHaveBeenCalled();
+  expect(options.request).not.toHaveBeenCalled();
+ });
  it('encodes only query values and pins destination, revision, response and redirect policy',async()=>{
   const options=fixture(),value='a&admin=true#x https://other.test {{other}}';
   const result=await createAutomationHttpEffectDispatcher(options).dispatch(item({...config,variables:{message:value},runtimeStateVersion:2,nodeType:'http'}));

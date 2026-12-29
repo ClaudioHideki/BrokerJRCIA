@@ -43,6 +43,18 @@ export function renderAutomationIoPayload(payload: Record<string, unknown>): Rec
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('AUTOMATION_IO_HEADERS_INVALID');
       return [key, Object.fromEntries(Object.entries(value).map(([name, item]) => [name, text(item)]))];
     }
+    if (key === 'queryParameters' && (payload.httpConfigVersion === 1 || payload.httpConfigVersion === 2)) {
+      // Query values are URL text. Keep typed references intact in JSON bodies.
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('AUTOMATION_HTTP_QUERY_INVALID');
+      return [key, Object.fromEntries(Object.entries(value).map(([name, entry]) => {
+        const resolved = render(entry);
+        if (typeof resolved === 'string') return [name, resolved];
+        if (typeof resolved === 'boolean' || (typeof resolved === 'number' && Number.isFinite(resolved))) {
+          return [name, String(resolved)];
+        }
+        throw new Error('AUTOMATION_HTTP_QUERY_INVALID');
+      }))];
+    }
     return [key, render(value)];
   }));
   return { ...rendered, variables };
