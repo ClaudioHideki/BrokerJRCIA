@@ -1,3 +1,4 @@
+import {isOpenAIConversationModel} from '@jrc/contracts';
 import {CredentialError,readCustomAuth,readManagedOpenAI,type CredentialTester} from './credentials.js';
 import {createAutomationSafeHttp} from './safe-http.js';
 import {executeReadOnlySql} from './sql.js';
@@ -15,9 +16,15 @@ export function createCredentialTester():CredentialTester{const request=createAu
     });
     if(response.status===200&&response.outcome==='success'){
      const result:unknown=JSON.parse(response.body);
-     if(result&&typeof result==='object'&&'id' in result&&result.id===openaiModel&&!('error' in result)&&(!('object' in result)||result.object==='model'))return;
+     if(result&&typeof result==='object'&&'id' in result&&result.id===openaiModel&&!('error' in result)&&(!('object' in result)||result.object==='model')){
+      // Older responses omit shutdown_date. Only the reviewed catalog is eligible in that case.
+      if(!isOpenAIConversationModel(openaiModel)||('shutdown_date' in result&&result.shutdown_date!==null))
+       throw new CredentialError('CREDENTIAL_OPENAI_DEPRECATED');
+      return;
+     }
     }
-   }catch{
+   }catch(error){
+    if(error instanceof CredentialError&&error.code==='CREDENTIAL_OPENAI_DEPRECATED')throw error;
     // Provider and transport diagnostics may contain secrets. Return only the stable error below.
    }
    throw new CredentialError('CREDENTIAL_OPENAI_TEST_FAILED');

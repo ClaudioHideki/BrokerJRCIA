@@ -1,4 +1,4 @@
-import type {AutomationGraphV1, AutomationPackage, FlowNode} from '@jrc/contracts';
+import {openAIConversationModels,type AutomationGraphV1,type AutomationPackage,type FlowNode} from '@jrc/contracts';
 
 // The package is a draft. Import allocates local IDs. Operators bind teams, model
 // credentials and the ERP policy separately, with no production references here.
@@ -47,7 +47,7 @@ export function createJadePackage():AutomationPackage{
  const billing=canvas('billing','Financeiro · cobranças e segunda via');
  const sales=canvas('sales','Comercial · interesse');
  const team=canvas('team','Atendimento humano · times');
- const model={aiConfigVersion:1,model:'gpt-4.1-mini',timeoutMs:15000,maxOutputTokens:400,maxResponseBytes:4096,maxCostMicros:20000};
+ const model={aiConfigVersion:1,model:openAIConversationModels[0],timeoutMs:15000,maxOutputTokens:400,maxResponseBytes:4096,maxCostMicros:20000};
  const errors={error:'clarify',timeout:'clarify',unknown:'clarify'};
  j.start('got_message');
  j.condition('got_message','message','','remember','clarify',1,0);

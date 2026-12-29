@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 import {createAutomationAiEffectDispatcher} from '../../src/modules/automations/ai-effect.js';
-import {AutomationHttpError} from '../../src/modules/automation-integrations/safe-http.js';
+import {AutomationHttpError,type AutomationHttpRequest} from '../../src/modules/automation-integrations/safe-http.js';
 import {assertAiCredentialPolicy,readAiCredentialCatalog} from '../../src/modules/automations/ai-policy.js';
 import type {OutboxRow} from '../../src/modules/automations/repository.js';
 const org='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222';
@@ -46,13 +46,60 @@ it('uses the chat model selected in a direct OpenAI credential and never debits 
  expect(()=>assertAiCredentialPolicy(org,{...config,operation:'generate',aiConfigVersion:1,model:'gpt-transcribe'},direct)).toThrow('AUTOMATION_AI_MODEL_NOT_APPROVED');
 });
 
-it('supports the selected Luna model on the official origin without relaxing validation of the response',async()=>{
- const name='gpt-6-luna',request=vi.fn(async(_input:any)=>({status:200,outcome:'success' as const,body:JSON.stringify({
-  model:name,choices:[{message:{content:'Sintético'}}],usage:{prompt_tokens:8,completion_tokens:1}})}));
- const dispatcher=createAutomationAiEffectDispatcher({begin:async()=>({secret:{baseUrl:'https://api.openai.com',apiKey:'synthetic'},
-  model:{...model,name},reservedMicros:10000}),commit:vi.fn(),request:request as never,audit:vi.fn()});
- expect((await dispatcher.dispatch({...item,payload:{...item.payload,model:name}})).kind).toBe('SENT');
- const body=JSON.parse(request.mock.calls[0]![0].body);
- expect(body).toMatchObject({model:name,max_completion_tokens:256,reasoning_effort:'none',store:false});
- expect(body).not.toHaveProperty('max_tokens');
+describe('OpenAI Chat Completions in Flow',()=>{
+ const official='https://api.openai.com',other='https://provider.example.test';
+ async function classify(name:string,returned:unknown,baseUrl=official,directOpenAI=true,completionTokens=1){
+  const response=JSON.stringify({model:returned,choices:[{finish_reason:'stop',message:{content:'{"category":"Suporte"}'}}],
+   usage:{prompt_tokens:8,completion_tokens:completionTokens}});
+  const request=vi.fn(async(_input:AutomationHttpRequest)=>({status:200,headers:{},outcome:'success' as const,
+   bytes:Buffer.byteLength(response),body:response}));
+  const audit=vi.fn(),commit=vi.fn();
+  const dispatcher=createAutomationAiEffectDispatcher({begin:async()=>({secret:{baseUrl,apiKey:'synthetic'},
+   model:{...model,name},reservedMicros:10000,directOpenAI}),commit,request,audit});
+  const result=await dispatcher.dispatch({...item,payload:{...item.payload,operation:'classify',nodeType:'ai-classify',
+   categories:['Suporte','Comercial'],model:name}});
+  expect(request).toHaveBeenCalledTimes(1);
+  const sent=request.mock.calls[0]![0];
+  expect(sent).toMatchObject({url:baseUrl+'/v1/chat/completions',allowedOrigins:[baseUrl],redirectLimit:0,retryAttempts:0});
+  return {result,body:JSON.parse(sent.body!),audit,commit};
+ }
+ it.each([
+  ...['gpt-6.3-astra','gpt-6.2-astra','gpt-6-astra','gpt-6.2-sol','gpt-6.1-sol'].map(name=>[name,'low']),
+  ...['gpt-6-luna','gpt-6.1-terra','gpt-6-sol','gpt-5.6-sol','gpt-5.6-terra','gpt-5.6-luna',
+      'gpt-5.5','gpt-5.4','gpt-5.4-mini','gpt-5.2'].map(name=>[name,'none']),
+ ])('uses %s with effort %s, the published token ceiling and strict schema',async(name,effort)=>{
+  const {result,body}=await classify(name,name);
+  expect(result).toMatchObject({kind:'SENT',resumePayload:{output:'Suporte'}});
+  expect(body).toMatchObject({model:name,max_completion_tokens:256,reasoning_effort:effort,store:false,stream:false,
+   response_format:{type:'json_schema',json_schema:{strict:true}}});
+  expect(body).not.toHaveProperty('max_tokens');
+ });
+ it.each([
+  ['gpt-5.5','gpt-5.5-2026-04-23'],['gpt-5.4','gpt-5.4-2026-03-05'],
+  ['gpt-5.4-mini','gpt-5.4-mini-2026-03-17'],['gpt-5.2','gpt-5.2-2025-12-11'],
+  ['gpt-4.1','gpt-4.1-2025-04-14'],['gpt-4.1-mini','gpt-4.1-mini-2025-04-14'],
+ ])('accepts the documented snapshot of %s only for direct OpenAI credentials',async(name,snapshot)=>{
+  expect((await classify(name,snapshot)).result.kind).toBe('SENT');
+  expect((await classify(name,snapshot,official,false)).result.kind).toBe('UNKNOWN');
+  expect((await classify(name,snapshot,other)).result.kind).toBe('UNKNOWN');
+ });
+ it('keeps the official request shape with an exact match under a manually managed budget',async()=>{
+  const {body,result}=await classify('gpt-6-luna','gpt-6-luna',official,false);
+  expect(body).toMatchObject({max_completion_tokens:256,reasoning_effort:'none',store:false});
+  expect(result).toMatchObject({kind:'SENT',resumePayload:{usage:{costMicros:10}}});
+ });
+ it('keeps the existing request shape for a compatible provider even if its model ID matches OpenAI',async()=>{
+  const {body,result}=await classify('gpt-6.2-sol','gpt-6.2-sol',other,false);
+  expect(result.kind).toBe('SENT');
+  expect(body.max_tokens).toBe(256);
+  for(const field of ['max_completion_tokens','reasoning_effort','store'])expect(body).not.toHaveProperty(field);
+ });
+ it.each(['gpt-5.4','gpt-5.4-2026-03-05','gpt-5.4-mini-2099-01-01',null,undefined])(
+  'rejects unapproved model %s without settling the reservation',async returned=>{
+   const {result,audit,commit}=await classify('gpt-5.4-mini',returned);
+   expect(result.kind).toBe('UNKNOWN');expect(audit).not.toHaveBeenCalled();expect(commit).not.toHaveBeenCalled();
+  });
+ it('enforces the token ceiling including reasoning tokens',async()=>{
+  expect((await classify('gpt-6.2-sol','gpt-6.2-sol',official,true,257)).result.kind).toBe('UNKNOWN');
+ });
 });

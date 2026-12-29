@@ -3,6 +3,9 @@
 
 ## Jade nativa e caixa de API
 
+- [x] Separar autenticação por empresa e operações do bloco API v2. Atualizar o [catálogo de modelos e o cadastro de credenciais](docs/adr/0024-catalogo-openai-e-apis-http.md).
+- [ ] Homologar as consultas de leitura dos ERPs com cadastro controlado e validar áudio de ponta a ponta antes de ativar a Operadora.
+
 - [x] Aceitar os dois cabeçalhos do [KSYS](docs/operations/jade-ksys.md) em uma credencial e permitir [autenticação HTTP por JSON](docs/adr/0023-credencial-http-personalizada.md) no Flow.
 - [ ] Homologar a leitura do Helpdesk com vínculo autorizado de empresa, sem habilitar abertura de chamados.
 

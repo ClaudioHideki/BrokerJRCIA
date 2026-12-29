@@ -4,7 +4,8 @@ import {admitJadeAudio,markJadeReplies} from '../../src/modules/automations/jade
 import type {SafeConnectionInput} from '../../src/modules/integrations/chatwoot-safe-http.js';
 import {executeAutomation} from '../../src/modules/automations/engine.js';
 import {createAutomationEffectDispatcher} from '../../src/commands/automation-worker.js';
-import {createJadeVoiceRuntime} from '../../src/modules/automations/jade-voice-runtime.js';
+import {authorizeJadeSpeech,createJadeVoiceRuntime} from '../../src/modules/automations/jade-voice-runtime.js';
+import {readManagedOpenAI} from '../../src/modules/automation-integrations/credentials.js';
 import type {OutboxRow} from '../../src/modules/automations/repository.js';
 import type {PublishedAutomation,RuntimeInput} from '../../src/modules/automations/types.js';
 
@@ -75,6 +76,32 @@ function opus(channels=1){
   bytes[36]=1;bytes[37]=channels;
   return {fileName:'entrada.ogg',bytes,kind:'audio' as const,mimeType:'audio/ogg'};
 }
+describe('credencial da voz da Jade',()=>{
+  const secret={apiKey:'synthetic',baseUrl:'https://api.openai.com/v1'};
+  const managed={type:'AI_PROVIDER' as const,revision:4,...readManagedOpenAI({openaiModel:'gpt-6-luna'},secret)!};
+  const allowed=(...models:string[])=>({monthlyCostMicros:1000000,
+    models:models.map(name=>({name,inputMicrosPerMillion:0,outputMicrosPerMillion:0}))});
+  const oldPolicy=allowed('gpt-4o-mini-transcribe','gpt-4o-mini-tts');
+  it('accepts the actual managed policy for voice and distinguishes the two audit reservations',()=>{
+    expect(authorizeJadeSpeech(managed,4,'transcribe')).toMatchObject({managed:true,model:'gpt-transcribe'});
+    expect(authorizeJadeSpeech(managed,4,'synthesize')).toMatchObject({managed:true,model:'gpt-audio-1.5'});
+  });
+  it('keeps old explicitly granted credentials on their previous route',()=>{
+    const previous={...managed,metadata:{aiPolicy:oldPolicy}};
+    expect(authorizeJadeSpeech(previous,4,'transcribe')).toMatchObject({managed:false,model:'gpt-4o-mini-transcribe'});
+    expect(authorizeJadeSpeech(previous,4,'synthesize')).toMatchObject({managed:false,model:'gpt-4o-mini-tts'});
+  });
+  it('rejects wrong credential type, revision, host or policy without selecting an alternate model',()=>{
+    const transcriptionOnly={...managed,metadata:{openaiModel:'gpt-6-luna',aiPolicy:allowed('gpt-6-luna','gpt-transcribe')}};
+    expect(authorizeJadeSpeech(transcriptionOnly,4,'transcribe').model).toBe('gpt-transcribe');
+    for(const candidate of [
+      transcriptionOnly,{...managed,type:'HTTP_HEADER' as const},{...managed,revision:3},
+      {...managed,secret:{...secret,baseUrl:'https://other.invalid'}},
+      {...managed,metadata:{...managed.metadata,aiPolicy:oldPolicy}},
+      {...managed,metadata:{...managed.metadata,openaiModel:'gpt-audio-1.5'}},
+    ])expect(()=>authorizeJadeSpeech(candidate,4,'synthesize')).toThrow('JADE_VOICE_CREDENTIAL_UNAVAILABLE');
+  });
+});
 describe('adaptador de voz da Jade',()=>{
   const connect=async(input:SafeConnectionInput)=>{
     expect(input.approvedAddresses).toEqual(['8.8.8.8']);
@@ -90,6 +117,52 @@ describe('adaptador de voz da Jade',()=>{
     return new Response(opus().bytes);
   };
   const safe={apiKey:'synthetic',connect,resolve:async()=>['8.8.8.8']};
+  const recorded=Buffer.from(opus().bytes).toString('base64');
+  function readback(transcript='Tudo bem?',data=recorded){
+    return {model:'gpt-audio-1.5',choices:[{finish_reason:'stop',message:{role:'assistant',audio:{transcript,data}}}]};
+  }
+  it('uses a file upload with plural language hints for managed WhatsApp transcription',async()=>{
+    const adapter=createJadeSpeechAdapter({...safe,managed:true,connect:async input=>{
+      expect(input.target.href).toBe('https://api.openai.com/v1/audio/transcriptions');
+      const data=await new Response(Buffer.from(input.body!),{headers:input.headers}).formData();
+      expect(data.get('model')).toBe('gpt-transcribe');
+      expect(data.getAll('languages[]')).toEqual(['pt']);
+      expect(data.has('language')).toBe(false);
+      expect(data.get('response_format')).toBe('json');
+      expect(data.get('file')).toMatchObject({name:'audio.ogg',size:100,type:'audio/ogg'});
+      return Response.json({text:'Preciso de ajuda',languages:[{code:'pt'}]});
+    }});
+    await expect(adapter.transcribe(opus())).resolves.toBe('Preciso de ajuda');
+  });
+  it('generates a single bounded Opus reading of the approved reply for a managed credential',async()=>{
+    const request=vi.fn(async(input:SafeConnectionInput)=>{
+      expect(input.target.href).toBe('https://api.openai.com/v1/chat/completions');
+      const payload=JSON.parse(Buffer.from(input.body!).toString());
+      expect(payload).toMatchObject({model:'gpt-audio-1.5',modalities:['text','audio'],audio:{voice:'coral',format:'opus'},
+        stream:false,store:false,max_completion_tokens:1024,messages:[{role:'system'},{role:'user',content:'Tudo bem?'}]});
+      expect(payload.tools).toBeUndefined();
+      return Response.json(readback('Tudo bem.'));
+    });
+    const adapter=createJadeSpeechAdapter({...safe,managed:true,connect:request});
+    await expect(adapter.synthesize('Tudo bem?')).resolves.toMatchObject({kind:'audio',mimeType:'audio/ogg',bytes:opus().bytes});
+    await expect(adapter.synthesize('Código de acesso')).rejects.toThrow('JADE_VOICE_TEXT_ONLY');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it('rejects altered speech, tool use, invalid or incomplete audio without retrying a deprecated endpoint',async()=>{
+    const response=readback(),choice=response.choices[0]!;
+    for(const payload of [
+      readback('Tudo resolvido?'),readback('Tudo bem?',recorded+'!'),
+      readback('Tudo bem?',Buffer.from(opus(2).bytes).toString('base64')),
+      {...response,model:'other-model'},{...response,model:'gpt-audio-1.5-2000-01-01'},
+      {...response,choices:[{...choice,finish_reason:'length'}]},
+      {...response,choices:[{...choice,message:{...choice.message,tool_calls:[{type:'function'}]}}]},
+      {...response,choices:[{...choice,message:{...choice.message,refusal:'Não posso.'}}]},
+    ]){
+      const request=vi.fn(async()=>Response.json(payload));
+      await expect(createJadeSpeechAdapter({...safe,managed:true,connect:request}).synthesize('Tudo bem?')).rejects.toThrow();
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  });
   it('transcribes the binary audio in Portuguese and returns valid WhatsApp mono Opus',async()=>{
     const adapter=createJadeSpeechAdapter(safe);
     await expect(adapter.transcribe(opus())).resolves.toBe('Preciso de ajuda');

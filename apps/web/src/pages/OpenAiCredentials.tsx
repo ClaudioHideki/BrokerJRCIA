@@ -1,9 +1,13 @@
 import {useState,type FormEvent} from 'react';
+import {isOpenAIConversationModel,isStoredOpenAIConversationModel,openAIConversationModels} from '@jrc/contracts';
 import {ApiClientError} from '../api/client.js';
 import './openai-credentials.css';
 
 const endpoint='https://api.openai.com';
-const models=['gpt-6-luna','gpt-4.1-mini','gpt-4.1'];
+const modelGroups=[
+  {label:'Recomendados',models:openAIConversationModels.slice(0,4)},
+  {label:'Outros modelos ativos',models:openAIConversationModels.slice(4)},
+];
 type Existing={id:string;revision:number;model:string};
 type Secret={baseUrl:string;apiKey:string};
 type Submission={kind:'create';model:string;secret:Secret}
@@ -15,6 +19,7 @@ export function openAIMessage(reason:unknown,kind:Submission['kind']){
   if(reason instanceof ApiClientError){
     switch(reason.code){
       case 'CREDENTIAL_OPENAI_INVALID':return 'Confira a URL da OpenAI, a chave e o modelo selecionado.';
+      case 'CREDENTIAL_OPENAI_DEPRECATED':return 'A OpenAI anunciou a desativação deste modelo. Crie uma credencial com um modelo ativo e atualize os blocos no Flow.';
       case 'CREDENTIAL_OPENAI_TEST_FAILED':return 'Não foi possível confirmar a chave e o acesso ao modelo. Confira as permissões do projeto na OpenAI.';
       case 'CREDENTIAL_AI_POLICY_MANAGED':return 'O Broker configura os modelos desta credencial automaticamente.';
       case 'CREDENTIAL_CHANGED':
@@ -43,7 +48,7 @@ function takeSecret(form:HTMLFormElement){
 
 export function OpenAiCredentialForm({busy,submit}:{busy:boolean;submit:SubmitOpenAI}){
   const [error,setError]=useState('');
-  const [model,setModel]=useState('gpt-6-luna');
+  const [model,setModel]=useState<string>(openAIConversationModels[0]);
   function create(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
     if(busy)return;
@@ -54,6 +59,7 @@ export function OpenAiCredentialForm({busy,submit}:{busy:boolean;submit:SubmitOp
     }
     const apiKey=takeSecret(form);
     if(!apiKey){setError('Informe a chave secreta da OpenAI.');return;}
+    if(!isOpenAIConversationModel(model)){setError('Selecione um modelo ativo para continuar.');return;}
     setError('');
     void submit({kind:'create',model,secret:{baseUrl:endpoint,apiKey}});
   }
@@ -63,12 +69,13 @@ export function OpenAiCredentialForm({busy,submit}:{busy:boolean;submit:SubmitOp
     <form onSubmit={create}>
       <label>URL da OpenAI<input name="baseUrl" type="url" required disabled={busy} defaultValue={endpoint+'/v1'} autoComplete="off" spellCheck={false}/></label>
       <SecretField label="Chave secreta da OpenAI" disabled={busy}/>
-      <label>Modelo de conversa<select value={model} disabled={busy} onChange={event=>setModel(event.target.value)}>
-        {models.map(name=><option key={name} value={name}>{name}</option>)}
+      <label>Modelo de conversa<select value={model} disabled={busy} onChange={event=>{setError('');setModel(event.target.value);}}>
+        {modelGroups.map(group=><optgroup key={group.label} label={group.label}>
+          {group.models.map(name=><option key={name} value={name}>{name}</option>)}
+        </optgroup>)}
       </select></label>
       <button className="flows-primary" disabled={busy}>Salvar OpenAI</button>
     </form>
-    {model!=='gpt-6-luna'&&<p role="status">A OpenAI programou a desativação deste modelo para 14/01/2027.</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;
 }
@@ -92,6 +99,8 @@ export function OpenAiActions({busy,submit,...item}:Existing&{busy:boolean;submi
     </div>
   </form>;
   return <>
+    {isStoredOpenAIConversationModel(item.model)&&!isOpenAIConversationModel(item.model)&&
+      <p>A OpenAI programou a desativação deste modelo para 14/01/2027. Crie uma nova credencial com um modelo ativo e atualize os blocos no Flow.</p>}
     <button type="button" disabled={busy} onClick={()=>void submit({kind:'test',...item})}>Verificar acesso</button>
     <button type="button" disabled={busy} onClick={()=>setRotating(true)}>Trocar chave</button>
   </>;

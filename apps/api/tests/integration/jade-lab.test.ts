@@ -20,7 +20,7 @@ describe('Jade | laboratório isolado',()=>{
   const credentials=createCredentialService({transact:lab.transact,vault});
   const credential=await credentials.create(org,{name:'Lab',type:'AI_PROVIDER',
     secret:{baseUrl:'https://api.openai.com',apiKey:'synthetic-only'},
-    metadata:{aiPolicy:{models:[{name:'gpt-4.1-mini',inputMicrosPerMillion:400000,outputMicrosPerMillion:1600000}],monthlyCostMicros:limit}}});
+    metadata:{aiPolicy:{models:[{name:'gpt-6-luna',inputMicrosPerMillion:100000,outputMicrosPerMillion:500000}],monthlyCostMicros:limit}}});
   const graph=createJadePackage().flows.find(flow=>flow.key==='jade')!.graph;
   for(const node of graph.nodes)if(node.type==='subflow')node.data.automationId=randomUUID();
   const draft=await service.create(org,{name:'Teste Jade',graph});
@@ -30,9 +30,18 @@ describe('Jade | laboratório isolado',()=>{
   const scope={org,actor,id:draft.id};
   return {scope,data,run,turn,credentials,service};
  }
+ it('accepts the selected managed model with an unbound draft and ignores no client override',async()=>{
+  const {scope,data,run,turn,credentials}=await setup();
+  const managed=await credentials.create(scope.org,{name:'Managed',type:'AI_PROVIDER',secret:{
+    baseUrl:'https://api.openai.com',apiKey:'synthetic-only'},metadata:{openaiModel:'gpt-6.2-sol'}});
+  expect(JadeLabInput.safeParse({...data,manualModel:'gpt-6.2-sol'}).success).toBe(false);
+  await turn(scope,{...data,credentialId:managed.id});
+  expect(run.mock.calls[0]![0].credential.metadata.openaiModel).toBe('gpt-6.2-sol');
+ });
  it('keeps context sealed to this actor, draft and company, never stores chat or audio in the audit',async()=>{
   const {scope,data,run,turn}=await setup();
   const first=await turn(scope,data);
+  expect(run.mock.calls[0]![0].manualModel).toBe('gpt-6-luna');
   expect(first.context).not.toContain('ramal');
   const next={...data,turnId:randomUUID(),context:first.context,message:'Desde ontem'};
   await expect(turn({...scope,actor:randomUUID()},next)).rejects.toThrow('JADE_LAB_CONTEXT_INVALID');

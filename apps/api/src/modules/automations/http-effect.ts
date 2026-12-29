@@ -14,12 +14,13 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 
 // Response bodies and headers can become Flow state. Reject credential echoes before
 // projection, logging or resuming, including JSON escapes and stripped Bearer values.
-function rejectAuthEcho(auth:Record<string,string>,response:AutomationHttpResponse){
+function rejectAuthEcho(auth:Record<string,string>,response:AutomationHttpResponse,password?:string){
   // A numeric routing ID is not an access token. It often appears inside dates
   // and content lengths. Reject a reflected header by name, not a substring.
   const secrets=Object.entries(auth)
     .filter(([name,value])=>!/(?:tenant|company|app|account|organization|user|client)[-_]?id$/u.test(name)||!/^\d+$/u.test(value))
     .map(([,value])=>value.replace(/^(?:Bearer|Basic)\s+/iu,''));
+  if(password)secrets.push(password);
   const check=(value:string)=>{
     if(secrets.some(secret=>value.includes(secret)))throw new AutomationHttpError('AUTOMATION_HTTP_RESPONSE_INVALID',true);
   };
@@ -73,10 +74,11 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
       const resolved = credentialId ? await options.resolveCredential(item.organizationId, credentialId) : null;
       let queryPolicy:string[]|undefined,url=text(payload.url);
       if(queryConfig){
-        queryPolicy=assertHttpCredentialPolicy(item.organizationId,queryConfig,resolved?{id:queryConfig.credentialId,organizationId:item.organizationId,type:resolved.type,status:'ACTIVE',revision:resolved.revision??0,allowedOrigins:resolved.metadata?.allowedOrigins,customAuth:resolved.metadata?.customAuth}:null);
+        queryPolicy=assertHttpCredentialPolicy(item.organizationId,queryConfig,resolved?{id:queryConfig.credentialId,organizationId:item.organizationId,type:resolved.type,status:'ACTIVE',revision:resolved.revision??0,allowedOrigins:resolved.metadata?.allowedOrigins,customAuth:resolved.metadata?.customAuth,baseUrl:resolved.metadata?.baseUrl}:null);
         const rendered=guarded?queryConfig:HttpQueryNodeConfigSchema.parse(Object.fromEntries(Object.entries(payload).filter(([key])=>!['variables','runtimeStateVersion','nodeType'].includes(key))));
         const destination=new URL(queryConfig.url);for(const [name,value]of Object.entries(rendered.queryParameters))destination.searchParams.set(name,value);url=destination.href;
       }
+      if(!queryConfig&&resolved?.metadata?.baseUrl!==undefined)throw new Error('AUTOMATION_HTTP_CREDENTIAL_INVALID');
       const headers = { ...object(payload.headers) } as Record<string, string>;
       if(writing){
         headers['content-type']='application/json';
@@ -103,6 +105,10 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         else if (resolved.type === 'BASIC') headers.authorization = `Basic ${Buffer.from(`${text(secret.username)}:${text(secret.password)}`).toString('base64')}`;
         else if (resolved.type === 'HTTP_HEADER') headers[text(secret.name)] = text(secret.value);
         else Object.assign(headers, object(secret.headers));
+        if(resolved.metadata?.baseUrl!==undefined){
+          const name=resolved.type==='HTTP_HEADER'?text(secret.name):'authorization';
+          customHeaders={[name.toLowerCase()]:headers[name]!};
+        }
       }
       const agent=guarded&&queryConfig&&resolved?.type==='BEARER'
         ?await options.agentGuard?.prepare(item,queryConfig,originalBody):null;
@@ -116,7 +122,7 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         url, headers, ...(payload.body === undefined ? {} : { body: typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body) }),
         timeoutMs: Number(payload.timeoutMs ?? 15000), retryAttempts: Number(payload.retryAttempts ?? 0),
         ...(queryConfig?{allowedOrigins:queryPolicy!,redirectLimit:0,maxResponseBytes:queryConfig.maxResponseBytes}:{}) });
-      if(customHeaders)rejectAuthEcho(customHeaders,response);
+      if(customHeaders)rejectAuthEcho(customHeaders,response,resolved?.type==='BASIC'?text(resolved.secret.password):undefined);
       if(queryConfig?.responseMode==='selected'){
         const review=agent?.review(response);
         if(agent&&(!review||review.status!==200||!['REPLY','END','GROUP','HANDOFF'].includes(review.fields.kind))){

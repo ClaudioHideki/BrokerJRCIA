@@ -42,6 +42,7 @@ export * from './automation-simulation.js';
 export * from './automation-entry.js';
 export * from './automation-inspection.js';
 export * from './automation-ai.js';
+export * from './openai-models.js';
 
 export * from './flow-delegation.js';
 export * from './flow-delegation-constants.js';

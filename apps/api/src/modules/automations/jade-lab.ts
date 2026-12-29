@@ -1,6 +1,6 @@
 import {createHmac} from 'node:crypto';
 import {z} from 'zod';
-import {AiCredentialPolicySchema,estimateAiCost,type AutomationGraphV1} from '@jrc/contracts';
+import {AiCredentialPolicySchema,estimateAiCost,isStoredOpenAIConversationModel,type AutomationGraphV1} from '@jrc/contracts';
 import type {OrganizationTransaction} from '../../db/tenant-transaction.js';
 import {createIntegrationSecrets} from '../integrations/secrets.js';
 import {AutomationError} from './errors.js';
@@ -53,18 +53,20 @@ export function createJadeLab(options:Options){
      !/^https:\/\/api\.openai\.com(?:\/v1)?\/?$/u.test(String(credential.secret.baseUrl)))throw denied();
   const models=policy.data.models;
   const direct=credential.metadata.openaiModel;
-  const chat=models.find(m=>m.name===(direct??'gpt-4.1-mini'));
-  if(!chat||!['gpt-6-luna','gpt-4.1-mini','gpt-4.1'].includes(chat.name)||
-     audio&&!models.some(m=>['gpt-transcribe','gpt-4o-mini-transcribe'].includes(m.name)))throw denied();
+  if(audio&&!models.some(m=>['gpt-transcribe','gpt-4o-mini-transcribe'].includes(m.name)))throw denied();
   // A separate, conservative test allowance. Never create fake customer executions or bill a production outbox.
-  const instructions=await options.transact(org,async tx=>{
+  const turn=await options.transact(org,async tx=>{
    await requireAutomationDraftAccess(tx,org);
    const draft=(await tx.query<{graph:AutomationGraphV1}>(`select draft_graph as graph from automation_definitions
     where organization_id=$1 and id=$2 and lifecycle_status='DRAFT' and active_version is null and draft_revision=$3 for share`,
     [org,id,revision])).rows[0];
    const info=draft?.graph.nodes.find(n=>n.id==='info'&&n.type==='ai-generate');
    const intent=draft?.graph.nodes.find(n=>n.id==='intent'&&n.type==='ai-classify');
-   if(!info||!intent||[info,intent].some(node=>
+   if(!info||!intent)throw stale();
+   const selected=direct===undefined?info.data.model:direct;
+   const chat=models.find(m=>m.name===selected);
+   if(!chat||!isStoredOpenAIConversationModel(chat.name))throw denied();
+   if([info,intent].some(node=>
      (node.data.credentialId||!direct)&&node.data.model!==chat.name)||
       typeof info.data.content!=='string'||info.data.content.length>4096)throw stale();
    for(const node of [info,intent]){
@@ -90,10 +92,10 @@ export function createJadeLab(options:Options){
    await tx.query(`insert into automation_io_audit(organization_id,id,node_id,kind,credential_id,outcome,duration_ms,detail)
     values($1,$2,'info','JADE_LAB',$3,'RESERVED',0,$4::jsonb)`,[org,turnId,credentialId,
      JSON.stringify({actor,automation:id,revision,credentialRevision,mode:audio?'voice':'text',ceiling})]);
-   return instructions;
+   return {instructions,...(direct===undefined?{manualModel:chat.name}:{})};
   });
   try{
-   const result=await (options.run??runJadeLabTurn)({credential,history,instructions,
+   const result=await (options.run??runJadeLabTurn)({credential,history,...turn,
     ...(audio?{audio}:{message:input.message!}),signal:AbortSignal.timeout(55000)});
    const next=memory.parse({expires:Date.now()+15*60_000,history:[...history,
      {role:'user',content:result.transcript},{role:'assistant',content:result.reply}].slice(-12)});

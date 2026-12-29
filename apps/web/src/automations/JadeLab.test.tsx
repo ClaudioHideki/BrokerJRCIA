@@ -14,13 +14,14 @@ const models=['gpt-4.1-mini','gpt-4o-mini-transcribe','gpt-4o-mini-tts'];
 const row=(list=models)=>({id:credentialId,name:'Laboratório',revision:4,monthlyCostMicros:100,
   models:list.map(name=>({name,inputMicrosPerMillion:1,outputMicrosPerMillion:1}))});
 const reply={transcript:'Teste',reply:'Como posso ajudar?',context:'opaque-only'};
-type Scenario={administrator?:boolean;scopeKey?:string;activeVersion?:number;status?:string;editable?:boolean;
+type Scenario={administrator?:boolean;scopeKey?:string;activeVersion?:number;status?:string;editable?:boolean;model?:string;intentModel?:string;
   missingNode?:boolean;credentials?:ReturnType<typeof row>[];answer?:()=>unknown;wrongScope?:boolean;link?:string};
 function openLab(options:Scenario={}){
   const graph=welcomeFlow();
   for(const [node,type] of [['intent','ai-classify'],['info','ai-generate']] as const){
     if(options.missingNode&&node==='intent')continue;
-    graph.nodes.push({id:node,type,label:node,position:{x:90,y:10},data:{model:'gpt-4.1-mini',content:'Teste',
+    const model=(node==='intent'?options.intentModel:undefined)??options.model??'gpt-4.1-mini';
+    graph.nodes.push({id:node,type,label:node,position:{x:90,y:10},data:{model,content:'Teste',
       ...(options.link&&node==='intent'?{credentialId:options.link,credentialRevision:4}:{})}});
   }
   const item={schemaVersion:1,id,organizationId,name:'Jade',lifecycleStatus:options.status??'DRAFT',
@@ -281,4 +282,49 @@ it('uses a single OpenAI model chosen in Credentials without making the administ
  expect(screen.getByLabelText('Anexar áudio')).toBeEnabled();
  send('Tenho uma dúvida sobre meu ramal');
  expect(await screen.findByText(reply.reply)).toBeVisible();
+});
+
+it.each(['gpt-6.2-sol','gpt-5.4-mini'])('accepts the active model %s pinned to a matching saved draft',async model=>{
+  const credential={...row([model,'gpt-transcribe']),openaiModel:model};
+  const {posts}=openLab({model,credentials:[credential],link:credentialId});
+  await screen.findByRole('option',{name:'Laboratório'});
+  expect(screen.queryByText(/14\/01\/2027/)).toBeNull();
+  fireEvent.click(screen.getByText('Modelos para texto e voz'));
+  expect(screen.getByText(new RegExp(model,'u'))).toBeVisible();
+  send('Teste');
+  expect(await screen.findByText(reply.reply)).toBeVisible();
+  expect(posts()[0]?.body.credentialId).toBe(credentialId);
+  expect(posts()[0]?.body).not.toHaveProperty('model');
+});
+it('prefers a current model over an old voice credential without silently replacing a pinned one',async()=>{
+  const current={...row(['gpt-6-luna']),id:'44444444-4444-4444-8444-444444444444',name:'Modelo atual',openaiModel:'gpt-6-luna'};
+  const legacy={...row(),openaiModel:'gpt-4.1-mini'};
+  const first=openLab({credentials:[legacy,current]});
+  const select=await screen.findByRole('combobox',{name:'Credencial de IA'});
+  expect(select).toHaveValue(current.id);
+  expect(screen.queryByText(/14\/01\/2027/)).toBeNull();
+  first.unmount();
+  const {posts}=openLab({credentials:[legacy,current],link:credentialId});
+  expect(await screen.findByRole('combobox',{name:'Credencial de IA'})).toHaveValue(credentialId);
+  expect(screen.getByText(/14\/01\/2027/)).toBeVisible();
+  expect(screen.queryByRole('option',{name:current.name})).toBeNull();
+  expect(posts()).toHaveLength(0);
+});
+it('hides advanced credentials with a different text model than the draft',async()=>{
+  openLab({model:'gpt-6-luna',credentials:[row()]});
+  expect(await screen.findByRole('link',{name:'Configurar credenciais'})).toBeVisible();
+  expect(screen.queryByLabelText('Mensagem para a Jade')).toBeNull();
+  expect(screen.queryByText(/gpt-4\.1-mini/)).toBeNull();
+});
+it('uses an advanced model only when it is allowed and both saved nodes agree',async()=>{
+  const credentials=[row(['gpt-4.1-mini','gpt-6-luna','gpt-6.1-terra'])];
+  const first=openLab({model:'gpt-6.1-terra',credentials});
+  await screen.findByRole('option',{name:'Laboratório'});
+  fireEvent.click(screen.getByText('Modelos para texto e voz'));
+  expect(screen.getByText(/gpt-6\.1-terra/)).toBeVisible();
+  expect(screen.queryByText(/14\/01\/2027/)).toBeNull();
+  first.unmount();
+  openLab({model:'gpt-6.1-terra',intentModel:'gpt-6-luna',credentials});
+  expect(await screen.findByRole('link',{name:'Configurar credenciais'})).toBeVisible();
+  expect(screen.queryByLabelText('Mensagem para a Jade')).toBeNull();
 });

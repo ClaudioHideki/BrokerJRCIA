@@ -20,3 +20,7 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 - [0018 | Controle de autoria e respostas do Flow](0018-flow-autoria-e-respostas.md) (candidata)
 - [0019 | Segundo texto do mesmo turno na central](0019-flow-central-sequencia.md) (candidata)
 - [0020 | Agente de homologação e fila geral](0020-flow-agente-e-fila.md) (candidata)
+- [0021 | Jade nativa](0021-jade-nativa.md)
+- [0022 | Laboratório da Jade](0022-jade-laboratorio.md)
+- [0023 | Credencial HTTP personalizada](0023-credencial-http-personalizada.md)
+- [0024 | Credenciais por empresa e operações HTTP por bloco](0024-catalogo-openai-e-apis-http.md)

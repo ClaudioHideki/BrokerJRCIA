@@ -11,6 +11,27 @@ function target(value:string,originOnly:boolean):boolean{
  }catch{return false;}
 }
 export const HttpAllowedOriginSchema=z.string().max(2048).refine(value=>target(value,true),'Informe apenas o origin HTTPS permitido, por exemplo https://api.empresa.com.');
+// A credential stores a public HTTPS base, never a query, fragment or user information.
+// Validate the raw path before URL parsing can normalize traversal or delimiters.
+export function parseHttpCredentialBaseUrl(raw:string){
+ const value=raw.trim();
+ const match=/^https:\/\/([a-z0-9.-]+(?::[0-9]{1,5})?)((?:\/[a-z0-9._~-]+)*\/?)$/iu.exec(value);
+ if(!match||value.length>2048||match[2]!.split('/').some(segment=>segment==='.'||segment==='..'))
+  throw Error('CREDENTIAL_HTTP_BASE_URL_INVALID');
+ const url=new URL(value);
+ if(url.hostname.endsWith('.')||url.port==='0'||!HttpAllowedOriginSchema.safeParse(url.origin).success)
+  throw Error('CREDENTIAL_HTTP_BASE_URL_INVALID');
+ return {origin:url.origin,baseUrl:url.origin+url.pathname.replace(/\/$/u,'')};
+}
+export function matchesHttpCredentialBaseUrl(baseUrl:string,url:string):boolean{
+ try{
+  const base=parseHttpCredentialBaseUrl(baseUrl),next=parseHttpCredentialBaseUrl(url);
+  return base.origin===next.origin&&(next.baseUrl===base.baseUrl||next.baseUrl.startsWith(base.baseUrl+'/'));
+ }catch{return false;}
+}
+export const HttpCredentialBaseUrlSchema=z.string().max(2048).refine(value=>{
+ try{return parseHttpCredentialBaseUrl(value).baseUrl===value;}catch{return false;}
+},'Informe uma URL base HTTPS sem credenciais, parâmetros ou fragmento.');
 export const HttpCredentialPolicySchema=z.strictObject({allowedOrigins:z.array(HttpAllowedOriginSchema).min(1).max(20).refine(values=>new Set(values).size===values.length,'Os destinos devem ser únicos.')});
 const reserved=/authorization|cookie|token|password|senha|secret|api.?key|private.?key|credential|credencial/i;
 const fieldName=DataVariableKeySchema.refine(v=>!reserved.test(v)&&!/^(?:message|contact|destino|preferenciaResposta)(?:\.|$)/i.test(v),'Escolha uma variável sem função reservada.');
@@ -91,7 +112,7 @@ export const HttpSimulationResponseSchema=z.discriminatedUnion('outcome',[
 export type HttpSimulationResponse=z.infer<typeof HttpSimulationResponseSchema>;
 export const HttpCredentialCatalogPageSchema=z.strictObject({
  schemaVersion:z.literal(1),scope:z.strictObject({organizationId:z.uuid(),rootAutomationId:z.uuid()}),
- data:z.array(z.strictObject({id:z.uuid(),name:z.string().min(1).max(120),type:z.enum(['HTTP_HEADER','BEARER','BASIC']),revision:z.number().int().positive(),allowedOrigins:z.array(HttpAllowedOriginSchema).max(20)})).max(200),
+ data:z.array(z.strictObject({id:z.uuid(),name:z.string().min(1).max(120),type:z.enum(['HTTP_HEADER','BEARER','BASIC']),revision:z.number().int().positive(),allowedOrigins:z.array(HttpAllowedOriginSchema).max(20),baseUrl:HttpCredentialBaseUrlSchema.optional()})).max(200),
  nextCursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).nullable(),
 });
 export type HttpCredentialCatalogPage=z.infer<typeof HttpCredentialCatalogPageSchema>;

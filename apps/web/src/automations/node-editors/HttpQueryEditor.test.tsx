@@ -57,6 +57,116 @@ describe('HTTP query configuration and simulation controls',()=>{
  });
 });
 
+describe('API v2 · conexão por credencial',()=>{
+ const base={...row,baseUrl:'https://api.example.test/erp/v1'};
+ const other={...row,id:root,name:'Outra API',baseUrl:'https://other.test/v2',allowedOrigins:['https://other.test']};
+ const endpoint=base.baseUrl+'/pedidos';
+ const initial={...config,url:endpoint,credentialId:id,credentialRevision:3,method:'POST',httpConfigVersion:2,
+  queryParameters:{page:'1'},headers:{'accept-language':'pt-BR'},bodyJson:'{"ref":"{{pedido}}"}',responseMode:'body'};
+ const catalog=(...rows:(typeof row&{baseUrl?:string})[])=>vi.fn().mockResolvedValue({...page(),data:rows});
+ const select=(credentialId:string)=>fireEvent.change(screen.getByLabelText('Credencial da consulta'),{target:{value:credentialId}});
+ const url=()=>screen.getByLabelText('Endereço HTTPS da consulta');
+ it('preenche a base com caminho só após a escolha explícita e orienta sobre a operação',async()=>{
+  const request=catalog(base),{changed}=harness(request,{...config,url:''});
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  expect(changed).not.toHaveBeenCalled();
+  expect(screen.queryByText(/KSYS|Bem-te-vi|n8n|CPF|TenantId|Usar destino e contato/i)).toBeNull();
+  expect([...screen.getByLabelText<HTMLSelectElement>('Método HTTP').options].map(o=>o.value)).toEqual(['GET','POST','PUT','PATCH']);
+  select(id);
+  expect(changed).toHaveBeenCalledExactlyOnceWith({...config,url:base.baseUrl,credentialId:id,credentialRevision:3});
+  expect(url()).toHaveValue(base.baseUrl);
+  fireEvent.change(url(),{target:{value:endpoint}});
+  select(id);
+  expect(changed.mock.lastCall?.[0].url).toBe(endpoint);
+  expect(request).toHaveBeenCalledOnce();
+ });
+ it('preserva a operação e os dados ao recarregar e atualizar a revisão da mesma credencial',async()=>{
+  const {changed}=harness(catalog({...base,revision:4}),initial);
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  expect(changed).not.toHaveBeenCalled();
+  expect(url()).toHaveValue(endpoint);
+  fireEvent.click(screen.getByRole('button',{name:'Usar revisão atual'}));
+  expect(changed).toHaveBeenCalledExactlyOnceWith({...initial,credentialRevision:4});
+ });
+ it.each([other,{...base,id:root,name:'Outra API',baseUrl:base.baseUrl+'0'}])('confirma a troca de destino para $baseUrl e mantém o restante do bloco',async next=>{
+  const {changed}=harness(catalog(base,next),initial);
+  await screen.findByRole('option',{name:/Outra API/});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try{
+   select(root);
+   expect(changed).not.toHaveBeenCalled();
+   expect(url()).toHaveValue(endpoint);
+   select(root);
+   expect(changed).toHaveBeenCalledExactlyOnceWith({...initial,credentialId:root,url:next.baseUrl});
+  }finally{confirm.mockRestore()}
+ });
+ it('limpa a URL anterior com confirmação quando o próximo destino não tem base',async()=>{
+  const {changed}=harness(catalog(base,{...row,id:root,name:'Outra API',allowedOrigins:other.allowedOrigins}),initial);
+  await screen.findByRole('option',{name:/Outra API/});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+  try{select(root);expect(confirm).toHaveBeenCalledOnce();expect(changed.mock.lastCall?.[0].url).toBe('')}
+  finally{confirm.mockRestore()}
+ });
+ it('confere o caminho autorizado e omite a prévia fora da base',async()=>{
+  harness(catalog(base),initial);
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  for(const invalid of [base.baseUrl+'0',base.baseUrl+'/../admin',base.baseUrl+'/clientes?q=1',base.baseUrl.replace('https:','http:')]){
+   fireEvent.change(url(),{target:{value:invalid}});
+   expect(screen.getByRole('alert')).toHaveTextContent(/HTTPS|permitid|URL base/);
+   expect(screen.queryByLabelText('Prévia da URL')).not.toBeInTheDocument();
+  }
+ });
+ it('monta uma prévia fictícia sem consultar a API, persistir dados de teste ou exibir os valores do parâmetro',async()=>{
+  const request=catalog(base),{changed}=harness(request,{...config,url:endpoint,credentialId:id,credentialRevision:3,
+   queryParameters:{q:'{{busca}}',ref:'FICTICIO_NAO_COPIAR'}});
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  fireEvent.click(screen.getByText('Prévia da requisição'));
+  expect(screen.getByLabelText('Prévia da URL')).toHaveTextContent('GET '+endpoint+'?q=exemplo&ref=exemplo');
+  expect(request).toHaveBeenCalledOnce();
+  expect(changed).not.toHaveBeenCalled();
+ });
+ it('aceita planos Basic Plus em parâmetros e JSON sem liberar credenciais Basic',async()=>{
+  const {changed}=harness(catalog(base),initial);
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  const value='Basic Plus',bodyJson=JSON.stringify({plano:value});
+  fireEvent.change(screen.getByLabelText('Valor do parâmetro 1'),{target:{value}});
+  fireEvent.change(screen.getByLabelText('Corpo JSON'),{target:{value:bodyJson}});
+  expect(changed.mock.lastCall?.[0]).toMatchObject({queryParameters:{page:value},bodyJson});
+  changed.mockClear();
+  const authorization='Basic '+btoa('usuario:exemplo');
+  fireEvent.change(screen.getByLabelText('Valor do parâmetro 1'),{target:{value:authorization}});
+  fireEvent.change(screen.getByLabelText('Corpo JSON'),{target:{value:JSON.stringify({plano:authorization})}});
+  expect(screen.getByRole('alert')).toHaveTextContent(/Credenciais/);
+  expect(changed).not.toHaveBeenCalled();
+ });
+ it('evita salvar autenticação em parâmetros, URL ou corpo do bloco',async()=>{
+  const {changed}=harness(catalog(base),initial);
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  for(const [field,value] of [['Nome do parâmetro 1','api_key'],['Valor do parâmetro 1','Bearer valor-falso'],
+    ['Endereço HTTPS da consulta','https://nome:senha@api.example.test/erp/v1'],
+    ['Corpo JSON','{"headers":{"Authorization":"Bearer valor-falso"}}']] as const){
+   fireEvent.change(screen.getByLabelText(field),{target:{value}});
+   expect(screen.getByRole('alert')).toHaveTextContent(/Credenciais/);
+  }
+  expect(changed).not.toHaveBeenCalled();
+ });
+ it('mantém perfis anteriores em POST sem sugerir um fornecedor em novas gravações',async()=>{
+  const {changed}=harness(catalog(base),{...initial,requestProfile:'DOCUMENT'});
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  expect(screen.getByText(/DOCUMENT/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Guardar resposta na variável'),{target:{value:'dados'}});
+  expect(changed.mock.lastCall?.[0]).toEqual({...initial,requestProfile:'DOCUMENT',target:'dados'});
+ });
+ it.each(['POST','PUT','PATCH'])('usa um corpo JSON genérico em %s sem perfis nem repetição',async method=>{
+  const {changed}=harness(catalog(base),{...config,url:endpoint,credentialId:id,credentialRevision:3,retryAttempts:2});
+  await screen.findByRole('option',{name:/ERP da empresa/});
+  fireEvent.change(screen.getByLabelText('Método HTTP'),{target:{value:method}});
+  expect(changed.mock.lastCall?.[0]).toMatchObject({method,url:endpoint,httpConfigVersion:2,bodyJson:'{}',headers:{},retryAttempts:0});
+  expect(changed.mock.lastCall?.[0]).not.toHaveProperty('requestProfile');
+  expect(screen.queryByText(/KSYS|Bem-te-vi|n8n|CPF|TenantId|Usar destino e contato/i)).toBeNull();
+ });
+});
+
 it('edits the API v2 JSON profile and disables automatic mutation retries',async()=>{
  const {changed}=harness(vi.fn().mockResolvedValue(page()))
  await screen.findByText(/ERP da empresa/)

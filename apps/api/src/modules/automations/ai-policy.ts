@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {AiNodeConfigSchema,AiCredentialPolicySchema,AiCredentialCatalogPageSchema,maximumAiCost,type AiNodeConfig} from '@jrc/contracts';
+import {AiNodeConfigSchema,AiCredentialPolicySchema,AiCredentialCatalogPageSchema,isStoredOpenAIConversationModel,maximumAiCost,type AiNodeConfig} from '@jrc/contracts';
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
 import type {SubflowSnapshot} from './subflow-dependencies.js';
 import {AutomationError} from './errors.js';
@@ -14,7 +14,7 @@ export function assertAiCredentialPolicy(org:string,config:AiNodeConfig,current:
  // With a personal provider key we record real token counts but do not debit
  // the monthly allocation of any existing, manually managed credential.
  if(current.metadata.openaiModel!==undefined){
-  if(current.metadata.openaiModel!==model.name||!['gpt-6-luna','gpt-4.1-mini','gpt-4.1'].includes(model.name))
+  if(current.metadata.openaiModel!==model.name||!isStoredOpenAIConversationModel(model.name))
     throw new AutomationError('AUTOMATION_AI_MODEL_NOT_APPROVED',409);
   return {policy:parsed.data,model:{...model,inputMicrosPerMillion:0,outputMicrosPerMillion:0}};
  }

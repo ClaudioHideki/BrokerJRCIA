@@ -7,8 +7,8 @@ import {AiCredentialPolicyForm} from '../automations/AiCredentialPolicyForm.js';
 import {HttpCredentialPolicyForm} from '../automations/HttpCredentialPolicyForm.js';
 import {OpenAiActions,OpenAiCredentialForm,openAIMessage,type SubmitOpenAI} from './OpenAiCredentials.js';
 
-import {ServicePicker,ErpCredentialForm,presetFor,availableName,matchesName,isCustomAuth,customOrigin,type Service,type SubmitERP} from './CredentialPresets.js';
-import {CustomAuthConnection,CustomAuthForm,type SubmitCustomAuth} from './CustomAuthCredentials.js';
+import {ServicePicker,availableName,matchesName,isCustomAuth,httpDestination,isHttpKind,legacyAuth,type Service} from './CredentialPresets.js';
+import {HttpAuthConnection,HttpAuthForm,type SubmitHttpAuth} from './CustomAuthCredentials.js';
 
 import {CredentialDialog,CredentialList,type Credential} from './CredentialList.js';
 const kinds=['HTTP_HEADER','BEARER','BASIC','POSTGRES','MYSQL','AI_PROVIDER','GENERIC_JSON'] as const;
@@ -23,7 +23,6 @@ export function CredentialsPage(){
 function CredentialManager({editable}:{editable:boolean}){
  const client=useApiClient(),[items,setItems]=useState<Credential[]>([]),[name,setName]=useState(''),[type,setType]=useState<(typeof kinds)[number]>('BEARER'),[aiBaseUrl,setAiBaseUrl]=useState(''),[aiKey,setAiKey]=useState(''),[aiPolicy,setAiPolicy]=useState<{models:AiModelPolicy[];monthlyCostMicros:number}|null>(null),[secret,setSecret]=useState(''),[origins,setOrigins]=useState(''),[token,setToken]=useState(''),[headerName,setHeaderName]=useState(''),[headerValue,setHeaderValue]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
  const [service,setService]=useState<Service>('OpenAI');
- const [updateLegacy,setUpdateLegacy]=useState(false);
  const [selected,setSelected]=useState<string|null>(null),[loading,setLoading]=useState(true);
  const current=useRef(false),latestRead=useRef(0);
  async function refresh(){
@@ -69,19 +68,22 @@ function CredentialManager({editable}:{editable:boolean}){
    }catch(reason){setError(openAIMessage(reason,kind));return false;}
    finally{setBusy(false);}
  };
- const submitCustomAuth:SubmitCustomAuth=async({name,origin,headers,existing})=>{
+ const submitHttpAuth:SubmitHttpAuth=async({name,type,origin,baseUrl,secret,existing})=>{
    if(!editable||busy)return false;
    setBusy(true);setNotice('');setError('');
-   const secret={headers};
    try{
+     const custom=type==='HTTP_HEADER'&&'headers' in secret;
+     const metadata={allowedOrigins:[origin],baseUrl,...(custom?{customAuth:true}:{})};
      const result=existing?
        await client.request<Credential>('/v1/credentials/'+existing.id,{method:'PUT',body:JSON.stringify({revision:existing.revision,secret})}):
        await client.request<Credential>('/v1/credentials',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()},
-         body:JSON.stringify({name,type:'HTTP_HEADER',metadata:{allowedOrigins:[origin],customAuth:true},secret})});
+         body:JSON.stringify({name,type,metadata,secret})});
      if(!current.current)return false;
-     const confirmed=result?.status==='ACTIVE'&&result.name===name&&customOrigin(result)===origin&&
+     const destination=result&&httpDestination(result);
+     const confirmed=result?.status==='ACTIVE'&&result.name===name&&result.type===type&&isCustomAuth(result)===custom&&
+       destination?.origin===origin&&destination.baseUrl===baseUrl&&
        (!existing||result.id===existing.id&&result.revision===existing.revision+1);
-     if(!confirmed)setError('Confira o domínio e a credencial na lista antes de tentar novamente.');
+     if(!confirmed)setError('O servidor não confirmou a URL base e o tipo de autenticação. Confira a lista antes de tentar novamente.');
      else setNotice(existing?'Credencial atualizada. Revise os vínculos no Flow antes de publicar.':
        'Credencial salva. O acesso ao serviço ainda não foi testado.');
      try{
@@ -89,30 +91,12 @@ function CredentialManager({editable}:{editable:boolean}){
        if(confirmed&&!existing&&rows?.some(row=>row.id===result.id))setSelected(result.id);
      }catch{if(confirmed)setError('Atualize a página para ver a nova lista de credenciais.');}
      return confirmed;
-   }catch{
-     if(current.current)setError('Não foi possível confirmar a gravação. Confira as credenciais salvas antes de tentar novamente.');
+   }catch(reason){
+     if(current.current)setError(reason instanceof ApiClientError&&reason.code==='CREDENTIAL_HTTP_INVALID'
+       ?'Confira a URL base e os campos da autenticação escolhida.'
+       :'Não foi possível confirmar a gravação. Confira as credenciais salvas antes de tentar novamente.');
      return false;
-   }finally{setBusy(false);}
- };
- const submitERP:SubmitERP=async(preset,value,existing)=>{
-   if(!editable||busy)return;
-   setBusy(true);setNotice('');setError('');
-   const secret=preset.type==='HTTP_HEADER'?{name:'token',value}:{token:value};
-   try{
-     const result=existing?
-       await client.request<Credential>('/v1/credentials/'+existing.id,{method:'PUT',body:JSON.stringify({revision:existing.revision,secret})}):
-       await client.request<Credential>('/v1/credentials',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()},
-         body:JSON.stringify({name:availableName(items,preset.name),type:preset.type,metadata:{allowedOrigins:[preset.origin]},secret})});
-     if(!current.current)return;
-     if(!result||result.status!=='ACTIVE'||presetFor(result)!==preset||existing&&result.id!==existing.id)
-       setError('Confira a credencial e o destino na lista antes de tentar novamente.');
-     else {
-       setUpdateLegacy(false);
-       setNotice((existing?'Token atualizado. Revise os vínculos no Flow.':'Credencial salva. '+preset.label+'.')+' O acesso ao ERP ainda não foi testado.');
-     }
-     try{await refresh();}catch{setError('Atualize a página para conferir as credenciais salvas.');}
-   }catch{setError('Não foi possível confirmar a gravação. Confira a lista de credenciais antes de tentar novamente.');}
-   finally{setBusy(false);}
+   }finally{if(current.current)setBusy(false);}
  };
  function choose(next:Service){
    if(busy||service===next)return;
@@ -124,7 +108,7 @@ function CredentialManager({editable}:{editable:boolean}){
  }
  function open(id:string|null){
    if(busy)return;
-   clearForm();setSelected(id);setUpdateLegacy(false);setService('OpenAI');setError('');setNotice('');
+   clearForm();setSelected(id);setService('OpenAI');setError('');setNotice('');
  }
  const selectedItem=items.find(row=>row.id===selected);
  const feedback=<>
@@ -138,8 +122,7 @@ function CredentialManager({editable}:{editable:boolean}){
    {selected==='new'&&<>
      <ServicePicker service={service} busy={busy} choose={choose}/>
      {service==='OpenAI'?<OpenAiCredentialForm busy={busy} submit={submitOpenAI}/>:
-       service==='Bem-te-vi'?<ErpCredentialForm rows={items} busy={busy} submit={submitERP}/>:
-       <CustomAuthForm key={service} helpdesk={service==='KSYS'} items={items} open={open} busy={busy} submit={submitCustomAuth}/>}
+       <HttpAuthForm key={service} custom={service==='Personalizada'} items={items} busy={busy} submit={submitHttpAuth}/>}
     {editable&&<details key={"advanced-"+service} className="credential-advanced"><summary>Nova credencial</summary>
         <p>{type==='GENERIC_JSON'?'Para enviar cabeçalhos HTTP no Flow, escolha Personalizada acima. O JSON genérico armazena dados para outros conectores.':'Configuração avançada para outros serviços e APIs.'}</p>
         <form className="credential-form" onSubmit={event=>void create(event)}><label>Nome<input required value={name} onChange={event=>setName(event.target.value)}/></label>
@@ -152,28 +135,28 @@ function CredentialManager({editable}:{editable:boolean}){
    {selectedItem&&(()=>{
       const item=selectedItem;
       const model=item.type==='AI_PROVIDER'&&typeof item.metadata?.openaiModel==='string'?item.metadata.openaiModel:null;
-      const preset=presetFor(item);
       const custom=isCustomAuth(item);
-      const local=['HTTP_HEADER','BEARER','BASIC'].includes(item.type);
+      const local=isHttpKind(item.type);
+      const fixed=local&&(custom||item.metadata?.baseUrl!==undefined||!!legacyAuth(item));
+      const scoped=fixed||!!httpDestination(item);
       return <article>
         {item.status==='REVOKED'?<p>Esta credencial foi revogada. Crie uma nova para voltar a usar o serviço.</p>:model?<div className="vault-connection">
           {!error&&!notice&&<p className={'vault-check'+(item.lastTestedAt?' is-verified':'')}>{item.lastTestedAt?'Acesso ao modelo verificado em '+new Date(item.lastTestedAt).toLocaleString('pt-BR'):'Chave salva. Verifique o acesso ao modelo.'}</p>}
           <p>Modelo de conversa · {model}</p>
           <dl className="vault-fields"><dt>URL da OpenAI</dt><dd>https://api.openai.com/v1</dd>
           <dt>Chave da API</dt><dd aria-label="Chave protegida">••••••••••••••••</dd></dl>
-        </div>:custom?<CustomAuthConnection key={item.id+':'+item.revision} item={item} editable={editable} busy={busy} submit={submitCustomAuth}/>:
-        preset?.service==='KSYS'&&editable&&updateLegacy?<ErpCredentialForm legacy={item} rows={items} busy={busy} submit={submitERP}/>:
-        preset?<><p>{preset.label} · {preset.origin}</p><p>Token salvo. O acesso ao ERP precisa ser verificado em uma consulta autorizada.</p></>:<p>Credencial salva. O valor original fica protegido.</p>}
+        </div>:scoped?<HttpAuthConnection key={item.id+':'+item.revision} item={item} editable={editable} busy={busy} submit={submitHttpAuth}/>:
+        <p>Credencial salva. O valor original fica protegido.</p>}
         {!model&&item.type==='AI_PROVIDER'&&item.status==='ACTIVE'&&<details>
           <summary>Configurações avançadas de IA</summary>
           <AiCredentialPolicyForm key={item.id+':'+item.revision} name={item.name} policy={AiCredentialPolicySchema.safeParse(item.metadata?.aiPolicy).success?AiCredentialPolicySchema.parse(item.metadata?.aiPolicy):{models:[],monthlyCostMicros:1000000}} disabled={!editable||busy} onSave={policy=>void action('/v1/credentials/'+item.id+'/ai-policy',{method:'PUT',body:JSON.stringify({revision:item.revision,...policy})},'Política de IA atualizada. Selecione novamente a credencial e o modelo nos blocos antes de publicar.')}/>
         </details>}
-        {local&&!custom&&!preset&&item.status==='ACTIVE'&&<details><summary>Destinos permitidos</summary><HttpCredentialPolicyForm key={item.id+':'+item.revision} name={item.name} allowedOrigins={Array.isArray(item.metadata?.allowedOrigins)?item.metadata.allowedOrigins.filter((value):value is string=>typeof value==='string'):[]} disabled={!editable||busy} onSave={allowedOrigins=>void action(`/v1/credentials/${item.id}/http-policy`,{method:'PUT',body:JSON.stringify({revision:item.revision,allowedOrigins})},'Destinos atualizados. Selecione novamente esta credencial nos blocos de consulta antes de publicar.')}/></details>}
+        {local&&!fixed&&item.status==='ACTIVE'&&<details><summary>Destinos permitidos</summary><HttpCredentialPolicyForm key={item.id+':'+item.revision} name={item.name} allowedOrigins={Array.isArray(item.metadata?.allowedOrigins)?item.metadata.allowedOrigins.filter((value):value is string=>typeof value==='string'):[]} disabled={!editable||busy} onSave={allowedOrigins=>void action(`/v1/credentials/${item.id}/http-policy`,{method:'PUT',body:JSON.stringify({revision:item.revision,allowedOrigins})},'Destinos atualizados. Selecione novamente esta credencial nos blocos de consulta antes de publicar.')}/></details>}
         {editable&&item.status==='ACTIVE'&&<div className="flows-actions">
           {model?<OpenAiActions key={item.id+':'+item.revision} id={item.id} model={model} revision={item.revision} busy={busy} submit={submitOpenAI}/>:
           custom?<button disabled={busy} onClick={()=>void action('/v1/credentials/'+item.id+'/test',{method:'POST',body:'{}'},'Formato válido. Nenhuma chamada foi enviada ao fornecedor.')}>Verificar formato</button>:
-          preset?.service==='KSYS'?<button disabled={busy} onClick={()=>setUpdateLegacy(!updateLegacy)}>{updateLegacy?'Cancelar':'Trocar token'}</button>:
-          preset?<button disabled={busy} onClick={()=>{open('new');setService(preset.service);}}>Trocar token</button>:<>
+          scoped?<button disabled={busy} onClick={()=>void action('/v1/credentials/'+item.id+'/test',{method:'POST',body:'{}'},
+            'Validação local concluída, sem contato com o fornecedor.')}>Testar</button>:<>
             <button disabled={busy} onClick={()=>void action('/v1/credentials/'+item.id+'/test',{method:'POST',body:'{}'},
               local?'Validação local concluída, sem contato com o fornecedor.':'Teste concluído.')}>Testar</button>
             <button disabled={busy} onClick={()=>{const next=window.prompt('Novo segredo em JSON');if(next)try{void action(`/v1/credentials/${item.id}`,{method:'PUT',body:JSON.stringify({revision:item.revision,secret:JSON.parse(next)})},'Credencial rotacionada.');}catch{setError('JSON inválido.');}}}>Rotacionar</button>

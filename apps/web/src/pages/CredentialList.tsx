@@ -1,13 +1,13 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {customOrigin,isCustomAuth,ksys,presetFor} from './CredentialPresets.js';
+import {isCustomAuth} from './CredentialPresets.js';
 
 export type Credential={id:string;name:string;type:string;status:'ACTIVE'|'REVOKED';revision:number;keyVersion:number;fingerprint:string;metadata?:Record<string,unknown>;lastTestedAt:string|null;updatedAt:string;createdAt?:string};
 
-const services:Record<string,string>={HTTP_HEADER:'Cabeçalho HTTP',BEARER:'Token de API',BASIC:'Usuário e senha',POSTGRES:'PostgreSQL',MYSQL:'MySQL',AI_PROVIDER:'Inteligência artificial',GENERIC_JSON:'Personalizada'};
+const services:Record<string,string>={HTTP_HEADER:'API HTTP · Cabeçalho',BEARER:'API HTTP · Bearer',BASIC:'API HTTP · Basic Auth',POSTGRES:'PostgreSQL',MYSQL:'MySQL',AI_PROVIDER:'Inteligência artificial',GENERIC_JSON:'JSON genérico'};
 const normalize=(value:string)=>value.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{M}/gu,'').replace(/[-\s]+/gu,'');
 const service=(item:Credential)=>isCustomAuth(item)
-  ?customOrigin(item)===ksys?'KSYS · Autenticação JSON':'Autenticação personalizada · JSON'
-  :presetFor(item)?.service??(item.type==='AI_PROVIDER'&&item.metadata?.openaiModel?'OpenAI':services[item.type]??item.type);
+  ?'Autenticação personalizada · JSON'
+  :item.type==='AI_PROVIDER'&&item.metadata?.openaiModel?'OpenAI':services[item.type]??item.type;
 const formatDate=(value:string)=>new Date(value).toLocaleDateString('pt-BR',{day:'2-digit',month:'short',year:'numeric'});
 const verified=(item:Credential)=>item.type==='AI_PROVIDER'&&item.metadata?.openaiModel&&item.lastTestedAt;
 function SymbolIcon({type}:{type:string}){
@@ -52,7 +52,7 @@ export function CredentialList({items,editable,open,busy,loading}:{items:Credent
    </ul>:<div className="vault-empty">
      <span className="vault-icon"><SymbolIcon type={items.length?'search':'key'}/></span>
      <h2>{items.length?'Nenhuma credencial encontrada':'Nenhuma credencial cadastrada'}</h2>
-     {items.length?<button type="button" onClick={()=>{setSearch('');setFilter('all');}}>Limpar filtros</button>:editable&&<p>Comece com OpenAI, Bem-te-vi, KSYS ou outra API. As chaves ficam criptografadas por empresa.</p>}
+     {items.length?<button type="button" onClick={()=>{setSearch('');setFilter('all');}}>Limpar filtros</button>:editable&&<p>Conecte a OpenAI ou uma API ao Flow. As chaves ficam criptografadas por empresa.</p>}
    </div>}
  </>;
 }

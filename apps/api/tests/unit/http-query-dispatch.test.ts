@@ -62,6 +62,27 @@ describe('bounded HTTP query dispatch through the canonical adapter',()=>{
 });
 
 const write={...config,httpConfigVersion:2,method:'POST',retryAttempts:0,headers:{'accept-language':'pt-BR','x-request-id':'{{ref}}'},bodyJson:'{"value":"{{message}}"}',runtimeStateVersion:2,variables:{ref:'abc',message:'a","other":"x'}};
+describe('base path and private credentials',()=>{
+ const bounded={...credential,metadata:{...credential.metadata,baseUrl:config.url}};
+ it.each([{...config,url:config.url+'Other'}, {...config,url:config.url+'/../other'},
+  {url:config.url,credentialId:id,method:'POST'}])('blocks an invalid or unversioned request before dispatch',async data=>{
+  const opts=fixture();opts.resolveCredential.mockResolvedValue(bounded);
+  expect((await createAutomationHttpEffectDispatcher(opts).dispatch(item(data))).kind).toBe('FAILED');
+  expect(opts.request).not.toHaveBeenCalled();
+ });
+ it.each([
+  {type:'BEARER',secret:{token:'secret-value'}},
+  {type:'BASIC',secret:{username:'someone',password:'secret-value'}},
+  {type:'HTTP_HEADER',secret:{name:'token',value:'secret-value'}},
+ ])('prevents a reflected $type secret entering state or audit',async auth=>{
+  const opts=fixture();opts.resolveCredential.mockResolvedValue({...bounded,...auth});
+  opts.request.mockResolvedValue({status:200,headers:{},body:'{"field":"secret-value"}',bytes:24,outcome:'success'});
+  const result=await createAutomationHttpEffectDispatcher(opts).dispatch(item({...write,url:config.url}));
+  expect(result.kind).toBe('UNKNOWN');
+  expect(opts.request).toHaveBeenCalledOnce();
+  expect(JSON.stringify([result,opts.audit.mock.calls])).not.toContain('secret-value');
+ });
+});
 describe('custom JSON auth from the company vault',()=>{
  const origin='https://api.ksys.net.br';
  const pair={authorization:'Bearer synthetic-api-only','authorization-bemtevi':'Bearer synthetic-company-only'};

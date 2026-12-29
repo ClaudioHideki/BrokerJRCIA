@@ -46,7 +46,7 @@ export async function getAiCredentialCatalogPage(client:ApiClient,organizationId
 }
 export async function getHttpCredentialCatalogPage(client:ApiClient,organizationId:string,rootAutomationId:string,cursor?:string,signal?:AbortSignal){
  const query=new URLSearchParams({pageSize:'200'});if(cursor)query.set('cursor',cursor);
- const page=parsed(HttpCredentialCatalogPageSchema,await client.request(`/v1/automations/${encodeURIComponent(rootAutomationId)}/http-credentials?${query}`,{signal:signal??null}),'Catálogo de credenciais inválido retornado pelo serviço.');
+ const page=parsed(HttpCredentialCatalogPageSchema,await client.request(`/v1/automations/${encodeURIComponent(rootAutomationId)}/http-credentials?${query}`,{signal:signal??null,headers:{'X-Flow-Credential-Base':'1'}}),'Catálogo de credenciais inválido retornado pelo serviço.');
  if(page.scope.organizationId!==organizationId||page.scope.rootAutomationId!==rootAutomationId)throw new ApiClientError('O catálogo não corresponde à empresa e ao fluxo em edição.',409);
  return page;
 }

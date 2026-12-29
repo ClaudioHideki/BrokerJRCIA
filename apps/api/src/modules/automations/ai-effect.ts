@@ -1,4 +1,5 @@
 import {AiNodeConfigSchema,aiStructuredResponse,estimateAiCost,validateAiOutput,knowledgeMessages,knowledgeReply,
+ matchesOpenAIModel,openAIChatParameters,
  maximumAiInputTokens,type AiNodeConfig,type AiModelPolicy} from '@jrc/contracts';
 import {AutomationHttpError,validateAutomationTarget,type AutomationHttpRequest,type AutomationHttpResponse} from '../automation-integrations/safe-http.js';
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
@@ -30,16 +31,15 @@ export function createAutomationAiEffectDispatcher(options:AiEffectOptions):Exte
   const messages=knowledge?knowledgeMessages(knowledge,config.content):
     [{role:'system',content:instructions[config.operation]},{role:'user',content:config.content}];
   const openAI=target.origin==='https://api.openai.com';
-  const modelParams=openAI&&config.model==='gpt-6-luna'
-    ?{max_completion_tokens:config.maxOutputTokens,reasoning_effort:'none'}:{max_tokens:config.maxOutputTokens};
+  const modelParams=openAI?openAIChatParameters(config.model,config.maxOutputTokens):{max_tokens:config.maxOutputTokens};
   const schema=aiStructuredResponse(config),body={model:config.model,messages,...modelParams,...(openAI?{store:false}:{}),stream:false,...(schema?{response_format:{type:'json_schema',json_schema:{name:'bounded_'+config.operation,strict:true,schema}}}:{})};
   phase='request';const response=await options.request({method:'POST',url:new URL('/v1/chat/completions',target).href,allowedOrigins:[target.origin],headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),timeoutMs:config.timeoutMs,maxResponseBytes:config.maxResponseBytes,redirectLimit:0,retryAttempts:0});
   phase='response';if(response.outcome!=='success'||response.status<200||response.status>=300||Buffer.byteLength(response.body)>config.maxResponseBytes)throw Error('AUTOMATION_AI_RESPONSE_INVALID');
   const data=JSON.parse(response.body) as {model?:unknown;choices?:Array<{finish_reason?:unknown;message?:{content?:unknown;tool_calls?:unknown;function_call?:unknown;refusal?:unknown}}> ;usage?:{prompt_tokens?:unknown;completion_tokens?:unknown}};
   const choice=data.choices?.[0],message=choice?.message;
-  const snapshot=preparation.directOpenAI&&openAI&&((config.model==='gpt-4.1-mini'&&data.model==='gpt-4.1-mini-2025-04-14')||
-    (config.model==='gpt-4.1'&&data.model==='gpt-4.1-2025-04-14'));
-  if((data.model!==config.model&&!snapshot)||data.choices?.length!==1||!message||(message.tool_calls!==undefined&&message.tool_calls!==null)||message.refusal||choice?.finish_reason==='length'||typeof message.content!=='string')throw Error('AUTOMATION_AI_RESPONSE_INVALID');
+  const approvedModel=preparation.directOpenAI&&openAI
+    ?matchesOpenAIModel(config.model,data.model):data.model===config.model;
+  if(!approvedModel||data.choices?.length!==1||!message||(message.tool_calls!==undefined&&message.tool_calls!==null)||message.refusal||choice?.finish_reason==='length'||typeof message.content!=='string')throw Error('AUTOMATION_AI_RESPONSE_INVALID');
   if(knowledge&&(message.function_call!=null||choice?.finish_reason!=='stop'))throw Error('AUTOMATION_AI_RESPONSE_INVALID');
   const inputTokens=data.usage?.prompt_tokens,outputTokens=data.usage?.completion_tokens;
   if(typeof inputTokens!=='number'||typeof outputTokens!=='number'||!Number.isSafeInteger(inputTokens)||!Number.isSafeInteger(outputTokens)||inputTokens<0||outputTokens<0||inputTokens>maximumAiInputTokens(config)||outputTokens>config.maxOutputTokens)throw Error('AUTOMATION_AI_USAGE_INVALID');

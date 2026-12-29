@@ -1,6 +1,6 @@
 import {setTimeout as wait} from 'node:timers/promises';
 import {z} from 'zod';
-import {AiCredentialPolicySchema,automationEntryConfig,type AutomationInputMedia} from '@jrc/contracts';
+import {AiCredentialPolicySchema,automationEntryConfig,isStoredOpenAIConversationModel,type AutomationInputMedia} from '@jrc/contracts';
 import {validateVoiceNote} from '@jrc/providers';
 import type {OrganizationTransaction,TenantTransaction} from '../../db/tenant-transaction.js';
 import {lockAttendanceChannel,resolveAttendanceScope} from '../attendance/repository.js';
@@ -10,14 +10,14 @@ import type {MediaStore} from '../messaging/media-store.js';
 import type {PrivateMediaReadControl} from '../messaging/durable-private-media.js';
 import {readCanonicalInputMedia} from './media-capture.js';
 import {createPostgresAutomationRepository,type ExecutionRow,type OutboxRow} from './repository.js';
-import {admitJadeAudio,createJadeSpeechAdapter,jadeModels,loadJadeVoiceScope,matchesJadeVoiceScope,transcribeJadeAudio,
+import {admitJadeAudio,createJadeSpeechAdapter,jadeVoiceModels,loadJadeVoiceScope,matchesJadeVoiceScope,transcribeJadeAudio,
   voiceReplyText,type JadeSpeechAdapter,type JadeVoiceScope} from './jade-voice.js';
 
 interface Options {
   transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;
   media:Pick<MediaStore,'read'|'writeUpload'>|undefined;
   environment:NodeJS.ProcessEnv;
-  adapter?:(input:{apiKey:string})=>JadeSpeechAdapter;
+  adapter?:(input:{apiKey:string;managed:boolean})=>JadeSpeechAdapter;
 }
 type Job={executionId:string;conversationId:string;leaseToken:string;outboxId?:string};
 type Incoming=Extract<AutomationInputMedia,{source:'CANONICAL_MESSAGE'}>;
@@ -30,6 +30,22 @@ export interface JadeVoiceRuntime{
   prepareReply(item:OutboxRow):Promise<PreparedReply|undefined>;
 }
 function lost():never{throw Error('JADE_VOICE_AUTHORITY_LOST');}
+
+type ResolvedCredential=Awaited<ReturnType<ReturnType<typeof createCredentialService>['resolve']>>;
+// Select the transport from the tenant vault, never from the graph or incoming message.
+export function authorizeJadeSpeech(grant:ResolvedCredential,credentialRevision:number,kind:keyof JadeSpeechAdapter){
+  const {baseUrl,apiKey}=grant.secret;
+  const policy=AiCredentialPolicySchema.safeParse(grant.metadata.aiPolicy);
+  const managed=Object.hasOwn(grant.metadata,'openaiModel');
+  const selected=grant.metadata.openaiModel;
+  const model=jadeVoiceModels(managed)[kind];
+  if(grant.type!=='AI_PROVIDER'||grant.revision!==credentialRevision||typeof apiKey!=='string'||!/^[!-~]{1,8192}$/u.test(apiKey)||
+    typeof baseUrl!=='string'||!/^https:\/\/api\.openai\.com(?:\/v1)?\/?$/u.test(baseUrl)||
+    !policy.success||!policy.data.models.some(m=>m.name===model)||
+    managed&&(!isStoredOpenAIConversationModel(selected)||!policy.data.models.some(m=>m.name===selected)))
+    throw Error('JADE_VOICE_CREDENTIAL_UNAVAILABLE');
+  return {apiKey,managed,model};
+}
 
 /** Pilot only. The environment grants one exact published version, never a tenant wildcard.
  * No provider holds a SQL transaction. Raw audio stays in the encrypted media store.
@@ -78,14 +94,9 @@ export function createJadeVoiceRuntime(options:Options):JadeVoiceRuntime|undefin
       executionId:job.executionId,conversationId:job.conversationId}))lost();
   }
   async function speech(job:Job,kind:keyof JadeSpeechAdapter,eventId:string,nodeId:string){
-    const model=jadeModels[kind];
     const credentials=createCredentialService({transact,vault:createCredentialVault(options.environment.CREDENTIAL_VAULT_KEYS_JSON??'')});
     const grant=await credentials.resolve(org,credentialId);
-    const policy=AiCredentialPolicySchema.safeParse(grant.metadata.aiPolicy);
-    const {baseUrl,apiKey}=grant.secret;
-    if(grant.type!=='AI_PROVIDER'||grant.revision!==credentialRevision||typeof apiKey!=='string'||!apiKey.trim()||
-      typeof baseUrl!=='string'||new URL(baseUrl).origin!=='https://api.openai.com'||
-      !policy.success||!policy.data.models.some(m=>m.name===model))throw Error('JADE_VOICE_CREDENTIAL_UNAVAILABLE');
+    const {apiKey,managed,model}=authorizeJadeSpeech(grant,credentialRevision,kind);
     // Reserve before calling. A crash or timeout still consumes this one allowance.
     // Audio billing uses an explicit count of short, bounded calls, not chat token estimates.
     await transact(org,async tx=>{
@@ -102,7 +113,7 @@ export function createJadeVoiceRuntime(options:Options):JadeVoiceRuntime|undefin
         [org,job.executionId,nodeId,credentialId,JSON.stringify({eventId,model,kind}),eventId,scope!.maxMonthlyCalls]);
       if(!taken.rowCount)throw Error('JADE_VOICE_BUDGET_OR_DUPLICATE');
     });
-    return (options.adapter??createJadeSpeechAdapter)({apiKey});
+    return (options.adapter??createJadeSpeechAdapter)({apiKey,managed});
   }
   return {
     scope,

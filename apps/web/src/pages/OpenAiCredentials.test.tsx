@@ -69,7 +69,26 @@ it('discards unsaved keys when closing the dialog and never posts them',async()=
   expect(client.request.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
 });
 
-it.each(['gpt-6-luna','gpt-4.1-mini','gpt-4.1'])('creates a simple credential for %s using the current endpoint',async choice=>{
+it('lists only active conversation models with the four current recommendations first',async()=>{
+  setup();
+  await startCreation();
+  const select=screen.getByRole('combobox',{name:'Modelo de conversa'}) as HTMLSelectElement;
+  const groups=within(select).getAllByRole('group');
+  expect(groups).toHaveLength(2);
+  expect(within(groups[0]!).getAllByRole('option').map(option=>option.textContent).sort()).toEqual([
+    'gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra',
+  ]);
+  const names=[...select.options].map(option=>option.value);
+  expect(new Set(names).size).toBe(names.length);
+  expect(names).toEqual(expect.arrayContaining(['gpt-5.4-mini','gpt-5.6-luna','gpt-6.1-sol','gpt-6.2-astra']));
+  expect(names.filter(name=>/^gpt-4|^gpt-5\.1$|^gpt-5\.4-nano$/u.test(name))).toEqual([]);
+  for(const name of names){
+    enter('Modelo de conversa',name);
+    expect(screen.queryByText(/desativação|14\/01\/2027/)).toBeNull();
+  }
+});
+
+it.each(['gpt-6-luna','gpt-6.3-astra','gpt-5.4-mini'])('creates a simple credential for %s using the current endpoint',async choice=>{
   setup([],{...row,metadata:{openaiModel:choice}});
   await startCreation();
   expect(screen.getByLabelText('URL da OpenAI')).toHaveValue(baseUrl+'/v1');
@@ -89,6 +108,41 @@ it.each(['gpt-6-luna','gpt-4.1-mini','gpt-4.1'])('creates a simple credential fo
     secret:{baseUrl,apiKey:'synthetic-key'},metadata:{openaiModel:choice}});
   expect(screen.getByLabelText(keyLabel)).toHaveValue('');
   expect(document.body.textContent).not.toContain('synthetic-key');
+});
+
+it('rejects an injected retired model instead of submitting a new credential',async()=>{
+  setup();
+  await startCreation();
+  const select=screen.getByLabelText('Modelo de conversa') as HTMLSelectElement;
+  select.add(new Option('gpt-4.1','gpt-4.1'));
+  enter('Modelo de conversa','gpt-4.1');
+  enter(keyLabel,'synthetic-key');
+  fireEvent.click(button('Salvar OpenAI'));
+  expect(screen.getByRole('alert')).toHaveTextContent(/modelo ativo/i);
+  expect(client.request).toHaveBeenCalledTimes(1);
+});
+
+it.each(['gpt-4.1-mini','gpt-4.1'])('keeps a saved %s accessible for migration and rotation',async legacy=>{
+  const old={...row,name:'OpenAI · '+legacy,metadata:{openaiModel:legacy}};
+  setup([old],old);
+  const dialog=await openCredential(old.name);
+  expect(dialog.getByText(/14\/01\/2027/)).toHaveTextContent(/nova credencial/i);
+  expect(button('Verificar acesso')).toBeEnabled();
+  fireEvent.click(button('Trocar chave'));
+  enter('Nova chave da OpenAI','rotated');
+  fireEvent.click(button('Salvar nova chave'));
+  await screen.findByText(/Chave da OpenAI atualizada/);
+  expect(client.request).toHaveBeenCalledWith(provider+'/synthetic',{method:'PUT',body:JSON.stringify({
+    revision:4,secret:{baseUrl,apiKey:'rotated'}})});
+});
+
+it('explains provider deprecation without echoing the provider response or confirming access',async()=>{
+  setup([row],new ApiClientError('private-provider-error',422,undefined,'CREDENTIAL_OPENAI_DEPRECATED'));
+  await openCredential(row.name);
+  fireEvent.click(button('Verificar acesso'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/desativação.*modelo ativo/i);
+  expect(document.body.textContent).not.toContain('private-provider-error');
+  expect(screen.queryByText(/Chave aceita/)).toBeNull();
 });
 
 it('rejects third party hosts and never posts an invalid secret',async()=>{
@@ -176,28 +230,30 @@ it('describes local HTTP validation without claiming live ERP connectivity',asyn
   await waitFor(()=>expect(screen.getByText(/Validação local/)).toHaveTextContent(/sem contato com o fornecedor/));
 });
 
-it('offers a single preconfigured secret field for Bem-te-vi',async()=>{
- const name='Jade Bem-te-vi',type='HTTP_HEADER',origin='https://api-bemtevi.ksys.net.br',label='Token do Bem-te-vi';
- setup([],{...row,name,type,metadata:{allowedOrigins:[origin]}});
- await startCreation();
- fireEvent.click(button('Bem-te-vi'));
- expect(screen.queryByLabelText('URL da OpenAI')).toBeNull();
- expect(screen.getByLabelText(label)).toHaveAttribute('type','password');
- enter(label,'example-value');
- fireEvent.click(button('Salvar Bem-te-vi'));
- await waitFor(()=>expect(client.request).toHaveBeenCalledTimes(3));
- expect(JSON.parse(client.request.mock.calls[1]![1].body)).toEqual({name,type,metadata:{allowedOrigins:[origin]},secret:{name:'token',value:'example-value'}});
- expect(screen.getByLabelText(label)).toHaveValue('');
+it('offers the same three generic service options regardless of the organization',async()=>{
+ const view=setup();
+ for(const id of ['first','second']){
+   org.id=id;
+   view.rerender(<CredentialsPage/>);
+   await screen.findByText('Nenhuma credencial cadastrada');
+   expect(document.body.textContent).not.toMatch(/KSYS|Bem-te-vi/i);
+   const dialog=await startCreation();
+   const services=dialog.getByRole('group',{name:'Escolha o serviço'});
+   expect(within(services).getAllByRole('button').map(button=>button.textContent)).toEqual(['OpenAI','API HTTP','Personalizada']);
+   closeDialog();
+ }
 });
 it('clears unsaved values when switching between services and leaves advanced settings closed',async()=>{
  setup([]);
  await startCreation();
  enter(keyLabel,'discard-this-value');
- fireEvent.click(button('KSYS'));
+ fireEvent.click(button('API HTTP'));
+ enter('Autenticação','BEARER');
  enter('Token da API','private-value');
  fireEvent.click(button('OpenAI'));
  expect(screen.getByLabelText(keyLabel)).toHaveValue('');
- fireEvent.click(button('KSYS'));
+ fireEvent.click(button('API HTTP'));
+ enter('Autenticação','BEARER');
  expect(screen.getByLabelText('Token da API')).toHaveValue('');
  expect(screen.getByText('Nova credencial').closest('details')?.open).toBe(false);
  expect(client.request.mock.calls.some(([,config])=>config?.method==='POST')).toBe(false);
@@ -221,16 +277,19 @@ it('creates a new revision name after revocation and refuses accidental duplicat
   expect(client.request.mock.calls.filter(([,config])=>config?.method==='POST')).toHaveLength(1);
 });
 it.each([
-  ['Jade KSYS API','Token da API','Atualizar token da API'],
-  ['Jade KSYS Empresa','Token Bemtevi da empresa','Atualizar token da empresa']
-] as const)('renews only the active legacy %s token on its original scoped host',async(name,label,action)=>{
-  const old={...row,type:'BEARER',name,metadata:{allowedOrigins:['https://api.ksys.net.br']}};
+  ['Jade KSYS API','BEARER','https://api.ksys.net.br',{token:'synthetic'}],
+  ['Jade KSYS Empresa','BEARER','https://api.ksys.net.br',{token:'synthetic'}],
+  ['Jade Bem-te-vi','HTTP_HEADER','https://api-bemtevi.ksys.net.br',{name:'token',value:'synthetic'}]
+] as const)('renews only the active legacy %s token on its original scoped host',async(name,type,origin,secret)=>{
+  const old={...row,type,name,metadata:{allowedOrigins:[origin]}};
   const current={...old,name:old.name+' (2)',id:'current'};
-  setup([{...old,status:'REVOKED'},current],current);
+  setup([{...old,status:'REVOKED'},current],{...current,revision:5});
   await openCredential(current.name);
-  fireEvent.click(button('Trocar token'));
-  enter(label,'Bearer synthetic');
-  fireEvent.click(button(action));
-  await screen.findByText(/Token atualizado/);
-  expect(client.request.mock.calls[1]).toEqual([provider+'/current',{method:'PUT',body:JSON.stringify({revision:4,secret:{token:'synthetic'}})}]);
+  expect(screen.queryByText('Destinos permitidos')).toBeNull();
+  fireEvent.click(button('Atualizar credencial'));
+  expect(screen.queryByLabelText('URL base')).toBeNull();
+  enter('Token da API',type==='BEARER'?'Bearer synthetic':'synthetic');
+  fireEvent.click(button('Salvar alterações'));
+  await screen.findByText(/Credencial atualizada/);
+  expect(client.request.mock.calls[1]).toEqual([provider+'/current',{method:'PUT',body:JSON.stringify({revision:4,secret})}]);
 });

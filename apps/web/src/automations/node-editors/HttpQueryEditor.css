@@ -1,0 +1,62 @@
+.jrc-api-v2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #163754;
+}
+.jrc-api-v2 > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 14px 0;
+  border-bottom: 1px solid #dce6f0;
+}
+.jrc-api-v2 > section h5 { margin: 0; font-size: 14px; }
+.jrc-api-v2 :is(small, p) { margin: 0; font-size: 12px; font-weight: 400; line-height: 1.5; color: #455e78; }
+.jrc-api-v2 :is(label, select, input, textarea) { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.flows-inspector .jrc-api-v2 label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 0; }
+.flows-inspector .jrc-api-v2 :is(select, input, textarea) { width: 100%; font-weight: 400; }
+.jrc-api-v2 .api-pair,
+.jrc-api-v2 .api-destination { display: grid; align-items: end; gap: 7px; grid-template-columns: minmax(0, 1fr); }
+.jrc-api-v2 .api-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 32px; }
+.jrc-api-v2 .api-destination select { font-weight: 650; color: #15589b; }
+.jrc-api-v2 .api-links { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.flows-inspector .jrc-api-v2 button {
+  justify-self: start;
+  max-width: 100%;
+  border: 1px solid #b9cde4;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #fff;
+  color: #0c539e;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: normal;
+}
+.flows-inspector .jrc-api-v2 .api-links button { border: 0; background: none; min-height: 24px; padding: 0; }
+.flows-inspector .jrc-api-v2 .api-pair button { font-size: 17px; width: 32px; min-height: 36px; padding: 0; }
+.flows-inspector .jrc-api-v2 button:disabled { cursor: default; opacity: .6; }
+.flows-inspector .jrc-api-v2 button:hover:enabled { background: #eef6ff; }
+.jrc-api-v2 summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #134f94; }
+.jrc-api-v2 > details { padding: 12px 0; }
+.jrc-api-v2 details[open] > :not(summary) { margin-top: 9px; }
+.jrc-api-v2 details > small { display: block; }
+.jrc-api-v2 pre[aria-label] {
+  margin: 0;
+  color: #164574;
+  background: #f4f8fe;
+  padding: 9px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.jrc-api-v2 p[role="alert"] { color: #90371e; background: #fff5eb; border-radius: 6px; padding: 8px; }
+@container (min-width: 360px) {
+  .jrc-api-v2 .api-destination { grid-template-columns: 108px minmax(0, 1fr); }
+}

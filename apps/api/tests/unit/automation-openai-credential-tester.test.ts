@@ -6,7 +6,7 @@ vi.mock('../../src/modules/automation-integrations/safe-http.js',()=>({createAut
 
 describe('OpenAI model access check',()=>{
  const secret={baseUrl:'https://api.openai.com/v1/',apiKey:'canary-test-only'};
- const metadata={openaiModel:'gpt-4.1-mini'};
+ const metadata={openaiModel:'gpt-6.2-sol'};
  const check=()=>createCredentialTester().test('AI_PROVIDER',secret,metadata);
  beforeEach(()=>request.mockReset());
  it('makes one read-only request for the exact model without generation or redirects',async()=>{
@@ -14,9 +14,18 @@ describe('OpenAI model access check',()=>{
   await expect(check()).resolves.toBeUndefined();
   expect(request).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledWith({
-   method:'GET',url:'https://api.openai.com/v1/models/gpt-4.1-mini',allowedOrigins:['https://api.openai.com'],
+   method:'GET',url:'https://api.openai.com/v1/models/gpt-6.2-sol',allowedOrigins:['https://api.openai.com'],
    headers:{authorization:'Bearer canary-test-only'},timeoutMs:5000,maxResponseBytes:256*1024,redirectLimit:0,retryAttempts:0,
   });
+ });
+ it('checks shutdown_date and falls back to the reviewed catalog when absent',async()=>{
+  const result=(model:string,fields:Record<string,unknown>)=>request.mockResolvedValueOnce({outcome:'success',status:200,body:JSON.stringify({id:model,object:'model',...fields})});
+  result(metadata.openaiModel,{shutdown_date:null});
+  await expect(check()).resolves.toBeUndefined();
+  result(metadata.openaiModel,{shutdown_date:'2027-04-11'});
+  await expect(check()).rejects.toThrow('CREDENTIAL_OPENAI_DEPRECATED');
+  result('gpt-4.1-mini',{});
+  await expect(createCredentialTester().test('AI_PROVIDER',secret,{openaiModel:'gpt-4.1-mini'})).rejects.toThrow('CREDENTIAL_OPENAI_DEPRECATED');
  });
  it('fails closed without exposing response bodies, transport errors or rejected keys',async()=>{
   for(const body of ['canary','{}','null','{"id":"other"}','{"id":"gpt-4.1-mini","error":"canary"}']){

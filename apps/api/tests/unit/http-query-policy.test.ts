@@ -33,6 +33,16 @@ describe('HTTP publication credential policy',()=>{
   const historical={...published,graph:{...published.graph,nodes:published.graph.nodes.map(n=>({...n,data:{method:'POST',url:config.url}}))}};
   await assertHttpQueryPolicies(tx([]),org,{root:historical,resolve:async()=>historical});
  });
+ it('only exposes an approved base path to compatible editors and enforces it when publishing',async()=>{
+  const bound={...row,baseUrl:'https://api.example.test/lookup'};
+  await assertHttpQueryPolicies(tx([bound]),org,snapshot);
+  await expect(assertHttpQueryPolicies(tx([{...bound,baseUrl:'https://api.example.test/admin'}]),org,snapshot)).rejects.toThrow('AUTOMATION_HTTP_ORIGIN_NOT_ALLOWED');
+  const current=await readHttpCredentialCatalog(tx([bound]),org,root,{includeBaseUrl:true});
+  expect(current.data[0]?.baseUrl).toBe(bound.baseUrl);
+  expect((await readHttpCredentialCatalog(tx([bound]),org,root)).data[0]).not.toHaveProperty('baseUrl');
+  const invalid=await readHttpCredentialCatalog(tx([{...bound,baseUrl:bound.baseUrl+'?key=canary'}]),org,root,{includeBaseUrl:true});
+  expect(JSON.stringify(invalid)).not.toContain('canary');
+ });
  it('pages a metadata-only catalog without truncating or exposing unrelated metadata',async()=>{
   const db=tx([{...row,extra:'secret',allowedOrigins:row.allowedOrigins},{...row,id:root}]);
   const page=await readHttpCredentialCatalog(db,org,root,{pageSize:1});expect(page.data).toEqual([{id,name:'ERP',type:'BEARER',revision:3,allowedOrigins:row.allowedOrigins}]);expect(page.nextCursor).toBeTruthy();expect(JSON.stringify(page)).not.toContain('secret');

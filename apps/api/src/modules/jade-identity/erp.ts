@@ -1,4 +1,4 @@
-import {HttpCredentialPolicySchema,parseCustomAuthHeaders} from '@jrc/contracts';
+import {HttpCredentialPolicySchema,parseCustomAuthHeaders,matchesHttpCredentialBaseUrl} from '@jrc/contracts';
 import {z} from 'zod';
 import {createAutomationSafeHttp,validateAutomationTarget} from '../automation-integrations/safe-http.js';
 import type {AutomationHttpEffectOptions} from '../automations/http-effect.js';
@@ -40,11 +40,11 @@ const ksysOriginPolicy=z.tuple([z.literal(ksysOrigin)]);
 const ksysBearer=z.strictObject({
   type:z.literal('BEARER'),revision:z.int().positive(),
   secret:z.strictObject({token:z.string().max(4096).regex(/^[A-Za-z0-9._~+/-]+=*$/)}),
-  metadata:z.object({allowedOrigins:ksysOriginPolicy}),
+  metadata:z.object({allowedOrigins:ksysOriginPolicy,baseUrl:z.string().optional()}),
 });
 const ksysCustomAuth=z.strictObject({
   type:z.literal('HTTP_HEADER'),revision:z.int().positive(),secret:z.unknown(),
-  metadata:z.object({allowedOrigins:ksysOriginPolicy,customAuth:z.literal(true)}),
+  metadata:z.object({allowedOrigins:ksysOriginPolicy,customAuth:z.literal(true),baseUrl:z.string().optional()}),
 });
 
 // Fixed server-side policy. Never accept a second header name or origin from the Flow.
@@ -60,7 +60,8 @@ function ksysHeaders<Input,Result>(org:string,profile:JadeErpProfile<Input,Resul
     return async()=>{
       try{
         const credential=ksysCustomAuth.parse(await options.resolveCredential(org,credentialId));
-        if(credential.revision!==credentialRevision)return null;
+        if(credential.revision!==credentialRevision||(credential.metadata.baseUrl!==undefined&&
+          !matchesHttpCredentialBaseUrl(credential.metadata.baseUrl,profile.url)))return null;
         return parseCustomAuthHeaders(credential.secret,credential.metadata.allowedOrigins);
       }catch{return null;}
     };
@@ -72,7 +73,8 @@ function ksysHeaders<Input,Result>(org:string,profile:JadeErpProfile<Input,Resul
       const [api,selector]=await Promise.all([credentialId,selectorId].map(async id=>
         ksysBearer.parse(await options.resolveCredential(org,id))));
       if(!api||!selector||api.revision!==credentialRevision||selector.revision!==selectorRevision||
-        api.secret.token===selector.secret.token)return null;
+        api.secret.token===selector.secret.token||[api,selector].some(row=>row.metadata.baseUrl!==undefined&&
+          !matchesHttpCredentialBaseUrl(row.metadata.baseUrl,profile.url)))return null;
       return {authorization:'Bearer '+api.secret.token,'authorization-bemtevi':'Bearer '+selector.secret.token};
     }catch{return null;}
   };
@@ -95,7 +97,9 @@ export function createJadeErpHttp(options:JadeErpHttpOptions){
       const credential=await options.resolveCredential(org,profile.credentialId);
       if(credential.revision!==profile.credentialRevision)return null;
       allowedOrigins=HttpCredentialPolicySchema.parse({allowedOrigins:credential.metadata?.allowedOrigins}).allowedOrigins;
-      if(!allowedOrigins.includes(destination.origin))return null;
+      const base=credential.metadata?.baseUrl;
+      if(!allowedOrigins.includes(destination.origin)||(base!==undefined&&
+          (typeof base!=='string'||!matchesHttpCredentialBaseUrl(base,profile.url))))return null;
       const {secret}=credential;
       if(credential.type==='BEARER'&&text(secret.token))headers.authorization='Bearer '+secret.token;
       else if(credential.type==='BASIC'&&text(secret.username)&&text(secret.password)){

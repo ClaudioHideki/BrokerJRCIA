@@ -68,6 +68,56 @@ const readSubflowCursor=(value:string)=>{
 };
 
 import {previewGroupedDraft,type GroupedInput} from './grouped-flow.js';
+
+// Write boundary only. Published versions and old drafts use the shared graph reader.
+function httpAuthName(name:string){
+  const key=name.trim().replace(/[-_\s]/gu,'');
+  return /(?:^|\.|\[)(?:authorization(?:bemtevi)?|proxyauthorization|x?(?:apikey|authtoken|accesstoken)|refreshtoken|token|password|senha|clientsecret|secret|privatekey|connectionstring|cookie|setcookie)\]?$/iu.test(key);
+}
+function httpAuthLiteral(value:unknown){
+  if(typeof value!=='string')return false;
+  const text=value.trim();
+  if(/^Bearer\s+[a-z0-9._~+/-]+=*$/iu.test(text))return true;
+  const basic=/^Basic\s+([a-z0-9+/]+={0,2})$/iu.exec(text);
+  return !!basic&&Buffer.from(basic[1]!,'base64').includes(58); // username:password
+}
+function httpAuthUrl(value:unknown){
+  if(typeof value!=='string')return false;
+  // A partially typed endpoint is valid draft input. Inspect parameters even before the host is complete.
+  if(/^(?:[a-z]+:)?\/\/[^/?#@]+@/iu.test(value.trim()))return true;
+  const start=value.search(/[?#]/u);
+  if(start<0)return false;
+  const params=new URLSearchParams(value.slice(start+1).replace(/[?#]/gu,'&'));
+  for(const [key,item] of params)if(httpAuthName(key)||httpAuthLiteral(item))return true;
+  return false;
+}
+function httpAuthBody(value:unknown){
+  if(typeof value!=='string')return false;
+  // Inspect JSON string tokens, including duplicate keys and unfinished objects. Do not require a valid body yet.
+  for(const match of value.matchAll(/"((?:[^"\\]|\\[\s\S])*)(?:"(\s*:)?|\\?$)/gu)){
+    let text=match[1]!;
+    if(text.includes('\\')){
+      try{text=JSON.parse('"'+text+'"') as string;}catch{continue;}
+    }
+    if(match[2]?httpAuthName(text):httpAuthLiteral(text))return true;
+  }
+  return false;
+}
+function parseAutomationDraft(input:AutomationGraphV1){
+  const graph=AutomationGraphV1Schema.parse(input);
+  for(const {id,type,data} of graph.nodes){
+    if(type!=='http'||(data.httpConfigVersion!==1&&data.httpConfigVersion!==2))continue;
+    for(const field of ['url','queryParameters','headers','bodyJson'] as const){
+      const value=data[field];
+      const unsafe=field==='url'?httpAuthUrl(value):field==='bodyJson'?httpAuthBody(value):
+        value&&typeof value==='object'&&Object.entries(value).some(([name,item])=>httpAuthName(name)||httpAuthLiteral(item));
+      if(unsafe)throw new AutomationError('AUTOMATION_INVALID',422,[{nodeId:id,field:'data.'+field,
+        code:'HTTP_INLINE_CREDENTIAL',message:'Remova os dados de acesso do bloco HTTP e configure a autenticação em Credenciais.'}]);
+    }
+  }
+  return graph;
+}
+
 export function createAutomationService(options:AutomationServiceOptions){
   const repository=options.repository??createPostgresAutomationRepository(),messaging=options.messaging??createPostgresMessagingRepository(),enabled=options.enabled??true;
   const boxRouting=options.boxRouting?createBoxRoutingService({...options.boxRouting._options,transact:options.transact}):undefined;
@@ -123,7 +173,7 @@ export function createAutomationService(options:AutomationServiceOptions){
     if(rows.rows.length!==ids.size)throw new AutomationError('AUTOMATION_META_CONNECTION_UNAVAILABLE',422);
   }
   async function createDraft(tx:TenantTransaction,org:string,input:DraftInput,idempotencyKey?:string){
-      const graph=AutomationGraphV1Schema.parse(input.graph),name=input.name.trim();await checkOfficialConnections(tx,org,graph);if(!name)throw new AutomationError('AUTOMATION_NAME_INVALID',400);
+      const graph=parseAutomationDraft(input.graph),name=input.name.trim();await checkOfficialConnections(tx,org,graph);if(!name)throw new AutomationError('AUTOMATION_NAME_INVALID',400);
       const description=descriptionSchema.parse(input.description);
       const claim=idempotencyKey?await claimIdempotency(tx,{organizationId:org,route:'POST /v1/automations',key:idempotencyKey,
         requestHash:hashIdempotencyRequest({name,graph,...(input.ligo?{ligo:input.ligo}:{}),...(description?{description}:{})}),expiresAt:new Date(Date.now()+7*24*60*60*1000)}):null;
@@ -171,7 +221,7 @@ export function createAutomationService(options:AutomationServiceOptions){
     revokeMedia:(org:string,id:string,channel:string,assetId:string,revision:number)=>resources.revokeMedia(org,id,channel,assetId,revision),
     status:async(org:string,role='OWNER',authorPermission?:'EDIT'|'PUBLISH'|'READ')=>{const access=await options.transact(org,tx=>readAutomationAccess(tx,org));let ready=true;if(enabled&&options.runtimeReady)try{ready=await options.runtimeReady(org);}catch{ready=false;}return automationAvailability(access,enabled,role,ready,authorPermission);},
     aiCredentialCatalog:(org:string,id:string,input:{pageSize?:number;cursor?:string}={})=>options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const root=await getDefinition(tx,org,id);if(root.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);return readAiCredentialCatalog(tx,org,id,input);}),
-    httpCredentialCatalog:(org:string,id:string,input:{pageSize?:number;cursor?:string}={})=>options.transact(org,async tx=>{
+    httpCredentialCatalog:(org:string,id:string,input:{pageSize?:number;cursor?:string;includeBaseUrl?:boolean}={})=>options.transact(org,async tx=>{
       await requireAutomationDraftAccess(tx,org);const root=await getDefinition(tx,org,id);if(root.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);return readHttpCredentialCatalog(tx,org,id,input);
     }),
     subflowCatalog:async(org:string,id:string,input:{pageSize?:number;cursor?:string}={})=>{
@@ -222,7 +272,7 @@ export function createAutomationService(options:AutomationServiceOptions){
         order by created_at desc,id limit 200`,[org])).rows};
     }),
     save:(org:string,id:string,input:{description?:string|undefined;name:string;graph:AutomationGraphV1;revision:number})=>{return options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);
-      const graph=AutomationGraphV1Schema.parse(input.graph);await checkOfficialConnections(tx,org,graph);
+      const graph=parseAutomationDraft(input.graph);await checkOfficialConnections(tx,org,graph);
       const updated=await repository.updateDefinition(tx,{org,id,description:descriptionSchema.parse(input.description),name:input.name.trim(),graph,revision:input.revision});if(!updated)throw new AutomationError('AUTOMATION_CHANGED',409);return definition(updated);});},
     validate:(org:string,id:string)=>options.transact(org,async tx=>{const row=await getDefinition(tx,org,id);const diagnostics=validateAutomationGraph(row.draftGraph);if(!diagnostics.length)await validateDependencies(tx,org,id,row.draftGraph);return {valid:diagnostics.length===0,diagnostics,errors:nodeDiagnosticsToStrings(diagnostics)};}),
     previewGrouped:async(org:string,id:string,input:GroupedInput)=>{

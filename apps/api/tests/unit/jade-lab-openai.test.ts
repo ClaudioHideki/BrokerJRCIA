@@ -49,6 +49,19 @@ function fixture(replace?:(r:SafeConnectionInput)=>Response|Promise<Response>|un
 }
 
 describe('Jade | laboratório conversacional isolado',()=>{
+  it.each([['gpt-6.3-astra','low'],['gpt-6.2-sol','low'],['gpt-6.1-terra','none'],['gpt-5.4-mini','none']])('usa parâmetros de conversa de %s',async(model,effort)=>{
+    const http=fixture(()=>completion(reply,model));
+    await runJadeLabTurn({...input,credential:selected(model,[model])},http);
+    const sent=asJson(http.connect.mock.calls[0]![0]);
+    expect(sent).toMatchObject({model,reasoning_effort:effort,max_completion_tokens:400,store:false});
+    expect(sent.max_tokens).toBeUndefined();
+  });
+  it('permite o modelo aprovado nos dois blocos de uma credencial avançada',async()=>{
+    const http=fixture(()=>completion(reply,'gpt-6-luna'));
+    await runJadeLabTurn({...input,credential:credential(['gpt-6-luna']),manualModel:'gpt-6-luna'},http);
+    expect(asJson(http.connect.mock.calls[0]![0]).model).toBe('gpt-6-luna');
+    await expect(runJadeLabTurn({...input,manualModel:'gpt-6-luna'},http)).rejects.toThrow('JADE_LAB_CREDENTIAL_UNAVAILABLE');
+  });
   it.each(['gpt-6-luna','gpt-4.1','gpt-4.1-mini'])('respeita %s selecionado no cofre e seu snapshot',async model=>{
     const http=fixture(()=>completion(reply,model+'-2026-12-01'));
     expect(await runJadeLabTurn({...input,credential:selected(model,[model])},http)).toEqual({transcript:message,reply});

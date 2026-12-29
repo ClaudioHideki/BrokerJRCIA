@@ -139,6 +139,7 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
   }));
   api.get('/v1/automations/:id/http-credentials',{preHandler:read,schema:{params,querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()})}},request=>options.service.httpCredentialCatalog(org(request),request.params.id,{
+    ...(request.headers['x-flow-credential-base']==='1'?{includeBaseUrl:true}:{}),
     ...(request.query.pageSize===undefined?{}:{pageSize:request.query.pageSize}),...(request.query.cursor===undefined?{}:{cursor:request.query.cursor}),
   }));
   api.get('/v1/automations/:id/subflow-catalog',{preHandler:read,schema:{params,querystring:z.strictObject({pageSize:z.coerce.number().int().min(1).max(200).optional(),cursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).optional()})}},request=>options.service.subflowCatalog(org(request),request.params.id,{

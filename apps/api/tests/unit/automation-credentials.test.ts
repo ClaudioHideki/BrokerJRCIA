@@ -1,7 +1,8 @@
 import { describe,expect,it,vi } from 'vitest';
 import {createCredentialTester} from '../../src/modules/automation-integrations/credential-tester.js';
 import type { TenantTransaction } from '../../src/db/tenant-transaction.js';
-import { createCredentialService,createCredentialVault,createPostgresCredentialRepository,type CredentialRepository,type CredentialRow } from '../../src/modules/automation-integrations/credentials.js';
+import { CredentialError,createCredentialService,createCredentialVault,createPostgresCredentialRepository,type CredentialRepository,type CredentialRow } from '../../src/modules/automation-integrations/credentials.js';
+import {assertAiCredentialPolicy} from '../../src/modules/automations/ai-policy.js';
 
 const org='92776cb0-bcba-45c0-98a3-2937fefdfdaf',key=Buffer.alloc(32,7).toString('base64');
 function fixture(testBudget?:Parameters<typeof createCredentialService>[0]['testBudget']){const rows=new Map<string,CredentialRow>();const repository:CredentialRepository={
@@ -66,14 +67,58 @@ describe('encrypted HTTP custom authentication',()=>{
  });
 });
 
+describe('tenant HTTP connections with a fixed API base',()=>{
+ const origin='https://erp.example.org',baseUrl=origin+'/api/v3';
+ const metadata={allowedOrigins:[origin],baseUrl};
+ it.each([
+  {type:'BEARER',secret:{token:'canary-bearer'}},
+  {type:'HTTP_HEADER',secret:{name:'X-API-Key',value:'canary-key'}},
+  {type:'BASIC',secret:{username:'user',password:'canary-password'}},
+  {type:'HTTP_HEADER',secret:{headers:{'x-api-key':'canary-header'}},customAuth:true},
+ ] as const)('keeps secrets private on create, list and rotate for $type',async input=>{
+  const h=fixture();
+  const props='customAuth' in input?{...metadata,customAuth:true}:metadata;
+  const saved=await h.service.create(org,{name:'ERP',type:input.type,secret:input.secret,metadata:props});
+  expect(saved.metadata).toEqual(props);
+  expect(JSON.stringify(await h.service.list(org))).not.toContain('canary');
+  expect((await h.service.resolve(org,saved.id)).secret).toEqual(input.secret);
+  await expect(h.service.rotate(org,saved.id,{revision:1,secret:{unrelated:'canary'}})).rejects.toThrow();
+  await expect(h.service.updateHttpPolicy(org,saved.id,{revision:1,allowedOrigins:['https://other.test']})).rejects.toThrow();
+  await expect(h.service.rotate(org,saved.id,{revision:1,secret:input.secret})).resolves.toMatchObject({revision:2,metadata:props});
+ });
+ it('rejects ambiguous metadata, unsafe headers and out-of-scope bases',async()=>{
+  const h=fixture();
+  for(const invalid of [{...metadata,other:'hidden'},{...metadata,baseUrl:origin+'/a/../b'},
+     {...metadata,baseUrl:'https://other.test'},{...metadata,allowedOrigins:[origin,'https://other.test']}]){
+   await expect(h.service.create(org,{name:'ERP',type:'BEARER',metadata:invalid,secret:{token:'safe'}})).rejects.toThrow();
+  }
+  for(const name of ['Cookie','Host','Authorization-Bemtevi','Proxy-Authorization','Set-Cookie']){
+   await expect(h.service.create(org,{name:'ERP',type:'HTTP_HEADER',metadata,secret:{name,value:'canary'}})).rejects.toThrow();
+  }
+  expect(h.rows.size).toBe(0);
+ });
+});
+
 describe('managed OpenAI credentials',()=>{
  const secret={baseUrl:'https://api.openai.com',apiKey:'canary-test-only'};
- const profile={name:'OpenAI',type:'AI_PROVIDER' as const,secret,metadata:{openaiModel:'gpt-4.1-mini'}};
+ const profile={name:'OpenAI',type:'AI_PROVIDER' as const,secret,metadata:{openaiModel:'gpt-6-luna'}};
  const manual={models:[{name:'other',inputMicrosPerMillion:1,outputMicrosPerMillion:1}],monthlyCostMicros:10};
  it.each([
   ['gpt-6-luna',100000,500000],
-  ['gpt-4.1-mini',400000,1600000],
-  ['gpt-4.1',2000000,8000000],
+  ['gpt-6.1-terra',1000000,5000000],
+  ['gpt-6.2-sol',2000000,10000000],
+  ['gpt-6.3-astra',8000000,40000000],
+  ['gpt-6.2-astra',8000000,40000000],
+  ['gpt-6.1-sol',2000000,10000000],
+  ['gpt-6-astra',10000000,50000000],
+  ['gpt-6-sol',2000000,10000000],
+  ['gpt-5.6-luna',200000,1200000],
+  ['gpt-5.6-terra',2000000,12000000],
+  ['gpt-5.6-sol',5000000,30000000],
+  ['gpt-5.5',5000000,30000000],
+  ['gpt-5.4',2500000,15000000],
+  ['gpt-5.4-mini',750000,4500000],
+  ['gpt-5.2',1750000,14000000],
  ] as const)('generates only the selected text and audio policies for %s',async(openaiModel,inputMicrosPerMillion,outputMicrosPerMillion)=>{
   const h=fixture(),created=await h.service.create(org,{...profile,metadata:{openaiModel}});
   expect(created.metadata).toEqual({openaiModel,aiPolicy:{monthlyCostMicros:Number.MAX_SAFE_INTEGER,models:[
@@ -82,9 +127,27 @@ describe('managed OpenAI credentials',()=>{
    {name:'gpt-audio-1.5',inputMicrosPerMillion:0,outputMicrosPerMillion:0},
   ]}});
   expect((await h.service.list(org)).data).toEqual([created]);
+  expect(assertAiCredentialPolicy(org,{aiConfigVersion:1,credentialId:created.id,credentialRevision:1,
+    operation:'summarize',model:openaiModel,content:'Resumo',target:'resumo',timeoutMs:1000,maxOutputTokens:100,
+    maxResponseBytes:2048,maxCostMicros:1},created).model.name).toBe(openaiModel);
   expect(await h.service.resolve(org,created.id)).toMatchObject({secret,metadata:created.metadata});
   expect(JSON.stringify(created)).not.toContain('canary');
   await expect(h.service.updateAiPolicy(org,created.id,{revision:1,...manual})).rejects.toMatchObject({code:'CREDENTIAL_AI_POLICY_MANAGED',statusCode:409});
+ });
+ it.each(['gpt-4.1-mini','gpt-4.1'])('preserves existing %s but refuses new registrations',async openaiModel=>{
+  const h=fixture();
+  await expect(h.service.create(org,{...profile,metadata:{openaiModel}})).rejects.toThrow('CREDENTIAL_OPENAI_INVALID');
+  const existing=await h.service.create(org,profile);
+  h.rows.get(existing.id)!.metadata={openaiModel};
+  expect((await h.service.get(org,existing.id)).metadata.openaiModel).toBe(openaiModel);
+  expect((await h.service.rotate(org,existing.id,{revision:1,secret})).metadata.openaiModel).toBe(openaiModel);
+  expect((await h.service.resolve(org,existing.id)).metadata.openaiModel).toBe(openaiModel);
+ });
+ it('only propagates a known retirement code, without recording a successful access test',async()=>{
+  const h=fixture(),created=await h.service.create(org,profile);
+  h.tester.test.mockRejectedValueOnce(new CredentialError('CREDENTIAL_OPENAI_DEPRECATED'));
+  await expect(h.service.test(org,created.id)).rejects.toThrow('CREDENTIAL_OPENAI_DEPRECATED');
+  expect((await h.service.get(org,created.id)).lastTestedAt).toBeNull();
  });
  it.each(['','/','/v1','/v1/'])('normalizes %s and retains the model on key rotation',async path=>{
   const h=fixture(),input={...secret,baseUrl:secret.baseUrl+path};
@@ -136,6 +199,6 @@ describe('managed OpenAI credentials',()=>{
  it('invalidates proof of access to the previous key on managed rotation in PostgreSQL',async()=>{
   const query=vi.fn(async()=>({rows:[]}));
   await createPostgresCredentialRepository().rotate({query} as unknown as TenantTransaction,{org,id:'record',revision:1,keyVersion:1,encrypted:'ciphertext',fingerprint:'digest'});
-  expect(query).toHaveBeenCalledWith(expect.stringMatching(/last_tested_at\s*=\s*case when \(type='AI_PROVIDER' and metadata \? 'openaiModel'\) or \(type='HTTP_HEADER' and metadata \? 'customAuth'\) then null else last_tested_at end/i),expect.any(Array));
+  expect(query).toHaveBeenCalledWith(expect.stringMatching(/last_tested_at\s*=\s*case when \(type='AI_PROVIDER' and metadata \? 'openaiModel'\) or \(type='HTTP_HEADER' and metadata \? 'customAuth'\) or metadata \? 'baseUrl' then null else last_tested_at end/i),expect.any(Array));
  });
 });

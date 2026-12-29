@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Link} from 'react-router';
-import type {AiCredentialCatalogPage,AutomationGraphV1} from '@jrc/contracts';
+import {isOpenAIConversationModel,isStoredOpenAIConversationModel,type AiCredentialCatalogPage,type AutomationGraphV1} from '@jrc/contracts';
 import {ApiClientError,type ApiClient} from '../api/client.js';
 import {getAiCredentialCatalogPage} from './api.js';
 import './jade-lab.css';
@@ -46,7 +46,8 @@ function JadeLab(scope:Scope){
   const {client,id,organizationId,graph}=scope;
   const aiNodes=graph.nodes.filter(node=>node.id==='info'||node.id==='intent');
   const pinned=aiNodes.some(node=>node.data.credentialId);
-  const invalidDraft=aiNodes.some(node=>!['gpt-4.1-mini','gpt-4.1','gpt-6-luna'].includes(String(node.data.model))||
+  const draftModel=aiNodes.find(node=>node.id==='info')?.data.model;
+  const invalidDraft=aiNodes.some(node=>!isStoredOpenAIConversationModel(node.data.model)||
     (node.id==='info'&&(typeof node.data.content!=='string'||node.data.content.length>4096)));
   const [rows,setRows]=useState<Credential[]>();
   const [failed,setFailed]=useState(false);
@@ -63,21 +64,25 @@ function JadeLab(scope:Scope){
         for(const row of page.data){
           const matches=aiNodes.every(node=>!node.data.credentialId||
             (node.data.credentialId===row.id&&node.data.credentialRevision===row.revision));
-          const chosen=row.openaiModel??'gpt-4.1-mini';
-          if(matches&&row.models.some(m=>m.name===chosen)&&aiNodes.every(n=>!n.data.credentialId||n.data.model===chosen))credentials.set(row.id,row);
+          const chosen=row.openaiModel??draftModel;
+          if(matches&&isStoredOpenAIConversationModel(chosen)&&row.models.some(m=>m.name===chosen)&&
+            aiNodes.every(n=>row.openaiModel&&!n.data.credentialId||n.data.model===chosen))credentials.set(row.id,row);
         }
         cursor=page.nextCursor??undefined;
         if(cursor&&seen.has(cursor))throw Error('Invalid cursor');
         if(cursor)seen.add(cursor);
       }while(cursor);
       const available=[...credentials.values()];
+      const active=available.filter(row=>isOpenAIConversationModel(row.openaiModel??draftModel));
+      const preferred=active.length?active:available;
       setRows(available);
-      setChoice((available.find(hasVoice)??available[0])?.id??'');
+      setChoice((preferred.find(hasVoice)??preferred[0])?.id??'');
     }
     void load().catch(()=>{if(!controller.signal.aborted)setFailed(true);});
     return ()=>controller.abort();
-  },[client,organizationId,id,graph,invalidDraft]);
+  },[client,organizationId,id,graph,invalidDraft,draftModel]);
   const credential=rows?.find(row=>row.id===choice);
+  const selectedModel=credential&&(credential.openaiModel??draftModel);
   return <section className="jade-lab" aria-label="Laboratório da Jade">
     <div className="jade-row">
       <h2>Converse com a Jade</h2>
@@ -89,6 +94,8 @@ function JadeLab(scope:Scope){
     </div>
     <p>Use apenas dados fictícios. A OpenAI processa texto e áudio e pode gerar custos. A voz da Jade é gerada por IA.</p>
     <p>Este teste de conversa e voz não executa ferramentas, consulta ERPs ou envia mensagens a clientes.</p>
+    {isStoredOpenAIConversationModel(selectedModel)&&!isOpenAIConversationModel(selectedModel)&&
+      <p>Desativação de {selectedModel} prevista para 14/01/2027. Revise a credencial e os blocos antes de migrar.</p>}
     {invalidDraft?<p role="alert">Confira os modelos dos dois blocos de IA. O texto de instruções pode ter até 4.096 caracteres.</p>:
       failed?<p role="alert">Não foi possível consultar as credenciais desta empresa. Recarregue a página.</p>:
       !rows?<p role="status">Buscando credenciais…</p>:!credential?<p>
@@ -96,7 +103,8 @@ function JadeLab(scope:Scope){
         <Link to="/credentials">Configurar credenciais</Link>
       </p>:<Conversation key={credential.id+':'+credential.revision} {...scope} credential={credential}/>}
     <details className="jade-help"><summary>Modelos para texto e voz</summary>
-      <p>{credential?.openaiModel?'Modelo de conversa selecionado em Credenciais — '+credential.openaiModel+'. A Jade usa transcrição e voz automáticas quando disponíveis.':'O texto usa gpt-4.1-mini no modo avançado. A transcrição habilita mensagens de áudio. Se a voz estiver indisponível, a resposta fica em texto.'}</p>
+      {isStoredOpenAIConversationModel(selectedModel)&&<p>Modelo de conversa · {selectedModel}</p>}
+      <p>A transcrição habilita mensagens de áudio. Se a voz estiver indisponível, a resposta fica em texto.</p>
     </details>
   </section>;
 }

@@ -1,6 +1,6 @@
 import {lookup} from 'node:dns/promises';
 import {z} from 'zod';
-import {AiCredentialPolicySchema} from '@jrc/contracts';
+import {AiCredentialPolicySchema,openAIChatParameters,storedOpenAIConversationModels} from '@jrc/contracts';
 import {validateUploadMedia} from '@jrc/providers';
 import type {createCredentialService} from '../automation-integrations/credentials.js';
 import {assertPublicAddresses,connectPinnedHttps,type SafeConnectionInput} from '../integrations/chatwoot-safe-http.js';
@@ -11,6 +11,8 @@ export type JadeLabCredential=Awaited<ReturnType<ReturnType<typeof createCredent
 type Message={role:'user'|'assistant';content:string};
 export interface JadeLabTurnInput {
   credential:JadeLabCredential;
+  /** For an advanced policy only. The server derives this from both saved AI nodes. */
+  manualModel?:string;
   history:readonly Message[];
   instructions?:string;
   message?:string;
@@ -29,7 +31,7 @@ export interface JadeLabTransport {
 }
 
 const openAi='https://api.openai.com';
-const labModels=z.enum(['gpt-4.1-mini','gpt-4.1','gpt-6-luna']).default('gpt-4.1-mini');
+const labModels=z.enum(storedOpenAIConversationModels).default('gpt-4.1-mini');
 const fileTranscriber='gpt-transcribe';
 const audioModel='gpt-audio-1.5';
 const audioLimit=2*1024*1024;
@@ -63,10 +65,12 @@ type Fault='INPUT_INVALID'|'CREDENTIAL_UNAVAILABLE'|'CANCELLED'|'TIMEOUT'|'TRANS
   |'AUTH_FAILED'|'ACCESS_DENIED'|'MODEL_NOT_FOUND'|'INSUFFICIENT_QUOTA'|'RATE_LIMIT';
 class LabError extends Error{constructor(reason:Fault){super('JADE_LAB_'+reason);}}
 function fail(code:Fault):never{throw new LabError(code);}
-function grant(credential:JadeLabCredential,audio:boolean){
+function grant(credential:JadeLabCredential,audio:boolean,manualModel?:string){
   const {baseUrl,apiKey}=credential?.secret??{};
   const policy=AiCredentialPolicySchema.safeParse(credential?.metadata?.aiPolicy);
-  const model=labModels.safeParse(credential?.metadata?.openaiModel);
+  const direct=credential?.metadata?.openaiModel;
+  if(direct!==undefined&&manualModel!==undefined)fail('CREDENTIAL_UNAVAILABLE');
+  const model=labModels.safeParse(direct===undefined?manualModel:direct);
   if(credential?.type!=='AI_PROVIDER'||!Number.isSafeInteger(credential.revision)||credential.revision<1
     ||typeof baseUrl!=='string'||!/^https:\/\/api\.openai\.com(?:\/v1)?\/?$/u.test(baseUrl)
     ||typeof apiKey!=='string'||!/^[!-~]{1,8192}$/u.test(apiKey)||!policy.success||!model.success)fail('CREDENTIAL_UNAVAILABLE');
@@ -208,12 +212,12 @@ async function readAloud(text:string,transport:JadeLabTransport,key:string,signa
 
 /** Caller checks per-tenant grants and budgets. This adapter never dispatches Flow effects. */
 export async function runJadeLabTurn(input:JadeLabTurnInput,transport:JadeLabTransport=network):Promise<JadeLabTurnResult>{
-  const {credential,signal,...fields}=input;
+  const {credential,signal,manualModel,...fields}=input;
   if(signal?.aborted)fail('CANCELLED');
   const valid=form.safeParse(fields);
   if(!valid.success)fail('INPUT_INVALID');
   const {history,message,audio,instructions}=valid.data;
-  const {apiKey,speechModel,chatModel,transcriber}=grant(credential,!!audio);
+  const {apiKey,speechModel,chatModel,transcriber}=grant(credential,!!audio,manualModel);
   const context=history.map(({role,content})=>({role,content:clean(content,apiKey)}));
   const guidance=instructions?clean(instructions.replace(/\{\{[^{}]*\}\}/g,' '),apiKey):'';
   const messages=[{role:'system',content:prompt},
@@ -230,7 +234,7 @@ export async function runJadeLabTurn(input:JadeLabTurnInput,transport:JadeLabTra
   }
   if(!transcript||transcript.length>textLimit)fail(audio?'TRANSCRIPTION_FAILED':'INPUT_INVALID');
   const body=Buffer.from(JSON.stringify({model:chatModel,messages:[...messages,{role:'user',content:transcript}],
-    store:false,stream:false,...(chatModel==='gpt-6-luna'?{max_completion_tokens:400,reasoning_effort:'none'}:{max_tokens:400})}));
+    store:false,stream:false,...openAIChatParameters(chatModel,400)}));
   if(body.length>jsonLimit)fail('INPUT_INVALID');
   const reply=parseReply(await post(transport,apiKey,signal,'chat/completions',body),apiKey,chatModel);
   if(!audio)return {transcript,reply};
