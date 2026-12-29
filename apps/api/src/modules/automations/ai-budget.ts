@@ -20,7 +20,7 @@ export function createAiBudgetService(options:BudgetOptions){return {
   if(BigInt(bucket.heldMicros)+BigInt(bucket.chargedMicros)+BigInt(maximum)>BigInt(policy.monthlyCostMicros))throw Error('AUTOMATION_AI_MONTHLY_BUDGET_EXCEEDED');
   await tx.query(`insert into automation_ai_reservations(organization_id,outbox_id,month,credential_id,credential_revision,model,input_micros_per_million,output_micros_per_million,reserved_micros,status) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'UNKNOWN')`,[org,item.id,bucket.month,config.credentialId,config.credentialRevision,config.model,model.inputMicrosPerMillion,model.outputMicrosPerMillion,maximum]);
   await tx.query(`update automation_ai_monthly_budgets set held_micros=held_micros+$3,updated_at=now() where organization_id=$1 and month=$2`,[org,bucket.month,maximum]);
-  return {secret:current.secret,model,reservedMicros:maximum};
+  return {secret:current.secret,model,reservedMicros:maximum,...(current.metadata.openaiModel?{directOpenAI:true}:{})};
  }),
  async commit(tx:TenantTransaction,item:OutboxRow,result:AiSettlement){
   const org=item.organizationId;

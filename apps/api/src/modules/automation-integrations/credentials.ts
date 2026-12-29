@@ -21,10 +21,12 @@ export function createPostgresCredentialRepository():CredentialRepository{return
  async list(tx,org){return (await tx.query<CredentialRow>(`select ${columns} from automation_credentials where organization_id=$1 order by updated_at desc`,[org])).rows;},
  async get(tx,org,id,lock=false){return (await tx.query<CredentialRow>(`select ${columns} from automation_credentials where organization_id=$1 and id=$2 ${lock?'for update':''}`,[org,id])).rows[0]??null;},
  async insert(tx,row){return (await tx.query<CredentialRow>(`insert into automation_credentials(organization_id,id,name,type,encrypted_secret,key_version,fingerprint,metadata) values($1,$2,$3,$4,$5,$6,$7,$8) returning ${columns}`,[row.org,row.id,row.name,row.type,row.encrypted,row.keyVersion,row.fingerprint,JSON.stringify(row.metadata)])).rows[0]!;},
- async rotate(tx,row){return (await tx.query<CredentialRow>(`update automation_credentials set encrypted_secret=$4,key_version=$5,fingerprint=$6,revision=revision+1,status='ACTIVE',updated_at=now() where organization_id=$1 and id=$2 and revision=$3 and status='ACTIVE' returning ${columns}`,[row.org,row.id,row.revision,row.encrypted,row.keyVersion,row.fingerprint])).rows[0]??null;},
+ async rotate(tx,row){return (await tx.query<CredentialRow>(`update automation_credentials set encrypted_secret=$4,key_version=$5,fingerprint=$6,revision=revision+1,status='ACTIVE',
+  last_tested_at=case when type='AI_PROVIDER' and metadata ? 'openaiModel' then null else last_tested_at end,
+  updated_at=now() where organization_id=$1 and id=$2 and revision=$3 and status='ACTIVE' returning ${columns}`,[row.org,row.id,row.revision,row.encrypted,row.keyVersion,row.fingerprint])).rows[0]??null;},
  async revoke(tx,org,id,revision){return (await tx.query<CredentialRow>(`update automation_credentials set encrypted_secret=null,status='REVOKED',revision=revision+1,updated_at=now() where organization_id=$1 and id=$2 and revision=$3 and status='ACTIVE' returning ${columns}`,[org,id,revision])).rows[0]??null;},
  async tested(tx,org,id){return (await tx.query<CredentialRow>(`update automation_credentials set last_tested_at=now(),updated_at=now() where organization_id=$1 and id=$2 returning ${columns}`,[org,id])).rows[0]!;},
- async aiPolicy(tx,input){return (await tx.query<CredentialRow>(`update automation_credentials set metadata=jsonb_build_object('aiPolicy',$4::jsonb),revision=revision+1,updated_at=now() where organization_id=$1 and id=$2 and revision=$3 and status='ACTIVE' and type='AI_PROVIDER' returning ${columns}`,[input.org,input.id,input.revision,JSON.stringify(input.policy)])).rows[0]??null;},
+ async aiPolicy(tx,input){return (await tx.query<CredentialRow>(`update automation_credentials set metadata=jsonb_build_object('aiPolicy',$4::jsonb),revision=revision+1,updated_at=now() where organization_id=$1 and id=$2 and revision=$3 and status='ACTIVE' and type='AI_PROVIDER' and not (metadata ? 'openaiModel') returning ${columns}`,[input.org,input.id,input.revision,JSON.stringify(input.policy)])).rows[0]??null;},
  async policy(tx,input){return (await tx.query<CredentialRow>(`update automation_credentials set metadata=metadata||jsonb_build_object('allowedOrigins',$4::jsonb),revision=revision+1,updated_at=now() where organization_id=$1 and id=$2 and revision=$3 and status='ACTIVE' and type in ('HTTP_HEADER','BEARER','BASIC') returning ${columns}`,[input.org,input.id,input.revision,JSON.stringify(input.allowedOrigins)])).rows[0]??null;},
 };}
 
@@ -40,17 +42,82 @@ export function createCredentialVault(serialized:string):CredentialVault{
 const aiSecretSchema=z.strictObject({baseUrl:z.string().url().refine(value=>{try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&!url.hash&&!url.search;}catch{return false;}},'Use um endpoint HTTPS sem credenciais.'),apiKey:z.string().min(1).max(8192),provider:z.string().max(100).optional()});
 export class CredentialError extends Error{constructor(readonly code:string,readonly statusCode=422){super(code);}}
 export interface CredentialTester {test(type:CredentialType,secret:Record<string,unknown>,metadata:Record<string,unknown>):Promise<void>}
-const view=(row:CredentialRow)=>({schemaVersion:1 as const,id:row.id,organizationId:row.organizationId,name:row.name,type:row.type,status:row.status,revision:row.revision,keyVersion:row.keyVersion,fingerprint:row.fingerprint.slice(0,12),metadata:row.type==='AI_PROVIDER'?{aiPolicy:AiCredentialPolicySchema.safeParse(row.metadata.aiPolicy).success?AiCredentialPolicySchema.parse(row.metadata.aiPolicy):null}:row.metadata,lastTestedAt:row.lastTestedAt?.toISOString()??null,createdAt:row.createdAt.toISOString(),updatedAt:row.updatedAt.toISOString()});
+const simpleModel=z.enum(['gpt-6-luna','gpt-4.1-mini','gpt-4.1']);
+const simpleSelection=z.strictObject({openaiModel:simpleModel});
+const openaiOrigin='https://api.openai.com';
+const simpleSecret=z.strictObject({
+ baseUrl:z.enum([openaiOrigin,openaiOrigin+'/',openaiOrigin+'/v1',openaiOrigin+'/v1/']),
+ apiKey:z.string().max(8192).regex(/^[!-~]+$/u),
+});
+const textRates={
+ 'gpt-6-luna':{inputMicrosPerMillion:100000,outputMicrosPerMillion:500000},
+ 'gpt-4.1-mini':{inputMicrosPerMillion:400000,outputMicrosPerMillion:1600000},
+ 'gpt-4.1':{inputMicrosPerMillion:2000000,outputMicrosPerMillion:8000000},
+};
+function managedMetadata(openaiModel:z.infer<typeof simpleModel>){
+ // Keep the shared runtime policy shape. Audio is metered separately per operation.
+ const aiPolicy=AiCredentialPolicySchema.parse({monthlyCostMicros:Number.MAX_SAFE_INTEGER,models:[
+  {name:openaiModel,...textRates[openaiModel]},
+  {name:'gpt-transcribe',inputMicrosPerMillion:0,outputMicrosPerMillion:0},
+  {name:'gpt-audio-1.5',inputMicrosPerMillion:0,outputMicrosPerMillion:0},
+ ]});
+ return {openaiModel,aiPolicy};
+}
+export function readManagedOpenAI(metadata:Record<string,unknown>,secret:Record<string,unknown>){
+ if(!Object.hasOwn(metadata,'openaiModel'))return null;
+ const model=simpleModel.safeParse(metadata.openaiModel),key=simpleSecret.safeParse(secret);
+ if(!model.success||!key.success)throw new CredentialError('CREDENTIAL_OPENAI_INVALID');
+ return {metadata:managedMetadata(model.data),secret:{baseUrl:openaiOrigin,apiKey:key.data.apiKey}};
+}
+function publicMetadata(row:CredentialRow):Record<string,unknown>{
+ if(row.type!=='AI_PROVIDER')return row.metadata;
+ if(Object.hasOwn(row.metadata,'openaiModel')){
+  const model=simpleModel.safeParse(row.metadata.openaiModel);
+  return model.success?managedMetadata(model.data):{aiPolicy:null};
+ }
+ return {aiPolicy:AiCredentialPolicySchema.safeParse(row.metadata.aiPolicy).data??null};
+}
+const view=(row:CredentialRow)=>({schemaVersion:1 as const,id:row.id,organizationId:row.organizationId,name:row.name,type:row.type,status:row.status,revision:row.revision,keyVersion:row.keyVersion,fingerprint:row.fingerprint.slice(0,12),metadata:publicMetadata(row),lastTestedAt:row.lastTestedAt?.toISOString()??null,createdAt:row.createdAt.toISOString(),updatedAt:row.updatedAt.toISOString()});
 export function createCredentialService(options:{transact<T>(org:string,work:OrganizationTransaction<T>):Promise<T>;vault:CredentialVault;repository?:CredentialRepository;tester?:CredentialTester;testBudget?:{store:RateLimitStore;secret:string}}){
  const activeTests=new Set<string>();
- const repository=options.repository??createPostgresCredentialRepository();const get=async(tx:TenantTransaction,org:string,id:string,lock=false)=>{const row=await repository.get(tx,org,id,lock);if(!row)throw new CredentialError('CREDENTIAL_NOT_FOUND',404);return row;};
+ const repository=options.repository??createPostgresCredentialRepository();const get=async(tx:TenantTransaction,org:string,id:string,lock=false)=>{const row=await repository.get(tx,org,id,lock);if(!row||row.organizationId!==org||row.id!==id)throw new CredentialError('CREDENTIAL_NOT_FOUND',404);return row;};
+ const resolveRow=(row:CredentialRow):{type:CredentialType;secret:Record<string,unknown>;metadata:Record<string,unknown>;revision:number}=>{
+  const secret=options.vault.open(row);
+  const managed=row.type==='AI_PROVIDER'?readManagedOpenAI(row.metadata,secret):null;
+  return {type:row.type,secret:managed?.secret??secret,metadata:managed?.metadata??row.metadata,revision:row.revision};
+ };
  return {list:(org:string)=>options.transact(org,async tx=>({data:(await repository.list(tx,org)).map(view)})),get:(org:string,id:string)=>options.transact(org,async tx=>view(await get(tx,org,id))),
-  create:(org:string,input:{name:string;type:CredentialType;secret:Record<string,unknown>;metadata:Record<string,unknown>})=>options.transact(org,async tx=>{const id=randomUUID();if(input.type==='AI_PROVIDER'){input={...input,secret:aiSecretSchema.parse(input.secret),metadata:{aiPolicy:AiCredentialPolicySchema.parse(input.metadata.aiPolicy)}};}const sealed=options.vault.seal(org,input.type,id,input.secret);return view(await repository.insert(tx,{org,id,name:input.name.trim(),type:input.type,...sealed,metadata:input.metadata}));}),
-  rotate:(org:string,id:string,input:{revision:number;secret:Record<string,unknown>})=>options.transact(org,async tx=>{const current=await get(tx,org,id,true),sealed=options.vault.seal(org,current.type,id,current.type==='AI_PROVIDER'?aiSecretSchema.parse(input.secret):input.secret),row=await repository.rotate(tx,{org,id,revision:input.revision,...sealed});if(!row)throw new CredentialError('CREDENTIAL_CHANGED',409);return view(row);}),
+  create:(org:string,input:{name:string;type:CredentialType;secret:Record<string,unknown>;metadata:Record<string,unknown>})=>options.transact(org,async tx=>{
+   const id=randomUUID();
+   if(input.type==='AI_PROVIDER'){
+    const managed=readManagedOpenAI(input.metadata,input.secret);
+    if(managed&&!simpleSelection.safeParse(input.metadata).success)throw new CredentialError('CREDENTIAL_OPENAI_INVALID');
+    input={...input,...(managed??{secret:aiSecretSchema.parse(input.secret),metadata:{aiPolicy:AiCredentialPolicySchema.parse(input.metadata.aiPolicy)}})};
+   }
+   const sealed=options.vault.seal(org,input.type,id,input.secret);
+   return view(await repository.insert(tx,{org,id,name:input.name.trim(),type:input.type,...sealed,metadata:input.metadata}));
+  }),
+  rotate:(org:string,id:string,input:{revision:number;secret:Record<string,unknown>})=>options.transact(org,async tx=>{
+   const current=await get(tx,org,id,true);
+   if(current.status!=='ACTIVE'||current.revision!==input.revision)throw new CredentialError('CREDENTIAL_CHANGED',409);
+   const secret=current.type==='AI_PROVIDER'?(readManagedOpenAI(current.metadata,input.secret)?.secret??aiSecretSchema.parse(input.secret)):input.secret;
+   const sealed=options.vault.seal(org,current.type,id,secret),row=await repository.rotate(tx,{org,id,revision:input.revision,...sealed});
+   if(!row)throw new CredentialError('CREDENTIAL_CHANGED',409);
+   return view(row);
+  }),
   revoke:(org:string,id:string,revision:number)=>options.transact(org,async tx=>{await get(tx,org,id,true);const row=await repository.revoke(tx,org,id,revision);if(!row)throw new CredentialError('CREDENTIAL_CHANGED',409);return view(row);}),
   updateAiPolicy:async(org:string,id:string,input:{revision:number;models:AiModelPolicy[];monthlyCostMicros:number})=>{
    const policy=AiCredentialPolicySchema.parse({models:input.models,monthlyCostMicros:input.monthlyCostMicros});
-   return options.transact(org,async tx=>{const current=await get(tx,org,id,true);if(current.status!=='ACTIVE'||current.revision!==input.revision)throw new CredentialError('CREDENTIAL_CHANGED',409);if(current.type!=='AI_PROVIDER')throw new CredentialError('CREDENTIAL_AI_TYPE_REQUIRED',422);if(!repository.aiPolicy)throw new CredentialError('CREDENTIAL_POLICY_UNAVAILABLE',503);const row=await repository.aiPolicy(tx,{org,id,revision:input.revision,policy});if(!row)throw new CredentialError('CREDENTIAL_CHANGED',409);return view(row);});
+   return options.transact(org,async tx=>{
+    const current=await get(tx,org,id,true);
+    if(current.status!=='ACTIVE'||current.revision!==input.revision)throw new CredentialError('CREDENTIAL_CHANGED',409);
+    if(current.type!=='AI_PROVIDER')throw new CredentialError('CREDENTIAL_AI_TYPE_REQUIRED',422);
+    if(Object.hasOwn(current.metadata,'openaiModel'))throw new CredentialError('CREDENTIAL_AI_POLICY_MANAGED',409);
+    if(!repository.aiPolicy)throw new CredentialError('CREDENTIAL_POLICY_UNAVAILABLE',503);
+    const row=await repository.aiPolicy(tx,{org,id,revision:input.revision,policy});
+    if(!row)throw new CredentialError('CREDENTIAL_CHANGED',409);
+    return view(row);
+   });
   },
   updateHttpPolicy:async(org:string,id:string,input:{revision:number;allowedOrigins:string[]})=>{
    const policy=HttpCredentialPolicySchema.parse({allowedOrigins:input.allowedOrigins});
@@ -71,11 +138,15 @@ export function createCredentialService(options:{transact<T>(org:string,work:Org
      const decision=await options.testBudget.store.consume(key,10,60_000).catch(()=>{throw new CredentialError('CREDENTIAL_TEST_UNAVAILABLE',503);});
      if(!decision.allowed)throw new CredentialError('CREDENTIAL_TEST_RATE_LIMITED',429);
     }
-    const snapshot=await options.transact(org,async tx=>{const row=await get(tx,org,id);if(row.status!=='ACTIVE')throw new CredentialError('CREDENTIAL_REVOKED',409);return {type:row.type,secret:options.vault.open(row),metadata:row.metadata,revision:row.revision};});
-    await options.tester.test(snapshot.type,snapshot.secret,snapshot.metadata);
+    const snapshot=await options.transact(org,async tx=>{const row=await get(tx,org,id);if(row.status!=='ACTIVE')throw new CredentialError('CREDENTIAL_REVOKED',409);return resolveRow(row);});
+    try{await options.tester.test(snapshot.type,snapshot.secret,snapshot.metadata);}
+    catch(error){
+     if(snapshot.type==='AI_PROVIDER'&&Object.hasOwn(snapshot.metadata,'openaiModel'))throw new CredentialError('CREDENTIAL_OPENAI_TEST_FAILED');
+     throw error;
+    }
     return await options.transact(org,async tx=>{const current=await get(tx,org,id,true);if(current.status!=='ACTIVE'||current.revision!==snapshot.revision)throw new CredentialError('CREDENTIAL_CHANGED',409);return view(await repository.tested(tx,org,id));});
    }finally{activeTests.delete(org);}
   },
-  resolve:(org:string,id:string)=>options.transact(org,async tx=>{const row=await get(tx,org,id);return {type:row.type,secret:options.vault.open(row),metadata:row.metadata,revision:row.revision};}),_repository:repository};
+  resolve:(org:string,id:string)=>options.transact(org,async tx=>resolveRow(await get(tx,org,id))),_repository:repository};
 }
 export type CredentialService=ReturnType<typeof createCredentialService>;

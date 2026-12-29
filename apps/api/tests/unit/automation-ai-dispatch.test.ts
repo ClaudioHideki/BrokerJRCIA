@@ -37,3 +37,22 @@ describe('AI administrative policy and metadata-only catalogs',()=>{
  it('checks tenant/revision/status/model/configured maximum estimate',()=>{expect(assertAiCredentialPolicy(org,config as any,row)).toEqual({policy:row.metadata.aiPolicy,model});for(const current of [null,{...row,organizationId:id},{...row,status:'REVOKED'},{...row,revision:3},{...row,metadata:{}},{...row,metadata:{aiPolicy:{models:[{...model,name:'other'}],monthlyCostMicros:1}}}])expect(()=>assertAiCredentialPolicy(org,config as any,current)).toThrow();expect(()=>assertAiCredentialPolicy(org,{...config,maxCostMicros:1} as any,row)).toThrow('AUTOMATION_AI_COST_LIMIT');});
  it('returns only names/revisions/approved policy and scopes pagination to tenant and root',async()=>{const query=vi.fn(async()=>({rows:[{...row,name:'IA da empresa'},{...row,id:'33333333-3333-4333-8333-333333333333',name:'Outro'}]}));const page=await readAiCredentialCatalog({query} as any,org,id,{pageSize:1});expect(page.data[0]).toEqual({id,name:'IA da empresa',revision:2,models:[model],monthlyCostMicros:1000000});expect(query.mock.calls[0]![0]).not.toMatch(/encrypted|secret|fingerprint|key_version/);expect(page.nextCursor).toBeTruthy();await expect(readAiCredentialCatalog({query} as any,id,id,{cursor:page.nextCursor!})).rejects.toThrow('AUTOMATION_AI_CURSOR_INVALID');});
 });
+
+it('uses the chat model selected in a direct OpenAI credential and never debits a shared budget',()=>{
+ const luna={...model,name:'gpt-6-luna'};
+ const direct={...row,metadata:{openaiModel:luna.name,aiPolicy:{models:[luna,{...model,name:'gpt-transcribe'}],monthlyCostMicros:Number.MAX_SAFE_INTEGER}}};
+ const checked=assertAiCredentialPolicy(org,{...config,operation:'generate',aiConfigVersion:1,model:luna.name,maxCostMicros:1},direct);
+ expect(checked.model).toEqual({name:luna.name,inputMicrosPerMillion:0,outputMicrosPerMillion:0});
+ expect(()=>assertAiCredentialPolicy(org,{...config,operation:'generate',aiConfigVersion:1,model:'gpt-transcribe'},direct)).toThrow('AUTOMATION_AI_MODEL_NOT_APPROVED');
+});
+
+it('supports the selected Luna model on the official origin without relaxing validation of the response',async()=>{
+ const name='gpt-6-luna',request=vi.fn(async(_input:any)=>({status:200,outcome:'success' as const,body:JSON.stringify({
+  model:name,choices:[{message:{content:'Sintético'}}],usage:{prompt_tokens:8,completion_tokens:1}})}));
+ const dispatcher=createAutomationAiEffectDispatcher({begin:async()=>({secret:{baseUrl:'https://api.openai.com',apiKey:'synthetic'},
+  model:{...model,name},reservedMicros:10000}),commit:vi.fn(),request:request as never,audit:vi.fn()});
+ expect((await dispatcher.dispatch({...item,payload:{...item.payload,model:name}})).kind).toBe('SENT');
+ const body=JSON.parse(request.mock.calls[0]![0].body);
+ expect(body).toMatchObject({model:name,max_completion_tokens:256,reasoning_effort:'none',store:false});
+ expect(body).not.toHaveProperty('max_tokens');
+});

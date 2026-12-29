@@ -201,7 +201,7 @@ const EXPECTED_OPERATIONS = [
   'GET /v1/automations/{id}/http-credentials',
   'GET /v1/automations/migrations/legacy', 'POST /v1/automations/migrations/legacy',
   'POST /v1/automations/migrations/legacy/{id}/cutover', 'POST /v1/automations/migrations/legacy/{id}/rollback',
-  'PUT /v1/automations/{id}', 'POST /v1/automations/{id}/validate', 'POST /v1/automations/{id}/simulate', 'POST /v1/automations/{id}/grouped-preview',
+  'PUT /v1/automations/{id}', 'POST /v1/automations/{id}/validate', 'POST /v1/automations/{id}/simulate', 'POST /v1/automations/{id}/jade-lab', 'POST /v1/automations/{id}/grouped-preview',
   'POST /v1/automations/{id}/publish', 'GET /v1/automations/{id}/versions', 'GET /v1/automations/{id}/bindings',
   'POST /v1/automations/{id}/bindings', 'PATCH /v1/automations/{id}/bindings/{bindingId}',
   'GET /v1/executions', 'GET /v1/executions/{id}', 'POST /v1/executions/{id}/cancel',

@@ -61,7 +61,7 @@ export function compatibleAiNodeSchema(type:string,legacy:z.ZodType):z.ZodType{
 }
 export const AiCredentialCatalogPageSchema=z.strictObject({
  schemaVersion:z.literal(1),scope:z.strictObject({organizationId:z.uuid(),rootAutomationId:z.uuid()}),
- data:z.array(z.strictObject({id:z.uuid(),name:z.string().min(1).max(120),revision:z.number().int().positive(),models:z.array(AiModelPolicySchema).max(100),monthlyCostMicros:integer})).max(200),nextCursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).nullable(),
+ data:z.array(z.strictObject({id:z.uuid(),name:z.string().min(1).max(120),revision:z.number().int().positive(),openaiModel:z.enum(['gpt-6-luna','gpt-4.1-mini','gpt-4.1']).optional(),models:z.array(AiModelPolicySchema).max(100),monthlyCostMicros:integer})).max(200),nextCursor:z.string().regex(/^[A-Za-z0-9_-]{1,256}$/u).nullable(),
 });
 export type AiCredentialCatalogPage=z.infer<typeof AiCredentialCatalogPageSchema>;
 const simulationBase={type:z.literal('AI_RESPONSE'),nodeId:z.string().min(1).max(100)};

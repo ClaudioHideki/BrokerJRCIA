@@ -109,8 +109,13 @@ it('offers credential setup when no text model is available and rejects catalogs
   expect(await screen.findByRole('alert')).toHaveTextContent(/credenciais/);
   expect(screen.queryByLabelText('Mensagem para a Jade')).toBeNull();
 });
-it('blocks audio without the two voice models, and never repeats an ambiguous request',async()=>{
-  const {posts}=openLab({credentials:[row(models.slice(0,2))],answer:()=>{throw new ApiClientError('secret detail',409,undefined,'JADE_LAB_DUPLICATE');}});
+it('accepts an audio question with transcription and a text-only reply',async()=>{
+  openLab({credentials:[row(models.slice(0,2))]});
+  await screen.findByRole('option');
+  expect(screen.getByLabelText('Anexar áudio')).toBeEnabled();
+});
+it('blocks audio without transcription, and never repeats an ambiguous request',async()=>{
+  const {posts}=openLab({credentials:[row(models.slice(0,1))],answer:()=>{throw new ApiClientError('secret detail',409,undefined,'JADE_LAB_DUPLICATE');}});
   await screen.findByRole('option');
   expect(screen.getByLabelText('Anexar áudio')).toBeDisabled();
   send('Teste');
@@ -267,4 +272,13 @@ it('respects the credential and revision already linked to the saved draft',asyn
   openLab({credentials:[{...other,revision:5},row()],link:other.id});
   expect(await screen.findByText(/Revise a credencial/)).toBeVisible();
   expect(screen.queryByLabelText('Mensagem para a Jade')).toBeNull();
+});
+
+it('uses a single OpenAI model chosen in Credentials without making the administrator price audio',async()=>{
+ const credential={...row(['gpt-6-luna','gpt-transcribe','gpt-4o-mini-tts']),openaiModel:'gpt-6-luna'};
+ openLab({credentials:[credential]});
+ await screen.findByRole('option',{name:'Laboratório'});
+ expect(screen.getByLabelText('Anexar áudio')).toBeEnabled();
+ send('Tenho uma dúvida sobre meu ramal');
+ expect(await screen.findByText(reply.reply)).toBeVisible();
 });

@@ -1,6 +1,6 @@
 import { describe,expect,it,vi } from 'vitest';
 import type { TenantTransaction } from '../../src/db/tenant-transaction.js';
-import { createCredentialService,createCredentialVault,type CredentialRepository,type CredentialRow } from '../../src/modules/automation-integrations/credentials.js';
+import { createCredentialService,createCredentialVault,createPostgresCredentialRepository,type CredentialRepository,type CredentialRow } from '../../src/modules/automation-integrations/credentials.js';
 
 const org='92776cb0-bcba-45c0-98a3-2937fefdfdaf',key=Buffer.alloc(32,7).toString('base64');
 function fixture(testBudget?:Parameters<typeof createCredentialService>[0]['testBudget']){const rows=new Map<string,CredentialRow>();const repository:CredentialRepository={
@@ -9,7 +9,7 @@ function fixture(testBudget?:Parameters<typeof createCredentialService>[0]['test
  rotate:async(_tx,value)=>{const row=rows.get(value.id);if(!row||row.revision!==value.revision)return null;const next={...row,encryptedSecret:value.encrypted,keyVersion:value.keyVersion,fingerprint:value.fingerprint,revision:row.revision+1};rows.set(row.id,next);return next;},
  revoke:async(_tx,_org,id,revision)=>{const row=rows.get(id);if(!row||row.revision!==revision)return null;const next={...row,encryptedSecret:null,status:'REVOKED' as const,revision:row.revision+1};rows.set(id,next);return next;},
  tested:async(_tx,_org,id)=>{const row=rows.get(id)!;const next={...row,lastTestedAt:new Date()};rows.set(id,next);return next;},
- };let transactions=0;const tester={test:vi.fn(async()=>undefined)},service=createCredentialService({transact:async(_org,work)=>{transactions++;try{return await work({} as TenantTransaction);}finally{transactions--;}},vault:createCredentialVault(JSON.stringify({1:key})),repository,tester,...(testBudget?{testBudget}:{})});return {service,rows,tester,get transactions(){return transactions;}};}
+ };let transactions=0;const tester={test:vi.fn(async():Promise<void>=>undefined)},service=createCredentialService({transact:async(_org,work)=>{transactions++;try{return await work({} as TenantTransaction);}finally{transactions--;}},vault:createCredentialVault(JSON.stringify({1:key})),repository,tester,...(testBudget?{testBudget}:{})});return {service,rows,tester,get transactions(){return transactions;}};}
 describe('credential vault',()=>{
  it('enforces the distributed organization budget before decrypting or opening a connection',async()=>{const consume=vi.fn(async()=>({allowed:false,count:11,remaining:0,retryAfterMs:1000,released:false}));const h=fixture({store:{kind:'redis',consume},secret:'test-secret-with-at-least-32-bytes'});await expect(h.service.test(org,'unknown')).rejects.toMatchObject({code:'CREDENTIAL_TEST_RATE_LIMITED',statusCode:429});expect(consume).toHaveBeenCalledWith(expect.stringMatching(/^identity:[a-f0-9]{64}$/),10,60000);expect(h.tester.test).not.toHaveBeenCalled();});
  it('fails closed when the distributed credential budget is unavailable',async()=>{const consume=vi.fn(async()=>{throw new Error('offline');});const h=fixture({store:{kind:'redis',consume},secret:'test-secret-with-at-least-32-bytes'});await expect(h.service.test(org,'unknown')).rejects.toMatchObject({code:'CREDENTIAL_TEST_UNAVAILABLE',statusCode:503});expect(h.tester.test).not.toHaveBeenCalled();});
@@ -19,4 +19,78 @@ describe('credential vault',()=>{
  it('returns metadata but never encrypted material or the secret',async()=>{const h=fixture(),created=await h.service.create(org,{name:'Meta',type:'BEARER',secret:{token:'canary-never-return'},metadata:{provider:'meta'}});expect(JSON.stringify(created)).not.toContain('canary');expect(JSON.stringify(created)).not.toContain('encrypted');const row=h.rows.get(created.id)!;expect(row.encryptedSecret).not.toContain('canary');await h.service.test(org,created.id);expect(h.tester.test).toHaveBeenCalledWith('BEARER',{token:'canary-never-return'},{provider:'meta'});});
  it('binds ciphertext to tenant, type and record through AAD',async()=>{const vault=createCredentialVault(JSON.stringify({1:key})),sealed=vault.seal(org,'BEARER','11111111-2222-4333-8444-555555555555',{token:'secret'}),row={organizationId:org,type:'BEARER',id:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',keyVersion:1,status:'ACTIVE',encryptedSecret:sealed.encrypted} as CredentialRow;expect(()=>vault.open(row)).toThrow('INTEGRATION_SECRET_UNAVAILABLE');});
  it('deletes ciphertext on revocation',async()=>{const h=fixture(),created=await h.service.create(org,{name:'Banco',type:'POSTGRES',secret:{url:'postgres://example'},metadata:{}});await h.service.revoke(org,created.id,created.revision);expect(h.rows.get(created.id)?.encryptedSecret).toBeNull();});
+});
+
+describe('managed OpenAI credentials',()=>{
+ const secret={baseUrl:'https://api.openai.com',apiKey:'canary-test-only'};
+ const profile={name:'OpenAI',type:'AI_PROVIDER' as const,secret,metadata:{openaiModel:'gpt-4.1-mini'}};
+ const manual={models:[{name:'other',inputMicrosPerMillion:1,outputMicrosPerMillion:1}],monthlyCostMicros:10};
+ it.each([
+  ['gpt-6-luna',100000,500000],
+  ['gpt-4.1-mini',400000,1600000],
+  ['gpt-4.1',2000000,8000000],
+ ] as const)('generates only the selected text and audio policies for %s',async(openaiModel,inputMicrosPerMillion,outputMicrosPerMillion)=>{
+  const h=fixture(),created=await h.service.create(org,{...profile,metadata:{openaiModel}});
+  expect(created.metadata).toEqual({openaiModel,aiPolicy:{monthlyCostMicros:Number.MAX_SAFE_INTEGER,models:[
+   {name:openaiModel,inputMicrosPerMillion,outputMicrosPerMillion},
+   {name:'gpt-transcribe',inputMicrosPerMillion:0,outputMicrosPerMillion:0},
+   {name:'gpt-audio-1.5',inputMicrosPerMillion:0,outputMicrosPerMillion:0},
+  ]}});
+  expect((await h.service.list(org)).data).toEqual([created]);
+  expect(await h.service.resolve(org,created.id)).toMatchObject({secret,metadata:created.metadata});
+  expect(JSON.stringify(created)).not.toContain('canary');
+  await expect(h.service.updateAiPolicy(org,created.id,{revision:1,...manual})).rejects.toMatchObject({code:'CREDENTIAL_AI_POLICY_MANAGED',statusCode:409});
+ });
+ it.each(['','/','/v1','/v1/'])('normalizes %s and retains the model on key rotation',async path=>{
+  const h=fixture(),input={...secret,baseUrl:secret.baseUrl+path};
+  const created=await h.service.create(org,{...profile,secret:input});
+  expect((await h.service.resolve(org,created.id)).secret).toEqual(secret);
+  const rotated=await h.service.rotate(org,created.id,{revision:1,secret:{...input,apiKey:'canary-rotated'}});
+  expect(rotated).toMatchObject({metadata:created.metadata,revision:2});
+  expect(JSON.stringify(rotated)).not.toContain('canary');
+  expect(await h.service.resolve(org,created.id)).toMatchObject({metadata:created.metadata,secret:{...secret,apiKey:'canary-rotated'}});
+  await expect(h.service.rotate('another',created.id,{revision:2,secret})).rejects.toMatchObject({code:'CREDENTIAL_NOT_FOUND'});
+  await expect(h.service.resolve('another',created.id)).rejects.toMatchObject({code:'CREDENTIAL_NOT_FOUND'});
+  await expect(h.service.rotate(org,created.id,{revision:1,secret})).rejects.toMatchObject({code:'CREDENTIAL_CHANGED'});
+ });
+ it('rejects unsupported models, ambiguous policy or extraneous metadata instead of downgrading to manual',async()=>{
+  const h=fixture();
+  for(const metadata of [{openaiModel:'typo'},{openaiModel:null,aiPolicy:manual},{...profile.metadata,aiPolicy:manual},{...profile.metadata,apiKey:'canary'}]){
+   await expect(h.service.create(org,{...profile,metadata})).rejects.toMatchObject({code:'CREDENTIAL_OPENAI_INVALID',statusCode:422});
+  }
+  expect(h.rows.size).toBe(0);
+ });
+ it('rejects off-scope URLs and invalid keys on both create and rotate',async()=>{
+  const h=fixture(),created=await h.service.create(org,profile);
+  for(const invalid of [
+   ...['http://api.openai.com','https://api.openai.com.invalid','https://other@api.openai.com','https://api.openai.com/v1/other','https://api.openai.com?secret','https://api.openai.com/#v1','https://api.openai.com:8443'].map(baseUrl=>({...secret,baseUrl})),
+   ...['','a b',' a','a\n','a\r\nheader','\tb'].map(apiKey=>({...secret,apiKey})),
+   {...secret,provider:'uncontrolled'},
+  ]){
+   await expect(h.service.create(org,{...profile,secret:invalid})).rejects.toMatchObject({code:'CREDENTIAL_OPENAI_INVALID'});
+   await expect(h.service.rotate(org,created.id,{secret:invalid,revision:1})).rejects.toMatchObject({code:'CREDENTIAL_OPENAI_INVALID'});
+  }
+  expect(await h.service.get(org,created.id)).toEqual(created);
+ });
+ it('does not expose provider failures or mark a failed test as verified',async()=>{
+  const h=fixture(),created=await h.service.create(org,profile);
+  h.tester.test.mockRejectedValueOnce(new Error('provider canary'));
+  await expect(h.service.test(org,created.id)).rejects.toMatchObject({message:'CREDENTIAL_OPENAI_TEST_FAILED',statusCode:422});
+  expect((await h.service.get(org,created.id)).lastTestedAt).toBeNull();
+  const tested=await h.service.test(org,created.id);
+  expect(tested.lastTestedAt).not.toBeNull();
+  expect(tested.metadata).toEqual(created.metadata);
+  expect(JSON.stringify(tested)).not.toContain('canary');
+ });
+ it('retains a manual provider with its own endpoint and existing policy',async()=>{
+  const h=fixture(),legacy={...secret,baseUrl:'https://legacy.invalid/v1',provider:'legacy'};
+  const created=await h.service.create(org,{...profile,metadata:{aiPolicy:manual},secret:legacy});
+  expect(created.metadata).toEqual({aiPolicy:manual});
+  expect(await h.service.resolve(org,created.id)).toMatchObject({metadata:created.metadata,secret:legacy});
+ });
+ it('invalidates proof of access to the previous key on managed rotation in PostgreSQL',async()=>{
+  const query=vi.fn(async()=>({rows:[]}));
+  await createPostgresCredentialRepository().rotate({query} as unknown as TenantTransaction,{org,id:'record',revision:1,keyVersion:1,encrypted:'ciphertext',fingerprint:'digest'});
+  expect(query).toHaveBeenCalledWith(expect.stringMatching(/last_tested_at\s*=\s*case when type='AI_PROVIDER' and metadata \? 'openaiModel' then null else last_tested_at end/i),expect.any(Array));
+ });
 });

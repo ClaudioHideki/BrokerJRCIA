@@ -12,12 +12,17 @@ type ResponseTurn={transcript:string;reply:string;context:string;audio?:{mimeTyp
 type Turn={id:string;question:string;answer:string;audio?:Blob;fallback:boolean};
 const maxBytes=2*1024*1024;
 const formats=['audio/webm','audio/ogg','audio/mp4'] as const;
-const voiceModels=['gpt-4o-mini-transcribe','gpt-4o-mini-tts'];
-const hasVoice=(credential:Credential)=>voiceModels.every(name=>credential.models.some(model=>model.name===name));
+const voiceModels=['gpt-4o-mini-transcribe','gpt-transcribe'];
+const hasVoice=(credential:Credential)=>voiceModels.some(name=>credential.models.some(model=>model.name===name));
 const labErrors:Record<string,string>={
+  JADE_LAB_AUTH_FAILED:'A OpenAI recusou a chave. Confira a chave de API em Credenciais.',
+  JADE_LAB_ACCESS_DENIED:'A chave não tem permissão para essa operação na OpenAI.',
+  JADE_LAB_MODEL_NOT_FOUND:'O modelo não está disponível para essa chave. Confira o modelo em Credenciais.',
+  JADE_LAB_INSUFFICIENT_QUOTA:'A OpenAI informou saldo ou limite de gastos insuficiente. Confira a cobrança do projeto na OpenAI.',
+  JADE_LAB_RATE_LIMIT:'A OpenAI limitou temporariamente o uso. Aguarde antes de tentar novamente.',
   JADE_LAB_CONTEXT_INVALID:'O contexto expirou ou mudou. Limpe a conversa para começar de novo.',
   JADE_LAB_CREDENTIAL_UNAVAILABLE:'A credencial está indisponível. Confira o acesso aos modelos e atualize a página.',
-  JADE_LAB_LIMIT:'Limite de uso atingido. Confira o orçamento da credencial e aguarde para testar novamente.',
+  JADE_LAB_LIMIT:'Limite de testes atingido. Aguarde para tentar novamente.',
   JADE_LAB_DUPLICATE:'Esta mensagem já foi recebida. Não houve reenvio.',
   JADE_LAB_DRAFT_CHANGED:'O rascunho mudou. Recarregue a página antes de continuar.',
   JADE_LAB_TIMEOUT:'O tempo de resposta terminou. Não houve reenvio automático.',
@@ -41,7 +46,7 @@ function JadeLab(scope:Scope){
   const {client,id,organizationId,graph}=scope;
   const aiNodes=graph.nodes.filter(node=>node.id==='info'||node.id==='intent');
   const pinned=aiNodes.some(node=>node.data.credentialId);
-  const invalidDraft=aiNodes.some(node=>node.data.model!=='gpt-4.1-mini'||
+  const invalidDraft=aiNodes.some(node=>!['gpt-4.1-mini','gpt-4.1','gpt-6-luna'].includes(String(node.data.model))||
     (node.id==='info'&&(typeof node.data.content!=='string'||node.data.content.length>4096)));
   const [rows,setRows]=useState<Credential[]>();
   const [failed,setFailed]=useState(false);
@@ -58,7 +63,8 @@ function JadeLab(scope:Scope){
         for(const row of page.data){
           const matches=aiNodes.every(node=>!node.data.credentialId||
             (node.data.credentialId===row.id&&node.data.credentialRevision===row.revision));
-          if(matches&&row.models.some(m=>m.name==='gpt-4.1-mini'))credentials.set(row.id,row);
+          const chosen=row.openaiModel??'gpt-4.1-mini';
+          if(matches&&row.models.some(m=>m.name===chosen)&&aiNodes.every(n=>!n.data.credentialId||n.data.model===chosen))credentials.set(row.id,row);
         }
         cursor=page.nextCursor??undefined;
         if(cursor&&seen.has(cursor))throw Error('Invalid cursor');
@@ -83,14 +89,14 @@ function JadeLab(scope:Scope){
     </div>
     <p>Use apenas dados fictícios. A OpenAI processa texto e áudio e pode gerar custos. A voz da Jade é gerada por IA.</p>
     <p>Este teste de conversa e voz não executa ferramentas, consulta ERPs ou envia mensagens a clientes.</p>
-    {invalidDraft?<p role="alert">Os dois blocos da Jade devem usar gpt-4.1-mini. O texto de instruções pode ter até 4.096 caracteres.</p>:
+    {invalidDraft?<p role="alert">Confira os modelos dos dois blocos de IA. O texto de instruções pode ter até 4.096 caracteres.</p>:
       failed?<p role="alert">Não foi possível consultar as credenciais desta empresa. Recarregue a página.</p>:
       !rows?<p role="status">Buscando credenciais…</p>:!credential?<p>
-        {pinned?'Revise a credencial dos blocos da Jade. Use a mesma versão nos dois blocos.':'Habilite o modelo gpt-4.1-mini em uma credencial da empresa.'}{' '}
+        {pinned?'Revise a credencial dos blocos da Jade. Use a mesma versão nos dois blocos.':'Cadastre a chave OpenAI da empresa para conversar com a Jade.'}{' '}
         <Link to="/credentials">Configurar credenciais</Link>
       </p>:<Conversation key={credential.id+':'+credential.revision} {...scope} credential={credential}/>}
     <details className="jade-help"><summary>Modelos para texto e voz</summary>
-      <p>O texto usa gpt-4.1-mini. Para ouvir e responder em áudio, habilite também gpt-4o-mini-transcribe e gpt-4o-mini-tts na mesma credencial.</p>
+      <p>{credential?.openaiModel?'Modelo de conversa selecionado em Credenciais — '+credential.openaiModel+'. A Jade usa transcrição e voz automáticas quando disponíveis.':'O texto usa gpt-4.1-mini no modo avançado. A transcrição habilita mensagens de áudio. Se a voz estiver indisponível, a resposta fica em texto.'}</p>
     </details>
   </section>;
 }
@@ -171,7 +177,7 @@ function Conversation({client,id,revision,credential}:Scope&{credential:Credenti
       </div>
       {!allowed?<a href={'/automations/'+encodeURIComponent(id)+'/edit?area=teste'}>Abrir o Playground com áudio</a>:
         !clip&&<Capture key={captureKey} disabled={busy||!!message||!voice} setCapturing={setCapturing} onError={setError} onClip={setClip}/>}
-      {!voice&&<p>Para usar áudio, habilite os dois modelos de voz. <Link to="/credentials">Configurar credenciais</Link></p>}
+      {!voice&&<p>Para usar áudio, selecione uma credencial com transcrição. <Link to="/credentials">Configurar credenciais</Link></p>}
     </form>
     {error&&<p role="alert">{error}</p>}
   </>;

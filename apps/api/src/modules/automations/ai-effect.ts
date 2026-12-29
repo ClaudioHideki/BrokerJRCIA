@@ -7,7 +7,7 @@ import type {ExternalEffectDispatcher} from './service.js';
 import {renderAutomationIoPayload} from './io-payload.js';
 export type AiSettlement={kind:'OBSERVED';costMicros:number;inputTokens:number;outputTokens:number}|{kind:'NOT_DISPATCHED'};
 export interface AiEffectOptions{
- begin(item:OutboxRow,config:AiNodeConfig):Promise<{secret:Record<string,unknown>;model:AiModelPolicy;reservedMicros:number}>;
+ begin(item:OutboxRow,config:AiNodeConfig):Promise<{secret:Record<string,unknown>;model:AiModelPolicy;reservedMicros:number;directOpenAI?:boolean}>;
  commit(tx:TenantTransaction,item:OutboxRow,result:AiSettlement):Promise<void>;
  request(input:AutomationHttpRequest):Promise<AutomationHttpResponse>;
  audit(item:OutboxRow,detail:{outcome:string;durationMs:number;model:string;usage?:{inputTokens:number;outputTokens:number;costMicros:number}}):Promise<void>;
@@ -29,11 +29,17 @@ export function createAutomationAiEffectDispatcher(options:AiEffectOptions):Exte
   const target=validateAutomationTarget(text(preparation.secret.baseUrl)),key=text(preparation.secret.apiKey);if(!key.trim())throw Error('AUTOMATION_AI_CREDENTIAL_INVALID');
   const messages=knowledge?knowledgeMessages(knowledge,config.content):
     [{role:'system',content:instructions[config.operation]},{role:'user',content:config.content}];
-  const schema=aiStructuredResponse(config),body={model:config.model,messages,max_tokens:config.maxOutputTokens,stream:false,...(schema?{response_format:{type:'json_schema',json_schema:{name:'bounded_'+config.operation,strict:true,schema}}}:{})};
+  const openAI=target.origin==='https://api.openai.com';
+  const modelParams=openAI&&config.model==='gpt-6-luna'
+    ?{max_completion_tokens:config.maxOutputTokens,reasoning_effort:'none'}:{max_tokens:config.maxOutputTokens};
+  const schema=aiStructuredResponse(config),body={model:config.model,messages,...modelParams,...(openAI?{store:false}:{}),stream:false,...(schema?{response_format:{type:'json_schema',json_schema:{name:'bounded_'+config.operation,strict:true,schema}}}:{})};
   phase='request';const response=await options.request({method:'POST',url:new URL('/v1/chat/completions',target).href,allowedOrigins:[target.origin],headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),timeoutMs:config.timeoutMs,maxResponseBytes:config.maxResponseBytes,redirectLimit:0,retryAttempts:0});
   phase='response';if(response.outcome!=='success'||response.status<200||response.status>=300||Buffer.byteLength(response.body)>config.maxResponseBytes)throw Error('AUTOMATION_AI_RESPONSE_INVALID');
   const data=JSON.parse(response.body) as {model?:unknown;choices?:Array<{finish_reason?:unknown;message?:{content?:unknown;tool_calls?:unknown;function_call?:unknown;refusal?:unknown}}> ;usage?:{prompt_tokens?:unknown;completion_tokens?:unknown}};
-  const choice=data.choices?.[0],message=choice?.message;if(data.model!==config.model||data.choices?.length!==1||!message||(message.tool_calls!==undefined&&message.tool_calls!==null)||message.refusal||choice?.finish_reason==='length'||typeof message.content!=='string')throw Error('AUTOMATION_AI_RESPONSE_INVALID');
+  const choice=data.choices?.[0],message=choice?.message;
+  const snapshot=preparation.directOpenAI&&openAI&&((config.model==='gpt-4.1-mini'&&data.model==='gpt-4.1-mini-2025-04-14')||
+    (config.model==='gpt-4.1'&&data.model==='gpt-4.1-2025-04-14'));
+  if((data.model!==config.model&&!snapshot)||data.choices?.length!==1||!message||(message.tool_calls!==undefined&&message.tool_calls!==null)||message.refusal||choice?.finish_reason==='length'||typeof message.content!=='string')throw Error('AUTOMATION_AI_RESPONSE_INVALID');
   if(knowledge&&(message.function_call!=null||choice?.finish_reason!=='stop'))throw Error('AUTOMATION_AI_RESPONSE_INVALID');
   const inputTokens=data.usage?.prompt_tokens,outputTokens=data.usage?.completion_tokens;
   if(typeof inputTokens!=='number'||typeof outputTokens!=='number'||!Number.isSafeInteger(inputTokens)||!Number.isSafeInteger(outputTokens)||inputTokens<0||outputTokens<0||inputTokens>maximumAiInputTokens(config)||outputTokens>config.maxOutputTokens)throw Error('AUTOMATION_AI_USAGE_INVALID');

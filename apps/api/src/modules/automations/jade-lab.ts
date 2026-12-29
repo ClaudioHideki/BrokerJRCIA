@@ -6,7 +6,6 @@ import {createIntegrationSecrets} from '../integrations/secrets.js';
 import {AutomationError} from './errors.js';
 import {requireAutomationDraftAccess} from './service.js';
 import {redactJadeText} from './jade-privacy.js';
-import {jadeModels} from './jade-voice.js';
 import {runJadeLabTurn,type JadeLabCredential,type JadeLabTurnInput,type JadeLabTurnResult} from './jade-lab-openai.js';
 
 const positive=z.number().int().positive();
@@ -53,8 +52,10 @@ export function createJadeLab(options:Options){
      typeof credential.secret.apiKey!=='string'||!credential.secret.apiKey.trim()||
      !/^https:\/\/api\.openai\.com(?:\/v1)?\/?$/u.test(String(credential.secret.baseUrl)))throw denied();
   const models=policy.data.models;
-  const chat=models.find(m=>m.name==='gpt-4.1-mini');
-  if(!chat||audio&&Object.values(jadeModels).some(name=>!models.some(m=>m.name===name)))throw denied();
+  const direct=credential.metadata.openaiModel;
+  const chat=models.find(m=>m.name===(direct??'gpt-4.1-mini'));
+  if(!chat||!['gpt-6-luna','gpt-4.1-mini','gpt-4.1'].includes(chat.name)||
+     audio&&!models.some(m=>['gpt-transcribe','gpt-4o-mini-transcribe'].includes(m.name)))throw denied();
   // A separate, conservative test allowance. Never create fake customer executions or bill a production outbox.
   const instructions=await options.transact(org,async tx=>{
    await requireAutomationDraftAccess(tx,org);
@@ -63,7 +64,8 @@ export function createJadeLab(options:Options){
     [org,id,revision])).rows[0];
    const info=draft?.graph.nodes.find(n=>n.id==='info'&&n.type==='ai-generate');
    const intent=draft?.graph.nodes.find(n=>n.id==='intent'&&n.type==='ai-classify');
-   if(!info||!intent||info.data.model!==chat.name||intent.data.model!==chat.name||
+   if(!info||!intent||[info,intent].some(node=>
+     (node.data.credentialId||!direct)&&node.data.model!==chat.name)||
       typeof info.data.content!=='string'||info.data.content.length>4096)throw stale();
    for(const node of [info,intent]){
     if(node.data.credentialId&&(node.data.credentialId!==credentialId||node.data.credentialRevision!==credentialRevision))throw denied();
@@ -71,7 +73,7 @@ export function createJadeLab(options:Options){
    if(!(await tx.query(`select id from automation_credentials where organization_id=$1 and id=$2 and revision=$3
     and type='AI_PROVIDER' and status='ACTIVE' for share`,[org,credentialId,credentialRevision])).rowCount)throw denied();
    const instructions=redactJadeText(info.data.content.replace(/\{\{[^{}]*\}\}/gu,'')).slice(0,4096);
-   const ceiling=estimateAiCost(chat,{inputTokens:8192+Buffer.byteLength(JSON.stringify(history))+Buffer.byteLength(instructions)
+   const ceiling=direct?0:estimateAiCost(chat,{inputTokens:8192+Buffer.byteLength(JSON.stringify(history))+Buffer.byteLength(instructions)
       +(audio?8192:Buffer.byteLength(input.message!)),outputTokens:400});
    await tx.query("select pg_advisory_xact_lock(hashtextextended('jade-lab:'||$1::text,0))",[org]);
    if((await tx.query('select id from automation_io_audit where organization_id=$1 and id=$2',[org,turnId])).rowCount)
@@ -99,6 +101,9 @@ export function createJadeLab(options:Options){
   }catch(error){
    const code=error instanceof Error?error.message:'';
    if(code==='JADE_LAB_CREDENTIAL_UNAVAILABLE')throw denied();
+   if(['JADE_LAB_AUTH_FAILED','JADE_LAB_ACCESS_DENIED','JADE_LAB_MODEL_NOT_FOUND'].includes(code))
+     throw new AutomationError(code,422);
+   if(code==='JADE_LAB_INSUFFICIENT_QUOTA'||code==='JADE_LAB_RATE_LIMIT')throw new AutomationError(code,429);
    if(code==='JADE_LAB_TIMEOUT')throw new AutomationError(code,504);
    if(code==='JADE_LAB_INPUT_INVALID'||code==='JADE_LAB_TRANSCRIPTION_FAILED')throw new AutomationError(code,422);
    throw new AutomationError('JADE_LAB_UNAVAILABLE',503);
