@@ -16,6 +16,7 @@ interface Context {
   bindingId:string; bindingRevision:number; bindingStatus:string; bindingAutomation:string; bindingVersion:number;
   ownerRevision:number; ownerExecutor:string; ownerAutomation:string|null; ownerVersion:number|null; remoteBinding:string|null;
   botPublicId:string|null; botOrigin:string|null; deleting:boolean; tenantStatus:string; featureEnabled:boolean;
+  individualBrokerMeta:boolean;
   mode:string; controlRevision:number|null; controlState:string|null; cycle:number|null; remoteId:string|null;
   controlIntegration:string|null;controlDestination:number|null;controlAccount:string|null;controlInbox:string|null;
   mappedRemoteId:string|null; sessionId:string|null; sessionRevision:number|null; sessionState:string|null;
@@ -27,6 +28,7 @@ async function context(tx:TenantTransaction,org:string,executionId:string):Promi
     b.revision AS "bindingRevision",b.status AS "bindingStatus",b.automation_id AS "bindingAutomation",b.version AS "bindingVersion",
     own.revision AS "ownerRevision",own.executor AS "ownerExecutor",own.automation_id AS "ownerAutomation",own.version AS "ownerVersion",own.remote_binding_id AS "remoteBinding",
     ch.bot_public_id AS "botPublicId",ch.bot_origin_reference AS "botOrigin",(ch.deleting_at IS NOT NULL) AS deleting,
+    (ch.provider='META' AND ch.transport='BROKER_TRANSPORT' AND m.recipient_kind='INDIVIDUAL') AS "individualBrokerMeta",
     tenant.status AS "tenantStatus",feature.enabled AS "featureEnabled",m.mode,c.revision AS "controlRevision",c.state AS "controlState",
     c.cycle,c.remote_conversation_id AS "remoteId",cm.remote_conversation_id AS "mappedRemoteId",
     c.integration_id AS "controlIntegration",c.destination_revision AS "controlDestination",c.account_id AS "controlAccount",c.inbox_id AS "controlInbox",
@@ -135,7 +137,7 @@ export function createPostgresHandoffRepository():HandoffRepository {
       // A live message in JRC can advance the revision between context and open.
       // Wait before reserving the handoff, never replay a dispatched command.
       const branef=process.env.BRANEF_PERMANENT_REENTRY_SCOPE===[item.organizationId,c.channelId,scope.integrationId,scope.accountId,scope.inboxId].join('/');
-      const copying=branef&&ready&&!pending&&Boolean((await tx.query(`SELECT 1 FROM integration_jobs j
+      let copying=branef&&ready&&!pending&&Boolean((await tx.query(`SELECT 1 FROM integration_jobs j
         JOIN messaging_messages m ON m.organization_id=j.organization_id AND m.id=j.message_id
         WHERE j.organization_id=$1 AND j.integration_id=$2 AND m.channel_id=$3 AND m.conversation_id=$4
           AND j.kind='MIRROR_MESSAGE' AND j.status IN ('PENDING','RUNNING')
@@ -143,6 +145,28 @@ export function createPostgresHandoffRepository():HandoffRepository {
           AND j.payload->>'historySyncVersion' IS DISTINCT FROM '2'
           AND m.source IN ('CONTACT','AUTOMATION') LIMIT 1`,
         [item.organizationId,scope.integrationId,c.channelId,c.conversationId])).rowCount);
+      if(!branef&&config.data.handoffVersion===4&&c.individualBrokerMeta&&ready&&!pending){
+        // The trigger queues one job per state. A later status job need not hold an
+        // already copied message. Only inputs and sends of this execution count.
+        copying=Boolean((await tx.query(`SELECT 1 FROM messaging_messages m
+          WHERE m.organization_id=$1 AND m.channel_id=$2 AND m.conversation_id=$3 AND NOT m.is_historical
+            AND ((m.source='CONTACT' AND EXISTS (
+              SELECT 1 FROM automation_events e WHERE e.organization_id=m.organization_id
+                AND e.event_key='message:'||m.id::text AND e.execution_id=$4 AND e.type='MESSAGE'
+                AND e.status='CONSUMED' AND e.admitted_at IS NOT NULL))
+            OR (m.source='AUTOMATION' AND EXISTS (
+              SELECT 1 FROM automation_outbox o WHERE o.organization_id=m.organization_id
+                AND o.execution_id=$4 AND o.ordinal<$5 AND o.kind IN ('SEND_TEXT','SEND_MEDIA')
+                AND m.idempotency_key=(CASE WHEN o.kind='SEND_MEDIA' THEN 'automation-media:' ELSE 'automation:' END)||o.id::text)))
+            AND NOT EXISTS (
+              SELECT 1 FROM chatwoot_mirror_attempts a WHERE a.organization_id=m.organization_id
+                AND a.integration_id=$6 AND a.destination_revision=$7 AND a.remote_conversation_id=$8
+                AND a.message_id=m.id AND a.channel_id=m.channel_id AND a.conversation_id=m.conversation_id
+                AND a.account_id=$9 AND a.inbox_id=$10 AND a.transport='BROKER_TRANSPORT'
+                AND a.state='CONFIRMED' AND a.remote_message_id IS NOT NULL)
+          LIMIT 1`,[item.organizationId,c.channelId,c.conversationId,item.executionId,item.ordinal,
+          scope.integrationId,scope.destinationRevision,c.remoteId,scope.accountId,scope.inboxId])).rowCount);
+      }
       if(!ready||pending||copying) {
         if(['HUMAN','PAUSED','RECONCILE'].includes(gate.state))return bad('HANDOFF_REMOTE_CONTROL_CHANGED');
         if(Date.now()-new Date(row.createdAt).getTime()<120000)return {result:{kind:'NOT_SENT',error:uncertain?'HANDOFF_PREVIOUS_MESSAGE_UNCERTAIN':pending?'HANDOFF_WAITING_MESSAGE_DELIVERY':copying?'HANDOFF_WAITING_MESSAGE_MIRROR':'HANDOFF_WAITING_CONVERSATION_MAP',retryAt:new Date(Date.now()+2000)}};

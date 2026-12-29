@@ -12,7 +12,7 @@ import {createHandoffReadiness} from '../../src/modules/attendance/handoff-readi
 import {assertHandoffBinding} from '../../src/modules/attendance/handoff-binding.js';
 import {ChatwootClient} from '../../src/modules/integrations/chatwoot-client.js';
 import {createChatwootAttendanceService} from '../../src/modules/integrations/chatwoot-attendance-service.js';
-import {initializeChatwootAttendanceMap,recordChatwootAttendanceEvent} from '../../src/modules/integrations/chatwoot-attendance-store.js';
+import {beginChatwootMirrorAttempt,confirmChatwootMirrorAttempt,initializeChatwootAttendanceMap,recordChatwootAttendanceEvent} from '../../src/modules/integrations/chatwoot-attendance-store.js';
 
 describe('central inbox queue V4 in a disposable PostgreSQL database',()=>{
   let db:Awaited<ReturnType<typeof attendanceDatabase>>;
@@ -115,8 +115,33 @@ describe('central inbox queue V4 in a disposable PostgreSQL database',()=>{
       [t.org,t.conversation])).rows;
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({state:'ACCEPTED',content:{type:'TEXT',text:'Escolha\n1 - Fila geral\n2 - Encerrar'}});
-    const choose=async()=>{
-      const choice={...input,eventKey:'select-synthetic',text:'1'};
+    const contact=async(historical=false):Promise<string>=>(await pool.query(`INSERT INTO messaging_messages
+      (organization_id,channel_id,conversation_id,direction,source,content,state,is_historical)
+      VALUES($1,$2,$3,'INCOMING','CONTACT','{"type":"TEXT","text":"1"}','DELIVERED',$4) RETURNING id`,
+      [t.org,t.channel,t.conversation,historical])).rows[0].id;
+    const mirror=async(messageId:string,remoteMessageId:number|null)=>{
+      const leaseToken=randomUUID();
+      const job=(await pool.query(`UPDATE integration_jobs SET status='RUNNING',lease_token=$4,lease_expires_at=now()+interval '2 minutes'
+        WHERE organization_id=$1 AND integration_id=$2 AND message_id=$3 AND kind='MIRROR_MESSAGE' AND status='PENDING'
+          AND dedupe_key IN ('message:'||$3::uuid::text||':SENT','message:'||$3::uuid::text||':DELIVERED') RETURNING id`,
+        [t.org,t.integration,messageId,leaseToken])).rows;
+      expect(job).toHaveLength(1);
+      const attempt=await db.transact(t.org,tx=>beginChatwootMirrorAttempt(tx,scope,
+        {jobId:job[0].id,leaseToken,messageId,conversationId:t.conversation,remoteConversationId:51}));
+      if(remoteMessageId===null){
+        await pool.query("UPDATE chatwoot_mirror_attempts SET state='UNKNOWN' WHERE organization_id=$1 AND id=$2",[t.org,attempt.id]);
+      }else{
+        await db.transact(t.org,tx=>confirmChatwootMirrorAttempt(tx,scope,{attemptId:attempt.id,remoteMessageId}));
+        await pool.query('INSERT INTO chatwoot_messages(organization_id,integration_id,message_id,remote_message_id) VALUES($1,$2,$3,$4)',
+          [t.org,t.integration,messageId,remoteMessageId]);
+      }
+      await pool.query('UPDATE integration_jobs SET status=$3,lease_token=NULL,lease_expires_at=NULL WHERE organization_id=$1 AND id=$2',
+        [t.org,job[0].id,remoteMessageId===null?'UNKNOWN':'SUCCEEDED']);
+    };
+    const retry=async()=>{await pool.query("UPDATE automation_outbox SET available_at=now() WHERE organization_id=$1 AND kind='HANDOFF'",[t.org]);};
+    const choose=async(defer?:'text'|'contact')=>{
+      const incoming=await contact();
+      const choice={...input,eventKey:'message:'+incoming,text:'1'};
       expect(await router.route(t.org,choice)).toMatchObject({resumed:true});
       expect(await router.route(t.org,choice)).toMatchObject({duplicate:true,execution:null});
       expect(await worker()).toMatchObject({status:'HANDOFF'});
@@ -126,8 +151,11 @@ describe('central inbox queue V4 in a disposable PostgreSQL database',()=>{
       await pool.query("UPDATE messaging_messages SET state='SENT' WHERE organization_id=$1 AND id=$2 AND source='AUTOMATION'",
         [t.org,messages[0].id]);
       await pool.query('DELETE FROM messaging_outbox WHERE organization_id=$1',[t.org]);
-      await pool.query("UPDATE automation_outbox SET available_at=now() WHERE organization_id=$1 AND kind='HANDOFF'",[t.org]);
+      if(defer!=='text')await mirror(messages[0].id,201);
+      if(defer!=='contact')await mirror(incoming,202);
+      await retry();
       reads.length=0;
+      return defer==='contact'?incoming:messages[0].id as string;
     };
     const state=async()=>{
       const operations=(await pool.query('SELECT id,phase,state,confirmed_by,last_error,snapshot FROM attendance_handoff_operations WHERE organization_id=$1 AND conversation_id=$2',
@@ -143,8 +171,58 @@ describe('central inbox queue V4 in a disposable PostgreSQL database',()=>{
       await pool.query("UPDATE automation_outbox SET lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND kind='HANDOFF'",[t.org]);
       await pool.query("UPDATE attendance_handoff_operations SET next_check_at=now()-interval '1 second' WHERE organization_id=$1",[t.org]);
     };
-    return {...t,graph,queue,canonical,claims,flags,reads,writes,endpoint,input,router,worker,dispatch,handoff,choose,state,expire};
+    return {...t,graph,queue,canonical,claims,flags,reads,writes,endpoint,input,router,worker,dispatch,handoff,choose,state,expire,contact,mirror,retry};
   }
+
+  it.each(['text','contact'] as const)('waits for the current %s mirror before opening, then reconciles a lost response once',async deferred=>{
+    const t=await scenario(),id=await t.choose(deferred);
+    expect(await t.dispatch()).toMatchObject({status:'NOT_SENT'});
+    expect(t.writes).toEqual([]);expect(t.reads).toEqual([]);
+    expect((await db.database.pool.query("SELECT status,last_error FROM automation_outbox WHERE organization_id=$1 AND kind='HANDOFF'",[t.org])).rows)
+      .toEqual([{status:'PENDING',last_error:'HANDOFF_WAITING_MESSAGE_MIRROR'}]);
+    expect((await db.database.pool.query("SELECT id FROM attendance_handoff_operations WHERE organization_id=$1",[t.org])).rows).toEqual([]);
+    await t.mirror(id,203);
+    await t.retry();t.flags.loseResponse=true;
+    expect(await t.dispatch()).toMatchObject({status:'UNKNOWN'});
+    await t.expire();
+    expect(await t.handoff().reconcileOnce(t.org)).toMatchObject({state:'APPLIED'});
+    expect(await t.dispatch()).toEqual({processed:false});
+    expect(t.writes).toEqual([{path:t.endpoint,body:{status:'open'}}]);
+  });
+
+  it('ignores a different queue, unrelated contact and history while confirmed messages have pending status jobs',async()=>{
+    const blocked=await scenario(),ready=await scenario();
+    await blocked.choose('contact');
+    await ready.contact();await ready.contact(true);
+    await ready.choose();
+    expect(await blocked.dispatch()).toMatchObject({status:'NOT_SENT'});
+    expect(await ready.dispatch()).toMatchObject({status:'SENT'});
+    expect(ready.writes).toEqual([{path:ready.endpoint,body:{status:'open'}}]);
+    expect(blocked.writes).toEqual([]);
+  });
+
+  it('never opens on the mirror deadline when only the provider confirmed the text',async()=>{
+    const t=await scenario();await t.choose('text');
+    await db.database.pool.query(`UPDATE automation_outbox SET created_at=now()-interval '121 seconds',available_at=now()
+      WHERE organization_id=$1 AND kind='HANDOFF'`,[t.org]);
+    expect(await t.dispatch()).toMatchObject({status:'FAILED'});
+    expect((await t.state()).operation).toMatchObject({state:'ACTION_REQUIRED',last_error:'HANDOFF_MESSAGE_MIRROR_TIMEOUT'});
+    expect(t.writes).toEqual([]);
+  });
+
+  it('keeps an uncertain mirror untouched and requires action at the deadline without opening',async()=>{
+    const t=await scenario(),incoming=await t.choose('contact');
+    await t.mirror(incoming,null);
+    expect(await t.dispatch()).toMatchObject({status:'NOT_SENT'});
+    await db.database.pool.query(`UPDATE automation_outbox SET created_at=now()-interval '121 seconds',available_at=now()
+      WHERE organization_id=$1 AND kind='HANDOFF'`,[t.org]);
+    expect(await t.dispatch()).toMatchObject({status:'FAILED'});
+    expect((await t.state()).operation).toMatchObject({state:'ACTION_REQUIRED',last_error:'HANDOFF_CONVERSATION_MAP_TIMEOUT'});
+    expect((await db.database.pool.query('SELECT state FROM chatwoot_mirror_attempts WHERE organization_id=$1 AND message_id=$2',
+      [t.org,incoming])).rows).toEqual([{state:'UNKNOWN'}]);
+    expect(await t.dispatch()).toEqual({processed:false});
+    expect(t.writes).toEqual([]);
+  });
 
   it('selects a queue once, waits for text delivery and persists exactly one verified opening and receipt',async()=>{
     const t=await scenario();

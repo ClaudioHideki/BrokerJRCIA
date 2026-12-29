@@ -3,6 +3,8 @@
 
 ## 28/12 · Transferência para a fila geral do JRC Conversas
 
+- [x] Aguardar o espelho confirmado das mensagens da execução antes de abrir a fila V4 na Meta individual via Broker. Quatro regressões reproduzidas e dez cenários aprovados após o ajuste.
+
 - [x] Criar o destino explícito de fila por caixa e revisar as orientações em português para credencial, vínculo e atendimento.
 - [x] Testar reabertura, concorrência humana, perda da resposta, isolamento de empresas e ausência de membros. Ver [limites do contrato](docs/validation/flow-fila-central-v4.md).
 - [ ] Homologar em caixa autorizada com visibilidade compartilhada e acesso comprovado da equipe antes de vincular uma automação real.
