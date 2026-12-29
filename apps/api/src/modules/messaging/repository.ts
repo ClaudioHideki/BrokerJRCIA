@@ -1,4 +1,5 @@
 import {canDispatch} from '../meta-onboarding/observation.js';
+import {jadeReopenStillValid} from './jade-reopen.js';
 import {ordinaryQrReceipt} from '../evolution-fleet/dispatch-trace.js';
 import {settleResolvedPhysicalCycles} from '../attendance/resolved-cycle.js';
 import { isOrganizationActive } from "../tenancy/operational-limits.js";
@@ -103,6 +104,8 @@ interface ChannelDatabaseRow extends QueryResultRow, MessagingChannel {}
 interface ContactDatabaseRow extends QueryResultRow, MessagingContact {}
 interface ConversationDatabaseRow extends QueryResultRow, Conversation {}
 interface ClaimDatabaseRow extends QueryResultRow {
+  jadeReopenDigest?: string | null;
+  messageIdempotencyKey?: string | null;
   message?: Message;
   contact?: MessagingContact;
   channel?: MessagingChannel;
@@ -203,6 +206,8 @@ const CONVERSATION_COLUMNS = `
 `;
 
 const CLAIM_COLUMNS = `
+  CASE WHEN message.source='OPERATOR' AND message.idempotency_key LIKE 'jade-reopen:v1:%'
+    THEN COALESCE(message.idempotency_body_hash,'') END AS "jadeReopenDigest",
   message.id AS "messageId", message.organization_id AS "messageOrganizationId",
   message.channel_id AS "messageChannelId", message.conversation_id AS "messageConversationId",
   message.direction AS "messageDirection", message.source AS "messageSource",
@@ -252,9 +257,11 @@ function asMessage(row: MessageDatabaseRow): Message {
 }
 
 function asClaim(row: ClaimDatabaseRow): OutboxClaim {
+  const reopen = row.jadeReopenDigest == null ? {} : {jadeReopenDigest:row.jadeReopenDigest};
   if(row.channelTransport==='CENTRAL_TRANSPORT')throw new MessagingRepositoryError('INVALID_OUTBOX_CLAIM',409);
   if (row.message && row.contact && row.channel) {
     return {
+      ...reopen,
       message: row.message,
       contact: row.contact,
       channel: row.channel,
@@ -263,6 +270,7 @@ function asClaim(row: ClaimDatabaseRow): OutboxClaim {
     };
   }
   return {
+    ...reopen,
     message: {
       id: row.messageId!,
       organizationId: row.messageOrganizationId!,
@@ -1384,7 +1392,9 @@ export function createPostgresMessagingRepository(): MessagingRepository {
       if(channel)await lockAttendanceChannelRead(transaction,input.organizationId,channel.channel_id);
       const selected = first(
         await transaction.query<ClaimDatabaseRow>(
-          `SELECT ${CLAIM_COLUMNS}, message.requires_opt_in AS "requiresOptIn",                (channel.credential_reference NOT LIKE 'meta-db:%' OR EXISTS (
+          `SELECT ${CLAIM_COLUMNS}, message.requires_opt_in AS "requiresOptIn",
+                message.idempotency_key AS "messageIdempotencyKey",
+                (channel.credential_reference NOT LIKE 'meta-db:%' OR EXISTS (
                   SELECT 1 FROM meta_connections connection
                    WHERE connection.organization_id=channel.organization_id
                      AND connection.channel_id=channel.id
@@ -1484,7 +1494,8 @@ export function createPostgresMessagingRepository(): MessagingRepository {
         selected.mode === "HUMAN"
       )
         reason = "CONVERSATION_PAUSED";
-      else if (!automationMediaAllowed||(selected as ClaimDatabaseRow & {flowAllowed?:boolean}).flowAllowed===false)
+      else if (!automationMediaAllowed||(selected as ClaimDatabaseRow & {flowAllowed?:boolean}).flowAllowed===false
+        || !(await jadeReopenStillValid(transaction,claim.message,selected.messageIdempotencyKey)))
         reason = "FLOW_REVOKED";
       else {
         const updated = first(

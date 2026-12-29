@@ -10,6 +10,7 @@ import type {
 } from "./types.js";
 import { MediaError } from "@jrc/providers";
 
+import { jadeReopenDigest } from './jade-reopen.js';
 export interface DispatchPorts {
   /** Must open and close its own short transaction, rechecking lease and policy. */
   validate(claim: OutboxClaim): Promise<boolean>;
@@ -106,12 +107,15 @@ export function inspectTemplateComponents(
 function preflightTemplate(
   content: TemplateMessageContent,
   templates: readonly MetaMessageTemplate[],
+  claim: OutboxClaim,
 ): TemplatePreflight {
   const matches = templates.filter(
     (template) =>
       template.name === content.name && template.language === content.language,
   );
-  if (matches.length !== 1 || matches[0]?.status !== "APPROVED") {
+  if (matches.length !== 1 || matches[0]?.status !== "APPROVED" ||
+      (claim.jadeReopenDigest !== undefined && (matches[0].category !== 'UTILITY' ||
+        claim.jadeReopenDigest !== jadeReopenDigest(claim.message.conversationId, matches[0])))) {
     return {
       accepted: false,
       canonicalErrorCode: "META_TEMPLATE_NOT_APPROVED",
@@ -250,7 +254,7 @@ export async function dispatchClaim(
       return;
     }
 
-    const preflight = preflightTemplate(content, templates);
+    const preflight = preflightTemplate(content, templates, claim);
     if (!preflight.accepted) {
       await ports.complete(claim, {
         state: "FAILED",

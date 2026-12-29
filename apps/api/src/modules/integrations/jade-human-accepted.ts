@@ -1,4 +1,4 @@
-import {createHash,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import type {MetaCloudClient} from '@jrc/providers';
 import type {TenantTransaction} from '../../db/tenant-transaction.js';
@@ -7,6 +7,7 @@ import {readJadeConfig} from '../automations/jade-native-runtime.js';
 import {JadeErpProfilesSchema} from '../jade-identity/configured.js';
 import {inspectTemplateComponents} from '../messaging/dispatcher.js';
 import {createPostgresMessagingRepository} from '../messaging/repository.js';
+import {jadeReopenDigest,jadeReopenKey} from '../messaging/jade-reopen.js';
 import type {MessagingChannel} from '../messaging/types.js';
 import {requireActiveOrganization} from '../tenancy/operational-limits.js';
 import type {ChatwootClient} from './chatwoot-client.js';
@@ -52,7 +53,6 @@ interface Dependencies {
   validateTarget:ReturnType<typeof createChatwootAttendanceService>['validateTarget'];
 }
 const changed=()=>new IntegrationError('JADE_ACCEPTANCE_CONTEXT_CHANGED',409);
-const key=(sessionId:string)=>'jade-reopen:v1:'+sessionId;
 
 async function snapshot(tx:TenantTransaction,cfg:JadeReopen,delivery:Delivery,event:Event,lock:boolean){
   const s=cfg.scope;
@@ -153,7 +153,7 @@ export async function consumeJadeHumanAccepted(cfg:JadeReopen,delivery:Delivery,
       ||channel.phoneNumberId!==first.channel.phoneNumberId||channel.providerAccountId!==first.channel.providerAccountId)throw changed();
     const content={type:'TEMPLATE' as const,name:template.name,language:template.language,variables:[]};
     await createPostgresMessagingRepository().enqueueOutgoing(tx,{id:randomUUID(),organizationId:org,channelId:scope.channelId,
-      conversationId:row.conversationId,source:'OPERATOR',content,policy:{requireOptIn:true},idempotencyKey:key(row.sessionId),
-      bodyHash:createHash('sha256').update(JSON.stringify({conversationId:row.conversationId,content})).digest('hex')});
+      conversationId:row.conversationId,source:'OPERATOR',content,policy:{requireOptIn:true},idempotencyKey:jadeReopenKey(row.sessionId),
+      bodyHash:jadeReopenDigest(row.conversationId,approved)});
   });
 }

@@ -115,6 +115,7 @@ export interface Message {
 }
 
 export interface OutboxClaim {
+  jadeReopenDigest?: string;
   message: Message;
   contact: MessagingContact;
   channel: MessagingChannel;

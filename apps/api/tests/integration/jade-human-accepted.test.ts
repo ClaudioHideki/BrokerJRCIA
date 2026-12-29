@@ -9,6 +9,8 @@ import {createChatwootService} from '../../src/modules/integrations/chatwoot-ser
 import {createIntegrationSecrets} from '../../src/modules/integrations/secrets.js';
 import {ChatwootClient} from '../../src/modules/integrations/chatwoot-client.js';
 import {readJadeReopen} from '../../src/modules/integrations/jade-human-accepted.js';
+import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
+import {dispatchClaim} from '../../src/modules/messaging/dispatcher.js';
 
 let h:Awaited<ReturnType<typeof attendanceDatabase>>;
 beforeAll(async()=>{h=await attendanceDatabase()},240000);
@@ -162,4 +164,52 @@ it('aceite assinado só gera um modelo após 24h, mesmo com concorrência e reat
     expect(await webhook({...base,agent_id:13,delivery_id:randomUUID()})).toEqual(accepted);
   }finally{await app.close()}
   expect(await queued()).toEqual([{content:{type:'TEMPLATE',name:template.name,language:'pt_BR',variables:[]},requires_opt_in:true}]);
+
+  // Exercise the worker's last check on the same queued template, without calling Meta.
+  const repo=createPostgresMessagingRepository();
+  await h.transact(org,async tx=>{
+    await tx.query('SAVEPOINT before_claim');
+    const claims=await repo.claimOutgoing(tx,{organizationId:org,workerId:randomUUID(),now:new Date(),leaseMs:120000,limit:2});
+    expect(claims).toHaveLength(1);
+    const {message,leaseToken}=claims[0]!;
+    for(const replacement of [{id:'2'},{category:'MARKETING'},{components:[{type:'BODY',text:'Different content'}]},{}]){
+      const sent=vi.fn(async()=>({status:'ACCEPTED' as const,upstreamMessageId:'synthetic'}));
+      const complete=vi.fn(async()=>{});
+      await dispatchClaim(claims[0]!,{
+        resolveClient:async()=>({listTemplates:async()=>[{...template,...replacement}],sendText:sent,sendTemplate:sent}),
+        validate:async()=>true,complete,
+      });
+      const changed=Object.keys(replacement).length>0;
+      expect(sent).toHaveBeenCalledTimes(changed?0:1);
+      expect(complete).toHaveBeenCalledWith(claims[0],changed
+        ?{state:'FAILED',canonicalErrorCode:'META_TEMPLATE_NOT_APPROVED',retrySafe:false}
+        :{state:'SENT',upstreamMessageId:'synthetic'});
+    }
+    const validate=()=>repo.validateClaim(tx,{organizationId:org,messageId:message.id,leaseToken});
+    await tx.query('SAVEPOINT claimed');
+    const expectRevoked=async()=>{
+      expect(await validate()).toEqual({eligible:false,reason:'FLOW_REVOKED'});
+      const result=await tx.query(`SELECT m.state,m.canonical_error_code,o.message_id FROM messaging_messages m
+        LEFT JOIN messaging_outbox o ON o.organization_id=m.organization_id AND o.message_id=m.id
+        WHERE m.organization_id=$1 AND m.id=$2`,[org,message.id]);
+      expect(result.rows).toEqual([{state:'FAILED',canonical_error_code:'FLOW_REVOKED',message_id:null}]);
+      await tx.query('ROLLBACK TO SAVEPOINT claimed');
+    };
+    await tx.query(`INSERT INTO messaging_messages(organization_id,channel_id,conversation_id,direction,source,content,state,created_at)
+      VALUES($1,$2,$3,'INCOMING','CONTACT','{"type":"TEXT","text":"Synthetic reply"}','DELIVERED',now())`,[org,channel,conversation]);
+    await expectRevoked();
+    await tx.query("UPDATE attendance_sessions SET state='RESOLVED' WHERE organization_id=$1 AND id=$2",[org,session]);
+    await expectRevoked();
+    await tx.query("UPDATE chatwoot_attendance_controls SET state='PAUSED' WHERE organization_id=$1 AND conversation_id=$2",[org,conversation]);
+    await expectRevoked();
+    await tx.query("UPDATE messaging_conversations SET mode='BOT' WHERE organization_id=$1 AND id=$2",[org,conversation]);
+    await expectRevoked();
+    await tx.query("UPDATE chatwoot_attendance_observations SET event=$3 WHERE organization_id=$1 AND id=$2",
+      [org,observation,JSON.stringify({...JSON.parse(observed(13)),teamId:5})]);
+    await expectRevoked();
+    await tx.query("UPDATE chatwoot_accounts SET credential_version=credential_version+1 WHERE organization_id=$1 AND account_id=7",[org]);
+    await expectRevoked();
+    expect(await validate()).toMatchObject({eligible:true,claim:{message:{id:message.id,state:'SENDING'}}});
+    await tx.query('ROLLBACK TO SAVEPOINT before_claim');
+  });
 },180000);
