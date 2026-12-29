@@ -101,6 +101,12 @@ insert into chatwoot_attendance_observations values ('o','event','old','c','i',3
     await db.query("insert into messaging_messages values ('o','pending','old','OUTGOING','UNKNOWN',100,'OPERATOR','c',false)");
     assert.equal(await resumeAfterVerifiedClosure(), false);
     await db.query("delete from messaging_messages where id='pending'");
+    await db.query(`
+      insert into integration_jobs values ('o','i',null,'PENDING','reply','CHATWOOT_REPLY','{"attendanceObservationId":"followup"}');
+    `);
+    await assert.rejects(resumeAfterVerifiedClosure(), /CHATWOOT_REENTRY_REPLY_PENDING/);
+    assert.equal(await owner(), 'old');
+    await db.query("update integration_jobs set status='SUCCEEDED' where id='reply'");
     assert.equal(await resumeAfterVerifiedClosure(), true);
     assert.equal(await owner(), 'new');
     await db.query('ROLLBACK TO SAVEPOINT public_followup');
