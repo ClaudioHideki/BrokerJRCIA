@@ -172,7 +172,7 @@ it('discards on cancel, stops the microphone and submits only after an explicit 
   const player=await screen.findByLabelText('Resposta da Jade com voz gerada por IA');
   expect(player).toHaveAttribute('controls');
   expect(player).not.toHaveAttribute('autoplay');
-  expect(player).toHaveAttribute('src','blob:fake-audio');
+  await waitFor(()=>expect(player).toHaveAttribute('src','blob:fake-audio'));
   expect(posts()[0]?.body.audio).toEqual({mimeType:'audio/webm',base64:'YWJj'});
   expect(posts()[0]?.body).not.toHaveProperty('message');
   fireEvent.click(button('Limpar conversa'));
