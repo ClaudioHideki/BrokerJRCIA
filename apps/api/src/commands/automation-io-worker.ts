@@ -9,6 +9,7 @@ import {createOutboxDispatcher} from '../modules/automations/service.js';
 import {createAutomationAiEffectDispatcher} from '../modules/automations/ai-effect.js';
 import {createAiBudgetService} from '../modules/automations/ai-budget.js';
 import {createAutomationHttpEffectDispatcher} from '../modules/automations/http-effect.js';
+import {createAgentAuthorityCheck,createN8nAgentGuard} from '../modules/automations/n8n-agent-guard.js';
 import {automationCodeInput,renderAutomationIoPayload} from '../modules/automations/io-payload.js';
 import {createPostgresAutomationRepository,type OutboxRow} from '../modules/automations/repository.js';
 import {createCredentialService,createCredentialVault} from '../modules/automation-integrations/credentials.js';
@@ -30,7 +31,8 @@ export async function runAutomationIoWorker(environment:NodeJS.ProcessEnv=proces
  const ai=createAiExecutor({resolveProvider:async(org,id)=>{const resolved=await credentials.resolve(org,id),secret=resolved.secret,baseUrl=text(secret.baseUrl),apiKey=text(secret.apiKey),provider=text(secret.provider)||'openai-compatible';if(resolved.type!=='AI_PROVIDER'||!baseUrl||!apiKey)throw new Error('AUTOMATION_AI_CREDENTIAL_INVALID');return createOpenAiCompatibleAdapter({baseUrl,apiKey,provider,request:safeHttp});},audit:async event=>transact(event.organizationId,tx=>tx.query(`insert into automation_io_audit(organization_id,execution_id,node_id,kind,outcome,duration_ms,detail) values($1,$2,$3,'IO_AI',$4,$5,$6)`,[event.organizationId,event.executionId??null,event.nodeId,event.outcome,event.durationMs,JSON.stringify({provider:event.provider,model:event.model,usage:event.usage})]).then(()=>undefined))});
  const budget=createAiBudgetService({transact,resolveCredential:async(tx,org,id)=>{const row=await credentials._repository.get(tx,org,id,true);if(!row)throw Error('AUTOMATION_AI_CREDENTIAL_UNAVAILABLE');return {...row,secret:createCredentialVault(config.keyring).open(row)};}});
  const boundedAi=createAutomationAiEffectDispatcher({...budget,request:safeHttp,audit:async(item,detail)=>audit(item,detail.outcome,Date.now()-detail.durationMs,text(item.payload.credentialId),{model:detail.model,...(detail.usage?{usage:detail.usage}:{}),priceBasis:'TENANT_CONFIGURED_ESTIMATE'})});
- const http=createAutomationHttpEffectDispatcher({request:safeHttp,resolveCredential:credentials.resolve,audit});
+ const agentGuard=createN8nAgentGuard(environment.FLOW_N8N_AGENT_LAB_JSON,createAgentAuthorityCheck(transact));
+ const http=createAutomationHttpEffectDispatcher({request:safeHttp,resolveCredential:credentials.resolve,audit,agentGuard});
  const outbox=createOutboxDispatcher({transact,repository,enabled},{dispatch:async item=>{if(item.kind==='IO_HTTP')return http.dispatch(item);if(item.kind==='IO_AI'&&item.payload.aiConfigVersion!==undefined)return boundedAi.dispatch(item);const started=Date.now();let credentialId:string|undefined;try{const payload=renderAutomationIoPayload(item.payload);credentialId=text(payload.credentialId)||undefined;
    let output:unknown,outcome='success';
    if(item.kind==='IO_SQL'){if(!credentialId)throw new Error('AUTOMATION_CREDENTIAL_REQUIRED');const resolved=await credentials.resolve(item.organizationId,credentialId),connectionString=text(resolved.secret.connectionString);output=await executeReadOnlySql({type:resolved.type as 'POSTGRES'|'MYSQL',connectionString,query:text(payload.query),parameters:Array.isArray(payload.parameters)?payload.parameters:[],timeoutMs:Number(payload.timeoutMs??5000),maxRows:Number(payload.maxRows??100)});}

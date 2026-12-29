@@ -26,7 +26,10 @@ export function createPackageDraftLocalizer(options: { repository?: AutomationRe
       for (const requirement of record.requirements.filter(item => item.flowKey === flow.key)) {
         const node = graph.nodes.find(item => item.id === requirement.nodeId);
         if (!node) return setupFail('PACKAGE_CHANGED');
-        if (requirement.kind === 'HANDOFF') node.data = structuredClone(handoff);
+        // A team or agent selected in the wizard cannot authorize a shared queue.
+        // Keep both pending and manually confirmed queues in the Flow editor.
+        if (requirement.kind === 'HANDOFF' && node.data.handoffVersion !== 4 && requirement.fields.includes('target'))
+          node.data = structuredClone(handoff);
         if (requirement.kind === 'CHANNEL') node.data.channelId = snapshot.channelId;
       }
       const updated = await repository.updateDefinition(tx, { org, id: row.id, name: row.name, graph, revision: row.draftRevision });

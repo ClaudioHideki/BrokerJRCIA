@@ -20,6 +20,7 @@ import {readCanonicalInputMedia,readCanonicalCentralInputMedia} from './media-ca
 import {prepareSubflowSnapshot,type SubflowSnapshot} from './subflow-dependencies.js';
 import {assertAiPolicies,readAiCredentialCatalog} from './ai-policy.js';
 import {assertHttpQueryPolicies,readHttpCredentialCatalog} from './http-query-policy.js';
+import {assertAgentLabScope} from './n8n-agent-guard.js';
 import {createConversationResourceService,assertConversationResourcePolicies,type ConversationCatalogPort} from './conversation-resources.js';
 import type {MediaStore} from '../messaging/media-store.js';
 import type {AutomationExecutionQuery} from '@jrc/contracts';
@@ -248,6 +249,7 @@ export function createAutomationService(options:AutomationServiceOptions){
       return options.transact(org,async tx=>{await lockOwnershipMutations(tx,org);await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id,true);if(row.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);if(row.draftRevision!==revision)throw new AutomationError('AUTOMATION_CHANGED',409);
       await readiness.assertCurrent(tx);
       const dependencies=await validateDependencies(tx,org,id,row.draftGraph),graph=dependencies.root.graph;
+      assertAgentLabScope(org,dependencies,(row.activeVersion??0)+1);
       const next=(row.activeVersion??0)+1,checksum=createHash('sha256').update(canonical(graph)).digest('hex');const published=await repository.insertVersion(tx,{org,id,version:next,graph,checksum,runtimeStateVersion:2});
       await assertConversationResourcePolicies(tx,org,id,[graph],{automationId:id,version:next});
       await repository.activateVersion(tx,org,id,next);return version(published);});},
@@ -286,6 +288,7 @@ export function createAutomationService(options:AutomationServiceOptions){
     bind:async(org:string,id:string,input:{channelId:string;version?:number;humanDestinationId?:string|null;expectedOwnerRevision?:number;expectedProfileRevision?:number;assertScope?:(tx:TenantTransaction)=>Promise<void>})=>{await available(org);
       const prepared=await options.transact(org,async tx=>{await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id);const selected=input.version??row.activeVersion;if(!selected)throw new AutomationError('AUTOMATION_NOT_PUBLISHED',409);const version=await repository.getVersion(tx,org,id,selected);if(!version)throw new AutomationError('AUTOMATION_VERSION_NOT_FOUND',404);return version;});
       const resourceSnapshot=await options.transact(org,tx=>prepareSubflowSnapshot(tx,org,{automationId:id,version:prepared.version,graph:prepared.graph,runtimeStateVersion:prepared.runtimeStateVersion??1},repository,'HISTORICAL'));
+      assertAgentLabScope(org,resourceSnapshot,prepared.version,input.channelId);
       await resources.refreshGraphs(org,resourceSnapshot.versions.map(value=>value.graph));
       const readiness=await prepareHandoffs(org,prepared.graph,input.channelId,resourceSnapshot,{automationId:id,version:prepared.version,...(input.expectedProfileRevision===undefined?{}:{expectedRevision:input.expectedProfileRevision})});
       return options.transact(org,async tx=>{await lockOwnershipMutations(tx,org);await requireAutomationDraftAccess(tx,org);const row=await getDefinition(tx,org,id,true);if(row.lifecycleStatus==='ARCHIVED')throw new AutomationError('AUTOMATION_ARCHIVED',409);const selected=input.version??row.activeVersion;if(selected!==prepared.version)throw new AutomationError('AUTOMATION_CHANGED',409);if(!await repository.getVersion(tx,org,id,selected))throw new AutomationError('AUTOMATION_VERSION_NOT_FOUND',404);
@@ -408,7 +411,7 @@ export function createExecutionService(options:AutomationServiceOptions){
     cancel:(org:string,id:string)=>options.transact(org,async tx=>{if(!await repository.cancelExecution(tx,org,id))throw new AutomationError('AUTOMATION_EXECUTION_NOT_CANCELABLE',409);return {ok:true};}),
     retry:(org:string,id:string)=>options.transact(org,async tx=>{const row=await repository.getExecution(tx,org,id);if(!row)throw new AutomationError('AUTOMATION_EXECUTION_NOT_FOUND',404);if(row.status==='UNKNOWN')throw new AutomationError('AUTOMATION_EXECUTION_RECONCILIATION_REQUIRED',409);if(!await repository.retryExecution(tx,org,id))throw new AutomationError('AUTOMATION_EXECUTION_NOT_RETRYABLE',409);return {ok:true};}),
     reconcile:(org:string,id:string,actorId:string,input:{outboxId:string;outcome:'CONFIRMED_SENT'|'CONFIRMED_NOT_SENT'|'UNRESOLVED';evidenceCode:string;providerReference?:string})=>options.transact(org,async tx=>{const row=await repository.getExecution(tx,org,id);if(!row)throw new AutomationError('AUTOMATION_EXECUTION_NOT_FOUND',404);if(!await repository.reconcileUnknownOutbox(tx,{org,executionId:id,actorId,...input}))throw new AutomationError('AUTOMATION_EFFECT_NOT_RECONCILABLE',409);return {ok:true,outcome:input.outcome,automaticResend:false};}),
-    resume:(org:string,id:string,eventKey:string,payload:Record<string,unknown>)=>options.transact(org,async tx=>{if(!await repository.resumeExecution(tx,{org,id,eventId:randomUUID(),eventKey,payload}))throw new AutomationError('AUTOMATION_EXECUTION_NOT_RESUMABLE',409);return {ok:true};}),
+    resume:(org:string,id:string,eventKey:string,payload:Record<string,unknown>)=>options.transact(org,async tx=>{if(!await repository.resumeExecution(tx,{org,id,eventId:randomUUID(),eventKey,payload,manual:true}))throw new AutomationError('AUTOMATION_EXECUTION_NOT_RESUMABLE',409);return {ok:true};}),
     releaseDueWaits:(org:string,limit=100)=>options.enabled===false?Promise.resolve(0):options.transact(org,tx=>repository.releaseDueWaits(tx,org,limit)),
   };
 }
@@ -434,7 +437,24 @@ export function createOutboxDispatcher(options:AutomationServiceOptions,external
   // The row is already UNKNOWN before the external call. A process crash can therefore never cause a blind replay.
   let result:OutboxDispatchResult;try{result=await external.dispatch(item);}catch{result={kind:'UNKNOWN',error:'AUTOMATION_EFFECT_UNKNOWN'};}
   if(result.kind==='UNKNOWN'){const diagnostic=unknownOutboxDiagnostic(result.error);await options.transact(org,tx=>repository.recordUnknownOutbox(tx,org,item.id,leaseToken,diagnostic));return {processed:true,id:item.id,status:'UNKNOWN' as const};}
-  if(result.kind==='SENT')await options.transact(org,async tx=>{if(result.commit)await result.commit(tx);if(result.resumePayload)await repository.resumeExecution(tx,{org,id:item.executionId,eventId:randomUUID(),eventKey:`io:${item.id}`,payload:result.resumePayload,...(item.kind==='IO_CONVERSATION'||item.kind==='SEND_MEDIA'?{effectReceiptId:item.id}:{})});await settleTerminal(tx,org,item,leaseToken,result);});
+  if(result.kind==='SENT'){
+    try{
+      await options.transact(org,async tx=>{
+        if(result.commit)await result.commit(tx);
+        if(result.resumePayload){
+          const resumed=await repository.resumeExecution(tx,{org,id:item.executionId,eventId:randomUUID(),eventKey:`io:${item.id}`,payload:result.resumePayload,...(item.kind==='IO_CONVERSATION'||item.kind==='SEND_MEDIA'?{effectReceiptId:item.id}:{})});
+          if(!resumed&&item.kind==='IO_HTTP'&&item.payload.requestProfile==='N8N_AGENT_HML')
+            throw new AutomationError('AUTOMATION_AGENT_AUTHORITY_CHANGED',409);
+        }
+        await settleTerminal(tx,org,item,leaseToken,result);
+      });
+    }catch(error){
+      if(!(error instanceof AutomationError)||error.code!=='AUTOMATION_AGENT_AUTHORITY_CHANGED')throw error;
+      // The resume was rolled back. Keep the claimed effect in UNKNOWN for review.
+      await options.transact(org,tx=>repository.recordUnknownOutbox(tx,org,item.id,leaseToken,error.code));
+      return {processed:true,id:item.id,status:'UNKNOWN' as const};
+    }
+  }
   else if(result.kind==='NOT_SENT')await options.transact(org,tx=>repository.settleOutbox(tx,org,item.id,leaseToken,{status:'PENDING',error:result.error,availableAt:result.retryAt}));
   else await options.transact(org,async tx=>{if(result.commit)await result.commit(tx);if(result.resumePayload)await repository.resumeExecution(tx,{org,id:item.executionId,eventId:randomUUID(),eventKey:`io:${item.id}`,payload:result.resumePayload,...(item.kind==='IO_CONVERSATION'||item.kind==='SEND_MEDIA'?{effectReceiptId:item.id}:{})});await settleTerminal(tx,org,item,leaseToken,result);});
   return {processed:true,id:item.id,status:result.kind};

@@ -80,6 +80,7 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
   const agentMissing = Boolean(catalog && storedTarget.agentId != null && !agents.some(agent => agent.id === storedTarget.agentId));
   const requirements = catalog ? readinessRequirements(catalog,storedTarget.teamId) : [];
   const queue = AutomationInboxQueueV4Schema.safeParse(node.data).success;
+  const pendingQueue = !queue && node.data.handoffVersion === 4 && AutomationInboxQueueV4Schema.shape.target.safeParse(storedTarget).success;
   const hasMembers = Boolean(catalog && hasInboxQueueMembers(catalog));
   const targetValue = (kind:'teamId'|'agentId') => stale ? '' : String(storedTarget[kind] ?? '');
   function selectTarget(kind:'teamId'|'agentId',value:string) {
@@ -91,8 +92,11 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
   return <fieldset className="automation-handoff-editor">
     <p>O bot pausa antes da transferência. A central precisa confirmar a abertura na fila geral ou a atribuição ao time ou agente escolhido.</p>
     {node.data.handoffVersion === undefined && <p role="note">Bloco legado: selecione uma caixa e um destino para habilitar a transferência confirmada.</p>}
+    {pendingQueue && !integrationId && <p role="note">Selecione uma caixa desta empresa e confirme “Fila geral da caixa” para atender sem time ou agente fixo.</p>}
     {connections === null ? <p role="status">Carregando caixas de atendimento…</p> : <label>Caixa de atendimento<select value={integrationId} onChange={event=>{
-      setCatalog(null);onChange(event.target.value?{handoffVersion:1,destination:{integrationId:event.target.value}}:{handoffVersion:1});
+      setCatalog(null);
+      const intent = pendingQueue ? {handoffVersion:4,target:{kind:'INBOX_QUEUE'}} : {handoffVersion:1};
+      onChange(event.target.value ? {...intent,destination:{integrationId:event.target.value}} : intent);
     }}><option value="">Selecione uma caixa</option>{integrationId&&!connections.some(item=>item.id===integrationId)&&<option value={integrationId}>Caixa indisponível</option>}{connections.map(connection=><option key={connection.id} value={connection.id}>{connection.name}</option>)}</select></label>}
     {connections?.length === 0 && !error && <p>Nenhuma caixa pronta. Configure a integração JRC Conversas da empresa.</p>}
     {error && <p role="alert">{error}</p>}
@@ -116,7 +120,9 @@ function RemoteHandoffEditor({node,editable,client,organizationId,onChange}: Pro
       </select></label>
       <p>Salvar o destino não confirma uma transferência. A publicação e cada execução conferem novamente a configuração na central.</p>
       <p>Escolha fila geral, time ou agente. Selecionar um destino substitui o anterior. Apenas agentes participantes desta caixa podem ser escolhidos.</p>
-      {!queue && !AutomationHandoffConfigV1Schema.safeParse(node.data).success && <p role="alert">Selecione uma caixa e uma fila, um time ou um agente válido antes de publicar.</p>}
+      {!queue && !AutomationHandoffConfigV1Schema.safeParse(node.data).success && <p role="alert">{pendingQueue
+        ? 'Confirme “Fila geral da caixa” antes de publicar.'
+        : 'Selecione uma caixa e uma fila, um time ou um agente válido antes de publicar.'}</p>}
     </>}
     <button type="button" onClick={()=>setRefresh(value=>value+1)}>Atualizar destinos</button>
   </fieldset>;

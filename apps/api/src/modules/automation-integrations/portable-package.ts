@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AutomationPackageSchema, SUBFLOW_MAX_DEPTH, SUBFLOW_MAX_GRAPH_BYTES,
+import { AutomationInboxQueueV4Schema, AutomationPackageSchema, SUBFLOW_MAX_DEPTH, SUBFLOW_MAX_GRAPH_BYTES,
   type AutomationGraphV1, type AutomationPackageRequirement } from '@jrc/contracts';
 
 export interface PreparedPackageFlow { key: string; id: string; name: string; graph: AutomationGraphV1 }
@@ -8,6 +8,7 @@ export interface PreparedPackage {
   publicationOrder: string[]; requirements: AutomationPackageRequirement[];
 }
 const credentialTypes = new Set(['http', 'sql', 'ai-generate', 'ai-classify', 'ai-extract', 'ai-summarize', 'ai-agent']);
+const portableInboxQueue = AutomationInboxQueueV4Schema.omit({ destination: true });
 
 /** Clear executable references and private bot knowledge. Preserve other business text. */
 export function clearPortableReferences(graph: AutomationGraphV1, flowKey: string) {
@@ -19,7 +20,13 @@ export function clearPortableReferences(graph: AutomationGraphV1, flowKey: strin
     };
     if (credentialTypes.has(node.type)) clear('CREDENTIAL', ['credentialId', 'credentialRevision']);
     if (node.type === 'ai-generate') delete node.data.knowledge;
-    if (node.type === 'handoff') {
+    if (node.type === 'handoff' && node.data.handoffVersion === 4) {
+      // Only the explicit queue intent is portable. The new inbox must be selected locally.
+      clear('HANDOFF', ['destination']);
+      const intent = portableInboxQueue.safeParse(node.data);
+      if (!intent.success) throw new Error('AUTOMATION_PACKAGE_HANDOFF_INVALID');
+      node.data = intent.data;
+    } else if (node.type === 'handoff') {
       clear('HANDOFF', ['destination', 'target']);
       // Partial native configuration cannot fall back to the legacy handoff path.
       if (node.data.handoffVersion !== 2) node.data.handoffVersion = 1;

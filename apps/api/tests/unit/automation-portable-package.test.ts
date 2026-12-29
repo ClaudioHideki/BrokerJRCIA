@@ -13,6 +13,32 @@ async function implementation() {
 const allocator = () => { let i = 0; return () => `11111111-1111-4111-8111-${String(++i).padStart(12, '0')}`; };
 
 describe('portable package preparation', () => {
+  it('keeps the explicit V4 queue intent without copying its origin, even on a second import', async () => {
+    const { preparePortablePackage } = await implementation();
+    const destination = { integrationId: '33333333-3333-4333-8333-333333333333', accountId: 781, inboxId: 782,
+      credentialRevision: 13, destinationRevision: 12 };
+    const source = { handoffVersion: 4, destination, target: { kind: 'INBOX_QUEUE' } };
+    const input = artifact([flow('root', [node('queue', 'handoff', source),
+      node('human', 'handoff', { handoffVersion: 1, destination, target: { teamId: 782, agentId: null } })])]);
+    const first = preparePortablePackage(input, allocator());
+    const second = preparePortablePackage(artifact([flow('root', first.flows[0]!.graph.nodes.slice(1,-1))]), allocator());
+    for (const prepared of [first, second]) {
+      const [queue, human] = prepared.flows[0]!.graph.nodes.slice(1);
+      expect(queue!.data).toEqual({ handoffVersion: 4, target: { kind: 'INBOX_QUEUE' } });
+      expect(human!.data).toEqual({ handoffVersion: 1 });
+      expect(prepared.requirements).toContainEqual({ flowKey: 'root', nodeId: 'queue', kind: 'HANDOFF', fields: ['destination'] });
+      expect(JSON.stringify(prepared)).not.toContain(destination.integrationId);
+    }
+    expect(source.destination).toEqual(destination);
+  });
+
+  it.each([undefined, { kind: 'INBOX_QUEUE', agentId: 9 }, { teamId: 9, agentId: null }])(
+    'rejects a missing or ambiguous V4 target instead of guessing a queue or a human (%j)', async target => {
+      const { preparePortablePackage } = await implementation();
+      const input = artifact([flow('root', [node('queue', 'handoff', { handoffVersion: 4, target })])]);
+      expect(() => preparePortablePackage(input, allocator())).toThrow('AUTOMATION_PACKAGE_HANDOFF_INVALID');
+    });
+
   it('remaps shared dependencies and preserves distinct source versions by logical key', async () => {
     const { preparePortablePackage } = await implementation();
     const input = artifact([flow('root', [node('one', 'subflow', { automationId: 'child-v1', version: 1 }),

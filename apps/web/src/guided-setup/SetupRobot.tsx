@@ -9,6 +9,8 @@ import { setupError } from './useGuidedSetup.js';
 
 const requirementNames: Record<string, string> = { CREDENTIAL: 'Credencial local', HANDOFF: 'Caixa e destino humano', CHANNEL: 'Caixa do atendimento',
   RESOURCE: 'Etiqueta ou atributo local', MEDIA: 'Arquivo desta empresa', DOMAIN: 'Configuração do módulo de destino' };
+const queueRequirement = (item: PackageRecord['requirements'][number]) =>
+  item.kind === 'HANDOFF' && item.fields.length === 1 && item.fields[0] === 'destination';
 export function SetupRobot({ client, row, disabled, save, action }: { client: ApiClient; row: GuidedSetup; disabled: boolean;
   action?(name: string): Promise<unknown> | null;
   save(selection: SetupSelection): Promise<unknown> | null }) {
@@ -70,6 +72,8 @@ export function SetupRobot({ client, row, disabled, save, action }: { client: Ap
     } catch (reason) { if (current === generation.current) setError(setupError(reason)); }
     finally { if (current === generation.current) setBusy(false); }
   }
+  const hasQueue = bundle?.requirements.some(queueRequirement);
+  const bulkTargets = bundle?.requirements.some(item => item.kind === 'CHANNEL' || item.kind === 'HANDOFF' && !queueRequirement(item));
   return <section className="panel"><h3>Robô e vínculos</h3>{error && <p role="alert">{error}</p>}
     <p>Escolha uma versão publicada ou importe um pacote. O atendimento só será ativado depois da homologação.</p>
     <label>Robô desta empresa<select value={selected} disabled={disabled || busy} onChange={event => { setSelected(event.target.value); setVersion(0); }}>
@@ -87,14 +91,15 @@ export function SetupRobot({ client, row, disabled, save, action }: { client: Ap
       setBundle(result); setSelected(result.rootId); setVersion(0); await save(selectionFor(result.rootId, undefined, result.id)); setReload(value => value + 1);
     }} />}
     {bundle && <div className="panel"><h4>Pacote importado</h4><p>{bundle.flows.length} fluxo(s). Os recursos de origem precisam ser selecionados nesta empresa.</p>
-      {bundle.state === 'DRAFT' && action && <><p>Aplique a caixa e o destino humano escolhidos na etapa anterior aos rascunhos deste pacote. Credenciais, arquivos e recursos específicos continuam sendo selecionados em cada bloco.</p>
+      {hasQueue && bundle.state !== 'PUBLISHED' && <p>Abra cada bloco de fila geral, selecione a caixa desta empresa e confirme “Fila geral da caixa”. A aplicação em lote preserva esses blocos.</p>}
+      {bundle.state === 'DRAFT' && action && (!hasQueue || bulkTargets) && <><p>Aplique a caixa e o destino humano escolhidos na etapa anterior aos rascunhos deste pacote. Credenciais, arquivos e recursos específicos continuam sendo selecionados em cada bloco.</p>
         <button className="button button--secondary" disabled={disabled || busy} onClick={async () => {
           const current = generation.current; const result = await action('package-bindings');
           if (result && current === generation.current) setReload(value => value + 1);
         }}>Aplicar caixa e destino humano aos rascunhos</button></>}
       <ul>{bundle.flows.map(flow => <li key={flow.id}><Link to={`/automations/${flow.id}/edit?setup=${row.id}`}>{flow.name}</Link>
         <ul>{bundle.requirements.filter(requirement => requirement.flowKey === flow.key).map(requirement => <li key={`${requirement.nodeId}:${requirement.kind}`}>
-          <Link to={`/automations/${flow.id}/edit?setup=${row.id}&node=${encodeURIComponent(requirement.nodeId)}`}>{requirementNames[requirement.kind]} · Bloco {requirement.nodeId}</Link>
+          <Link to={`/automations/${flow.id}/edit?setup=${row.id}&node=${encodeURIComponent(requirement.nodeId)}`}>{queueRequirement(requirement) ? 'Fila geral da caixa' : requirementNames[requirement.kind]} · Bloco {requirement.nodeId}</Link>
         </li>)}</ul></li>)}</ul>
       {bundle.state !== 'PUBLISHED' && <button className="button button--primary" disabled={disabled || busy || bundle.state === 'PUBLISHING'} onClick={() => void publishBundle()}>Publicar pacote</button>}
       {bundle.state === 'PUBLISHED' && <p>Pacote publicado. Confira a versão da raiz selecionada acima.</p>}

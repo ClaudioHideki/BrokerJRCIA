@@ -78,7 +78,7 @@ export interface AutomationRepository {
  reconcileUnknownOutbox(tx:TenantTransaction,input:{org:string;executionId:string;outboxId:string;actorId:string;outcome:'CONFIRMED_SENT'|'CONFIRMED_NOT_SENT'|'UNRESOLVED';evidenceCode:string;providerReference?:string}):Promise<boolean>;
  cancelExecution(tx:TenantTransaction,org:string,id:string):Promise<boolean>;
  retryExecution(tx:TenantTransaction,org:string,id:string):Promise<boolean>;
- resumeExecution(tx:TenantTransaction,row:{org:string;id:string;eventId:string;eventKey:string;payload:Record<string,unknown>;effectReceiptId?:string}):Promise<boolean>;
+ resumeExecution(tx:TenantTransaction,row:{org:string;id:string;eventId:string;eventKey:string;payload:Record<string,unknown>;effectReceiptId?:string;manual?:true}):Promise<boolean>;
  releaseDueWaits(tx:TenantTransaction,org:string,limit:number):Promise<number>;
  claimOutbox(tx:TenantTransaction,org:string,leaseToken:string,leaseMs:number,kinds:OutboxKind[],recipientKind?:'GROUP'):Promise<OutboxRow|null>;
  settleOutbox(tx:TenantTransaction,org:string,id:string,leaseToken:string,result:{status:'SENT'|'PENDING'|'FAILED';remoteReference?:string;error?:string;availableAt?:Date}):Promise<boolean>;
@@ -248,6 +248,15 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
   },
   async retryExecution(tx,org,id){const execution=await this.getExecution(tx,org,id);if(!execution)return false;const definition=await this.getDefinition(tx,org,execution.automationId,true);if(!definition||definition.lifecycleStatus==='ARCHIVED')return false;return Boolean((await tx.query(`update automation_executions set status='QUEUED',error_code=null,completed_at=null,updated_at=now() where organization_id=$1 and id=$2 and status='FAILED' and exists(select 1 from automation_definitions d where d.organization_id=$1 and d.id=automation_executions.automation_id and d.lifecycle_status<>'ARCHIVED')`,[org,id])).rowCount);},
   async resumeExecution(tx,row){const execution=await this.getExecution(tx,row.org,row.id);if(execution){const definition=await this.getDefinition(tx,row.org,execution.automationId,true);if(definition?.lifecycleStatus==='ARCHIVED')return false;}if(!execution)return false;const locked=(await tx.query<{status:string;state:RuntimeState}>('select status,state from automation_executions where organization_id=$1 and id=$2 for update',[row.org,row.id])).rows[0];if(!locked||!['WAITING','HANDOFF'].includes(locked.status))return false;
+    // A manual event key is caller-controlled, even if it looks like a real IO receipt.
+    // Resolve the immutable version of the locked wait, independent of the current lab grant.
+    const waiting=locked.state?.waiting;
+    if(row.manual&&waiting?.kind==='IO'&&waiting.waitId===undefined){
+      const {automationId,version}=locked.state;
+      const published=await this.getVersion(tx,row.org,automationId,version);
+      const node=published?.graph.nodes.find(n=>n.id===waiting.nodeId);
+      if(node?.type==='http'&&node.data.requestProfile==='N8N_AGENT_HML')return false;
+    }
     // A capture is settled only by an admitted MESSAGE or its own deadline.
     if(locked.state?.waiting?.kind==='EVENT'&&locked.state.waiting.waitId!==undefined)return false;
     if(locked.state?.waiting?.kind==='IO'&&locked.state.waiting.waitId!==undefined){

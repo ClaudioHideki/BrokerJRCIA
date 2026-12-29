@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Agente e fila geral · 29/12/2026
+
+- [x] Preservar a intenção da fila V4 na migração e confirmar o destino local ao editar. [Decisão 0020](docs/adr/0020-flow-agente-e-fila.md).
+- [x] Testar o perfil de homologação do agente com reserva durável, correlação e controle de posse antes do envio e da retomada.
+- [ ] Validar a escuta autenticada isolada e as dependências de suporte e cobrança sem ações reais.
+- [ ] Confirmar a entrega em uma única fila, o retorno humano e a ausência de emissores concorrentes antes de migrar uma linha.
+
 ## Candidata do Flow e da central · 29/12/2026
 
 - [x] Cobrir a descoberta de caixas META e a paginação com respostas limitadas. Preservar as restrições atuais de registro.

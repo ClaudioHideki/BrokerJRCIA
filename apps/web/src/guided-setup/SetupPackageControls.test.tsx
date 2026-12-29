@@ -16,6 +16,16 @@ it('maps private package drafts explicitly without activating the inbox', async 
   fireEvent.click(await screen.findByRole('button', { name: 'Aplicar caixa e destino humano aos rascunhos' }));
   await waitFor(() => expect(action).toHaveBeenCalledWith('package-bindings'));
 });
+it('links each imported queue to manual inbox confirmation instead of offering a bulk human assignment', async () => {
+  const row: any = { id, organizationId: org, selection: { transport: 'QR', packageId: id, automationId: id } };
+  const queue = { ...bundle, requirements: [{flowKey:'root',nodeId:'queue',kind:'HANDOFF',fields:['destination']}] };
+  const client = { request: vi.fn(async (path: string) => path === '/v1/automations' ? { data: [], nextCursor: null }
+    : path.endsWith('/versions') ? { data: [] } : queue) } as unknown as ApiClient;
+  render(<MemoryRouter><SetupRobot client={client} row={row} disabled={false} save={vi.fn()} action={vi.fn()} /></MemoryRouter>);
+  const link = await screen.findByRole('link',{name:/Fila geral da caixa.*queue/i});
+  expect(link).toHaveAttribute('href',`/automations/${id}/edit?setup=${id}&node=queue`);
+  expect(screen.queryByRole('button',{name:'Aplicar caixa e destino humano aos rascunhos'})).toBeNull();
+});
 it('exports the selected published version as a portable package', async () => {
   const timestamp = '2026-11-09T12:00:00.000Z', download = vi.fn(), revoke = vi.fn();
   vi.stubGlobal('URL', class extends URL { static override createObjectURL = download.mockReturnValue('blob:package'); static override revokeObjectURL = revoke; });

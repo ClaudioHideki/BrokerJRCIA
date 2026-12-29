@@ -33,6 +33,34 @@ function mount(initial:Record<string,unknown>={handoffVersion:1},member=true){
   return changed;
 }
 const queueButton=()=>screen.findByRole('button',{name:/fila geral da caixa/i});
+it('mantém a intenção da fila importada até o operador confirmar a caixa desta empresa',async()=>{
+  const pending={handoffVersion:4,target:{kind:'INBOX_QUEUE'}};
+  const changed=mount(pending);
+  const select=await screen.findByLabelText('Caixa de atendimento');
+  expect(select).toHaveValue('');
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.change(select,{target:{value:integrationId}});
+  const button=await queueButton();
+  expect(button).toHaveAttribute('aria-pressed','false');
+  expect(changed).toHaveBeenLastCalledWith({...pending,destination:{integrationId}});
+  expect(screen.getByRole('alert')).toHaveTextContent(/confirme.*fila geral da caixa/i);
+  fireEvent.change(select,{target:{value:''}});
+  expect(changed).toHaveBeenLastCalledWith(pending);
+  fireEvent.change(select,{target:{value:integrationId}});
+  fireEvent.click(await queueButton());
+  expect(changed).toHaveBeenLastCalledWith(expected);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+it('não completa a fila importada sem membros confirmados',async()=>{
+  const pending={handoffVersion:4,target:{kind:'INBOX_QUEUE'}};
+  const changed=mount(pending,false);
+  fireEvent.change(await screen.findByLabelText('Caixa de atendimento'),{target:{value:integrationId}});
+  const button=await queueButton();
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({...pending,destination:{integrationId}});
+});
 it('exige escolha explícita da fila e permite voltar a agente sem contaminar V1',async()=>{
   const changed=mount();
   fireEvent.change(await screen.findByLabelText('Caixa de atendimento'),{target:{value:integrationId}});

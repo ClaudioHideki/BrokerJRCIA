@@ -90,6 +90,37 @@ async function fixture() {
 }
 
 describe('tenant-scoped portable package service', () => {
+  it('exports, previews and imports a queue as a draft requiring a fresh local inbox before publication', async () => {
+    const f = await fixture();
+    const data = { handoffVersion: 4, target: { kind: 'INBOX_QUEUE' } };
+    const source = { ...data, destination: { integrationId: randomUUID(), accountId: 91, inboxId: 92, destinationRevision: 3, credentialRevision: 4 } };
+    const original = graph();
+    original.nodes[1] = node('end','handoff',source);
+    const existing = await f.service.import(org, { format: 'jrc-broker-package/1', rootKey: 'root',
+      flows: [{ key: 'root', name: 'Queue', graph: original }] }, 'source');
+    await f.automations.save(org, existing.rootId, { name: 'Queue', graph: original, revision: 1 });
+    await f.service.publish(org, existing.id, existing.revision, 'publish-source');
+    const exported = await f.service.export(org, existing.rootId, 1);
+    expect(exported.flows[0]!.graph.nodes[1]!.data).toEqual(data);
+    expect(JSON.stringify(exported)).not.toContain(source.destination.integrationId);
+    const preview = f.service.preview(other, exported);
+    expect(preview.flows[0]!.graph.nodes[1]!.data).toEqual(data);
+    const imported = await f.service.import(other, exported, 'import-queue');
+    expect(imported.rootId).not.toBe(existing.rootId);
+    expect(imported.state).toBe('DRAFT');
+    expect(imported.requirements).toEqual([{ flowKey: exported.rootKey, nodeId: 'end', kind: 'HANDOFF', fields: ['destination'] }]);
+    const draft = (await f.automations.get(other, imported.rootId)).draft;
+    expect(draft.graph.nodes[1]!.data).toEqual(data);
+    await expect(f.service.publish(other, imported.id, imported.revision, 'publish-queue'))
+      .rejects.toMatchObject({ code: 'AUTOMATION_PACKAGE_LOCAL_REFERENCES_REQUIRED' });
+    expect(f.versions.has(other+':'+imported.rootId)).toBe(false);
+    const local = { ...data, destination: { integrationId: randomUUID(), accountId: 21, inboxId: 22, destinationRevision: 1, credentialRevision: 2 } };
+    draft.graph.nodes[1]!.data = local;
+    await f.automations.save(other, imported.rootId, { name: 'Queue', graph: draft.graph, revision: draft.revision });
+    await f.service.publish(other, imported.id, imported.revision, 'publish-queue');
+    expect(f.versions.get(other+':'+imported.rootId)?.[0]?.graph.nodes[1]!.data).toEqual(local);
+  });
+
   it('presents a crashed expired publication lease as reconcilable instead of blocking the UI forever', async () => {
     const f = await fixture(), row = await f.service.import(org, artifact(), 'expired-publication');
     const stored = f.records.get(`${org}:${row.id}`);

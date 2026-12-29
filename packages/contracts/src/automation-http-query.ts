@@ -43,7 +43,7 @@ function validJsonBody(value:string){
 }
 const writeQuery=getQuery.extend({
  forwardService:z.enum(['A','B']).optional(),contextVariable:DataVariableKeySchema.optional(),
- requestProfile:z.enum(['RECENT','OPEN','BY_ORDER','DOCUMENT','FORWARD_CONTACT']).optional(),
+ requestProfile:z.enum(['RECENT','OPEN','BY_ORDER','DOCUMENT','FORWARD_CONTACT','N8N_AGENT_HML']).optional(),
  httpConfigVersion:z.literal(2),method:z.enum(['POST','PUT','PATCH']),
  retryAttempts:z.literal(0),
  headers:z.strictObject({
@@ -53,7 +53,14 @@ const writeQuery=getQuery.extend({
  bodyJson:z.string().max(32768).refine(validJsonBody,'Informe um objeto JSON de até 32 KiB, sem credenciais ou chaves dinâmicas.'),
 }).refine(v=>v.requestProfile==='FORWARD_CONTACT'?!!v.forwardService===!!v.contextVariable:
  v.forwardService===undefined&&v.contextVariable===undefined,{path:['bodyJson'],message:'Verifique o modelo de encaminhamento.'})
- .refine(v=>!v.requestProfile||v.method==='POST',{path:['method'],message:'O perfil de consulta exige POST.'});
+ .refine(v=>!v.requestProfile||v.method==='POST',{path:['method'],message:'O perfil de consulta exige POST.'})
+ .refine(v=>{
+   if(v.requestProfile!=='N8N_AGENT_HML')return true;
+   if(v.responseMode!=='selected'||v.responseFields?.length!==5||
+      !['kind','texto','complemento','setor','grupo'].every(key=>v.responseFields?.some(field=>field.path===key))||
+      Object.keys(v.headers).length||Object.keys(v.queryParameters).length)return false;
+   return v.bodyJson===JSON.stringify({operacao:'AGENT',texto:'{{message}}'});
+ },{path:['bodyJson'],message:'O ensaio do agente exige a mensagem original e cinco campos de resposta, sem cabeçalhos ou parâmetros extras.'});
 export const HttpQueryNodeConfigSchema=z.discriminatedUnion('httpConfigVersion',[getQuery,writeQuery])
  .refine(v=>v.responseMode==='selected'
    ?!!v.responseFields&&fieldName.safeParse(v.target).success&&v.responseFields.every(f=>f.target!==v.target)

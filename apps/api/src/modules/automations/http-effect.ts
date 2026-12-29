@@ -7,10 +7,12 @@ import {validateRequestProfile} from './http-request-profile.js';
 import { renderAutomationIoPayload } from './io-payload.js';
 import {HttpQueryNodeConfigSchema} from '@jrc/contracts';
 import {assertHttpCredentialPolicy} from './http-query-policy.js';
+import type {N8nAgentGuard} from './n8n-agent-guard.js';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 export interface AutomationHttpEffectOptions {
+  agentGuard?: N8nAgentGuard;
   request(input: AutomationHttpRequest): Promise<AutomationHttpResponse>;
   resolveCredential(org: string, id: string): Promise<{ type: CredentialType; secret: Record<string, unknown>;metadata?:Record<string,unknown>;revision?:number }>;
   audit(item: OutboxRow, outcome: string, started: number, credentialId?: string, detail?: Record<string, unknown>): Promise<void>;
@@ -19,11 +21,16 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
   return { dispatch: async item => {
     const started = Date.now(); let credentialId: string | undefined, method = text(item.payload.method) || 'GET';
     let phase: 'prepare' | 'request' | 'audit' = 'prepare';
+    let guarded = item.payload.requestProfile==='N8N_AGENT_HML' || options.agentGuard?.reserved(item.payload.credentialId);
     try {
       const queryConfig=item.payload.httpConfigVersion===undefined?null:HttpQueryNodeConfigSchema.parse(Object.fromEntries(Object.entries(item.payload).filter(([key])=>!['variables','runtimeStateVersion','nodeType'].includes(key))));
       // Render values after parsing JSON so quotes in customer text cannot alter the document.
       const writing=queryConfig?.httpConfigVersion===2;
       const payload = renderAutomationIoPayload(writing?{...item.payload,bodyJson:undefined,body:JSON.parse(queryConfig.bodyJson)}:item.payload);
+      guarded ||= options.agentGuard?.reserved(payload.credentialId);
+      if(guarded && (!writing || queryConfig.requestProfile!=='N8N_AGENT_HML'||!options.agentGuard))
+        throw new Error('AUTOMATION_AGENT_BLOCKED');
+      const originalBody=payload.body;
       if(writing){
         if(queryConfig.requestProfile)validateRequestProfile(queryConfig.requestProfile,payload.body);
         payload.bodyJson=JSON.stringify(payload.body);
@@ -35,7 +42,7 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
       let queryPolicy:string[]|undefined,url=text(payload.url);
       if(queryConfig){
         queryPolicy=assertHttpCredentialPolicy(item.organizationId,queryConfig,resolved?{id:queryConfig.credentialId,organizationId:item.organizationId,type:resolved.type,status:'ACTIVE',revision:resolved.revision??0,allowedOrigins:resolved.metadata?.allowedOrigins}:null);
-        const rendered=HttpQueryNodeConfigSchema.parse(Object.fromEntries(Object.entries(payload).filter(([key])=>!['variables','runtimeStateVersion','nodeType'].includes(key))));
+        const rendered=guarded?queryConfig:HttpQueryNodeConfigSchema.parse(Object.fromEntries(Object.entries(payload).filter(([key])=>!['variables','runtimeStateVersion','nodeType'].includes(key))));
         const destination=new URL(queryConfig.url);for(const [name,value]of Object.entries(rendered.queryParameters))destination.searchParams.set(name,value);url=destination.href;
       }
       const headers = { ...object(payload.headers) } as Record<string, string>;
@@ -56,18 +63,33 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         else if (resolved.type === 'HTTP_HEADER') headers[text(secret.name)] = text(secret.value);
         else Object.assign(headers, object(secret.headers));
       }
+      const agent=guarded&&queryConfig&&resolved?.type==='BEARER'
+        ?await options.agentGuard?.prepare(item,queryConfig,originalBody):null;
+      if(guarded&&!agent)throw new Error('AUTOMATION_AGENT_BLOCKED');
+      if(agent){
+        payload.body=JSON.stringify(agent.event);
+        headers['x-request-id']=item.id;
+      }
       phase = 'request';
       const response = await options.request({ method: method as AutomationHttpRequest['method'],
         url, headers, ...(payload.body === undefined ? {} : { body: typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body) }),
         timeoutMs: Number(payload.timeoutMs ?? 15000), retryAttempts: Number(payload.retryAttempts ?? 0),
         ...(queryConfig?{allowedOrigins:queryPolicy!,redirectLimit:0,maxResponseBytes:queryConfig.maxResponseBytes}:{}) });
       if(queryConfig?.responseMode==='selected'){
-        const output=response.outcome==='success'?projectHttpResponse(response,queryConfig.responseFields):null;
+        const review=agent?.review(response);
+        if(agent&&(!review||review.status!==200||!['REPLY','END','GROUP','HANDOFF'].includes(review.fields.kind))){
+          phase='audit';
+          await options.audit(item,'unknown',started,credentialId,{status:'incomplete'});
+          return {kind:'UNKNOWN',error:'AUTOMATION_AGENT_UNCONFIRMED'};
+        }
+        const source=review?{status:review.status,body:JSON.stringify(review.fields)}:response;
+        const output=response.outcome==='success'?projectHttpResponse(source,queryConfig.responseFields):null;
+        if(agent&&!output)throw Error('AUTOMATION_AGENT_UNCONFIRMED');
         const uncertain=writing&&!output&&(response.outcome==='success'||response.status>=500||response.status===408);
         phase='audit';
         await options.audit(item,output?'success':uncertain?'unknown':'error',started,credentialId,{status:output?'completed':'incomplete'});
         if(uncertain)return {kind:'UNKNOWN',error:'AUTOMATION_HTTP_CONFIRMATION_REQUIRED'};
-        return {kind:'SENT',remoteReference:'io:'+item.id,resumePayload:output?{outcome:'success',output}:
+        return {kind:'SENT',...(agent?{commit:agent.commit}:{}),remoteReference:'io:'+item.id,resumePayload:output?{outcome:'success',output}:
           {outcome:response.outcome==='success'?'unknown':response.outcome,output:{status:response.status}}};
       }
       phase = 'audit';
@@ -81,6 +103,7 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
       // Audit errors must also preserve the claimed UNKNOWN barrier, never trigger a blind replay.
       if (phase !== 'audit') try { await options.audit(item, outcome, started, credentialId, { error: code }); }
       catch { return { kind: 'UNKNOWN', error: 'AUTOMATION_HTTP_AUDIT_FAILED' }; }
+      if (guarded) return {kind:'UNKNOWN',error:phase==='prepare'?'AUTOMATION_AGENT_BLOCKED':'AUTOMATION_AGENT_UNCONFIRMED'};
       if (uncertain) return { kind: 'UNKNOWN', error: code };
       return { kind: 'FAILED', error: code, resumePayload: { outcome, output: { error: code } } };
     }

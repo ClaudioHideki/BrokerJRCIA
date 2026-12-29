@@ -17,6 +17,10 @@ const base = z.strictObject({
   telefone: z.string().regex(/^\d{10,11}$/),
 });
 const profiles = {
+  N8N_AGENT_HML: z.strictObject({
+    operacao: z.literal('AGENT'),
+    texto: z.string().min(1).max(4000).refine(v=>!!v.trim()&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\p{Surrogate}]/u.test(v)),
+  }),
   FORWARD_CONTACT: z.strictObject({
     destination:z.string().trim().min(1).max(250).regex(/^[^{}\x00-\x1f]+$/),
     contact:z.string().trim().min(1).max(100).regex(/^[^{}\x00-\x1f]+$/),
