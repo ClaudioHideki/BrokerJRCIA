@@ -8,6 +8,14 @@ it('reads SQL credential expiry and canonical CENTRAL/BROKER targets without hos
  expect(h.adapter.introspect).not.toHaveBeenCalled();expect(JSON.stringify(value)).not.toMatch(/encrypted|token|ready|installed|fence/i);
  expect(h.query.mock.calls.filter(([sql])=>sql.includes('clock_timestamp() AS live')).length).toBe(2);
 });
+it.each([
+ ['CENTRAL_TRANSPORT','META'],['CENTRAL_TRANSPORT','BAILEYS'],
+ ['BROKER_TRANSPORT',null],['BROKER_TRANSPORT','UNKNOWN'],
+] as const)('rejects a mismatched discovery pair %s / %s',async(transport,provider)=>{
+ const h=serviceFixture();h.setMappings([{...h.mapping,transport,provider}]);
+ await expect(h.service.nativeContext(h.access,{})).rejects.toThrow();
+ expect(h.adapter.introspect).not.toHaveBeenCalled();
+});
 it('paginates more than 100 targets by validated integrationId cursor without truncation',async()=>{
  const h=serviceFixture();h.setMappings(Array.from({length:102},(_,n)=>({...h.mapping,integration_id:uuid(n+1)})));
  const first=await h.service.nativeContext(h.access,{});expect(first.targets).toHaveLength(100);expect(first.nextCursor).toBe(uuid(100));

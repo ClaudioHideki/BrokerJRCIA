@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import {validatorCompiler,serializerCompiler} from 'fastify-type-provider-zod';
 import {afterEach,expect,it} from 'vitest';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {issueAccessToken} from '@jrc/security';
 import {registrationFixture} from '../unit/flow-native-registration-fixture.js';
 import {registerNativeFlowRoutes} from '../../src/http/routes/flow-native.js';
@@ -10,6 +10,38 @@ async function harness(){const h=registrationFixture(),app=Fastify(),secret='fix
  await app.register(scope=>registerNativeFlowRoutes(scope,{service:h.nativeService,registration:h.service,jwtSecret:secret,authenticateApiKey:async()=>null,resolveCurrentRole:async()=> 'ADMIN',resolveFlowCredential:async digest=>digest===createHash('sha256').update(h.token).digest('hex')?h.org:null,rateLimit:{store:{kind:'memory',consume:async()=>({allowed:true,count:1,remaining:9,retryAfterMs:0,released:false})},secret,nodeEnv:'test',trustedProxyCidrs:[],ipLimit:100,identityLimit:100,windowMs:60000}}));
  return {...h,app,headers:{authorization:'Bearer '+h.token},jwt:{authorization:'Bearer '+await issueAccessToken({organizationId:h.org,userId:h.actor,role:'ADMIN',authVersion:5},secret)}};
 }
+it('discovers a mixed page including official Meta without issuing a grant or calling the host',async()=>{
+ const h=await harness();
+ const meta={...h.mapping,integration_id:randomUUID(),channel_id:randomUUID(),inbox_id:'10',transport:'BROKER_TRANSPORT',provider:'META'};
+ const qr={...meta,integration_id:randomUUID(),channel_id:randomUUID(),inbox_id:'11',provider:'BAILEYS'};
+ h.setMappings([h.mapping,meta,qr]);
+ const result=await h.app.inject({method:'GET',url:'/v1/flow-delegations/native-context',headers:h.headers});
+ expect(result.statusCode).toBe(200);
+ expect(result.headers['cache-control']).toBe('no-store');
+ expect(result.json().targets).toHaveLength(3);
+ expect(result.json().targets).toEqual(expect.arrayContaining([
+  {integrationId:meta.integration_id,channelId:meta.channel_id,accountId:7,inboxId:10,transport:'BROKER_TRANSPORT',provider:'META'},
+  expect.objectContaining({integrationId:qr.integration_id,transport:'BROKER_TRANSPORT',provider:'BAILEYS'}),
+  expect.objectContaining({integrationId:h.mapping.integration_id,transport:'CENTRAL_TRANSPORT',provider:null}),
+ ]));
+ expect(result.json().credential.scopes).toEqual(['flow:read']);
+ expect(h.getSession()).toBeUndefined();expect(h.getChallenge()).toBeNull();
+ expect(h.adapter.introspect).not.toHaveBeenCalled();expect(h.callback).not.toHaveBeenCalled();
+});
+it('rejects a mixed Meta registration atomically before creating any challenge or invoking a callback',async()=>{
+ const h=await harness(),url='/v1/flow-delegations/native-registration-challenges';
+ const meta={...h.mapping,integration_id:randomUUID(),channel_id:randomUUID(),inbox_id:'10',transport:'BROKER_TRANSPORT',provider:'META'};
+ h.setMappings([h.mapping,meta]);
+ const payload={...h.input,integrationIds:[h.mapping.integration_id,meta.integration_id]};
+ const result=await h.app.inject({method:'POST',url,headers:h.jwt,payload});
+ expect(result.statusCode).toBe(409);
+ expect(result.json()).toMatchObject({code:'FLOW_TRANSPORT_UNSUPPORTED'});
+ expect(result.body).not.toContain(meta.integration_id);
+ expect(h.getChallenge()).toBeNull();expect(h.getRegistration()).toBeNull();
+ expect(h.callback).not.toHaveBeenCalled();
+ h.setIssuerRole('OPERATOR');
+ expect((await h.app.inject({method:'POST',url,headers:h.jwt,payload})).statusCode).toBe(403);
+});
 it('issues, reads, registers and revokes through real Fastify with separate JWT and native credential audiences',async()=>{
  const h=await harness(),path='/v1/flow-delegations/native-registration-challenges';
  const issued=await h.app.inject({method:'POST',url:path,headers:h.jwt,payload:h.input});expect(issued.statusCode,issued.body).toBe(201);

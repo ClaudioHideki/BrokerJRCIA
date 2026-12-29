@@ -18,3 +18,4 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 - [0016 | Regras de migração no simulador](0016-flow-regras-isoladas.md)
 - [0017 | Revisão dos conectores e recibos isolados](0017-flow-conectores.md)
 - [0018 | Controle de autoria e respostas do Flow](0018-flow-autoria-e-respostas.md) (candidata)
+- [0019 | Segundo texto do mesmo turno na central](0019-flow-central-sequencia.md) (candidata)

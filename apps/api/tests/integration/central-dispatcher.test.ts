@@ -17,7 +17,7 @@ let db: Awaited<ReturnType<typeof attendanceDatabase>>;
 const codec=createIntegrationSecrets(Buffer.alloc(32,19).toString('base64'));
 beforeAll(async()=>{db=await attendanceDatabase();},60000);
 afterAll(async()=>{await db?.dispose();});
-async function fixture(journey=false,ownBot=false) {
+async function fixture(journey=false,ownBot=false,greeting=false) {
  const org=randomUUID(),channel=randomUUID(),integration=randomUUID(),origin=`https://${org}.example.test`,secret='synthetic-secret';
  const seed=await db.database.pool.connect();
  try{
@@ -32,6 +32,11 @@ async function fixture(journey=false,ownBot=false) {
  await db.transact(org,tx=>createCentralTransportChannel(tx,{organizationId:org,channelId:channel,integrationId:integration,origin,accountId:7,inboxId:9,destinationRevision:1,credentialVersion:1,ownerRevision:0,encryptedWebhookSecret:codec.encrypt(`${org}:chatwoot-webhook:${integration}`,secret),name:'Synthetic central'}));
  const automation=createAutomationService({transact:db.transact,enabled:true});
  const graph={nodes:[{id:'start',type:'start',label:'Start',position:{x:0,y:0},data:{}},{id:'menu',type:'menu',label:'Menu',position:{x:100,y:0},data:{text:'Synthetic menu',variable:'choice',options:[{value:'1',label:'End'},{value:'2',label:'Finish'}]}},{id:'end',type:'end',label:'End',position:{x:200,y:0},data:{}}],edges:[{id:'next',source:'start',target:'menu',port:'next'},{id:'end',source:'menu',target:'end',port:'option-1'},{id:'finish',source:'menu',target:'end',port:'option-2'}]};
+ if(greeting){
+  graph.nodes.push({id:'greeting',type:'message',label:'Greeting',position:{x:50,y:0},data:{text:'Synthetic welcome'}} as typeof graph.nodes[number]);
+  graph.edges[0]!.target='greeting';
+  graph.edges.push({id:'show-menu',source:'greeting',target:'menu',port:'next'});
+ }
  const destination={integrationId:integration,destinationRevision:1,credentialRevision:1,accountId:7,inboxId:9};
  const draft=await automation.create(org,{name:'Central menu',graph});await automation.publish(org,draft.id,1);
  // Seed the already-published handoff definition; publication readiness is tested separately.
@@ -80,7 +85,8 @@ async function fixture(journey=false,ownBot=false) {
  const catalog=createChatwootAttendanceService({transact:db.transact,client:()=>client});
  const handoff=createNativeHandoffService({transact:db.transact,client:()=>client,attendanceService:{catalog:catalog.catalog,validateTarget:catalog.validateTarget}});
  const journeyEffects=createOutboxDispatcher({transact:db.transact,enabled:true},createAutomationEffectDispatcher({transact:db.transact,messaging:createPostgresMessagingRepository(),handoff}));
- return {org,channel,integration,message,callback,requests,remote,dispatcher,ingress,catalog,journeyEffects,setInboxBot:(id:number)=>{inboxBotId=id;},worker:()=>createExecutionService({transact:db.transact,enabled:true}),blockConversation:(id:number)=>{blockedConversation=id;},setFail:()=>{fail=true;},setHook:(hook:()=>Promise<void>)=>{postHook=hook;}};
+ const pairMode={scope:{organizationId:org,channelId:channel,automationId:draft.id,version:1},signal:new AbortController().signal};
+ return {org,channel,integration,message,callback,requests,remote,dispatcher,ingress,catalog,journeyEffects,pairMode,setInboxBot:(id:number)=>{inboxBotId=id;},worker:()=>createExecutionService({transact:db.transact,enabled:true}),blockConversation:(id:number)=>{blockedConversation=id;},setFail:()=>{fail=true;},setHook:(hook:()=>Promise<void>)=>{postHook=hook;}};
 }
 it('refuses sending when only the inbox bot changes but the conversation remains assigned to the Broker',async()=>{
  const t=await fixture(false,true);t.setInboxBot(20);await t.dispatcher().runOnce(t.org);
@@ -156,6 +162,68 @@ it('can drain two ready messages in one bounded turn without duplicate submissio
  ]);
  await t.dispatcher().runOnce(t.org,control.signal);
  expect(t.remote).toHaveLength(2);
+});
+async function readyPair(){
+ const t=await fixture(false,false,true);
+ expect(await t.journeyEffects.runOnce(t.org)).toMatchObject({status:'SENT'});
+ return t;
+}
+it('sends the reserved menu only after the greeting receipt, including a competing worker and another scan',async()=>{
+ const t=await readyPair();
+ let whileSending=0;
+ t.setHook(async()=>{
+  if(t.remote.length!==1)return;
+  await t.dispatcher().runOnce(t.org,t.pairMode);
+  whileSending=t.remote.length;
+ });
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ expect(whileSending).toBe(1);
+ expect(t.remote.map(row=>row.content)).toEqual(['Synthetic welcome',expect.stringContaining('Synthetic menu')]);
+ expect(t.requests.filter(path=>path.endsWith('/messages')).map(path=>path.split(' ')[0])).toEqual(['POST','GET','POST','GET']);
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ expect(t.remote).toHaveLength(2);
+ expect((await db.transact(t.org,tx=>tx.query('SELECT state,reconcile_attempts FROM chatwoot_mirror_attempts'))).rows)
+  .toEqual([{state:'CONFIRMED',reconcile_attempts:1},{state:'CONFIRMED',reconcile_attempts:1}]);
+});
+it('keeps one ordinary delivery when pair mode is absent or belongs to another version',async()=>{
+ for(const absent of [true,false]){
+  const t=await readyPair();
+  await t.dispatcher().runOnce(t.org,absent?undefined:{...t.pairMode,scope:{...t.pairMode.scope,version:2}});
+  expect(t.remote.map(row=>row.content)).toEqual(['Synthetic welcome']);
+ }
+});
+it('does not turn a scoped continuation into a second general claim in the same tenant',async()=>{
+ const t=await fixture();
+ const event=await t.callback({id:202,conversation:{id:102,inbox_id:9,contact_inbox:{contact_id:301}}});
+ await t.ingress.process(t.org,event.eventId!);
+ await t.worker().runOnce(t.org);
+ await t.journeyEffects.runOnce(t.org);
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ expect(t.remote.map(row=>row.conversation_id)).toEqual([101]);
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ expect(t.remote.map(row=>row.conversation_id)).toEqual([101,102]);
+});
+it('never retries an uncertain greeting or advances its menu',async()=>{
+ const t=await readyPair();
+ t.setFail();
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ expect(t.remote.map(row=>row.content)).toEqual(['Synthetic welcome']);
+ expect((await db.transact(t.org,tx=>tx.query('SELECT state,reconcile_attempts FROM chatwoot_mirror_attempts ORDER BY reconcile_attempts DESC'))).rows)
+  .toEqual([{state:'UNKNOWN',reconcile_attempts:1},{state:'RESERVED',reconcile_attempts:0}]);
+});
+it.each([
+ ['another transaction with consecutive ordinals',"UPDATE automation_outbox SET created_at=created_at+interval '1 second' WHERE organization_id=$1 AND node_id='menu'"],
+ ['a different owner revision',"UPDATE chatwoot_mirror_attempts SET owner_revision=owner_revision+1 WHERE organization_id=$1 AND message_id<>$2"],
+ ['a previous preflight',"UPDATE chatwoot_mirror_attempts SET reconcile_attempts=1 WHERE organization_id=$1 AND message_id<>$2"],
+] as const)('does not lease a continuation with %s',async(_reason,sql)=>{
+ const t=await readyPair();
+ const changed=await db.database.pool.query(sql,sql.includes('$2')?[t.org,t.message.id]:[t.org]);
+ expect(changed.rowCount).toBe(1);
+ await t.dispatcher().runOnce(t.org,t.pairMode);
+ expect(t.remote.map(row=>row.content)).toEqual(['Synthetic welcome']);
+ expect((await db.transact(t.org,tx=>tx.query('SELECT state,lease_expires_at FROM chatwoot_mirror_attempts WHERE message_id<>$1',[t.message.id]))).rows)
+  .toEqual([{state:'RESERVED',lease_expires_at:null}]);
 });
 it('backs off one failed preflight without starving another conversation in the same company',async()=>{
  const t=await fixture();const event=await t.callback({id:202,conversation:{id:102,inbox_id:9,contact_inbox:{contact_id:301}}});

@@ -10,7 +10,7 @@ import {createFlowDelegationService,FlowDelegationError,type FlowAccess,type Bro
 import {FlowSessionCreateSchema} from '@jrc/contracts';
 import {FlowScopesSchema,FlowSessionResponseSchema} from '@jrc/contracts';
 import {createNativeRateLimit,NativeRateLimitError,type NativeRateLimitOptions} from '../../modules/flows/delegation/native-rate-limit.js';
-import {NativeContextQuerySchema,NativeContextResponseSchema} from '../../modules/flows/delegation/native-context.js';
+import {NativeContextQuerySchema,NativeContextResponseSchema,nativeContextPage} from '../../modules/flows/delegation/native-context.js';
 import {RegistrationChallengeCreateSchema,RegistrationCompleteSchema,type createNativeRegistrationService} from '../../modules/flows/delegation/registration/service.js';
 import {RegistrationTupleSchema,OpaqueFlowSecret} from '../../modules/flows/delegation/registration/core.js';
 import {InstallationIssueSchema,InstallationClaimSchema,InstallationRenewSchema,InstallationRevokeSchema} from '../../modules/flows/delegation/installation/contracts.js';
@@ -31,7 +31,7 @@ export interface NativeFlowRouteOptions extends AuthenticationOptions {
 }
 const empty=z.strictObject({}),params=z.strictObject({id:z.uuid()}),revoked=z.strictObject({revoked:z.literal(true)});
 const safe=new Set(['INVALID_REQUEST','FLOW_ACCESS_DENIED','FLOW_CONTEXT_CHANGED','FLOW_SESSION_NOT_FOUND','FLOW_SESSION_NONCE_REUSED','FLOW_CREDENTIAL_NOT_FOUND','FLOW_HOST_AUTHORITY_UNAVAILABLE','FLOW_HOST_ADAPTER_REQUIRED','FLOW_ORIGIN_NATIVE_EVIDENCE_REQUIRED','FLOW_ORIGIN_CAPABILITY_REQUIRED','FLOW_ORIGIN_CAPABILITY_REVOKED']);
-for(const code of ['FLOW_REGISTRATION_CHALLENGE_NOT_FOUND','FLOW_REGISTRATION_NOT_FOUND','FLOW_REGISTRATION_CHALLENGE_CONSUMED','FLOW_REGISTRATION_IN_PROGRESS','FLOW_REGISTRATION_HOST_UNAVAILABLE','FLOW_REGISTRATION_HOST_AUTHORITY_DENIED','FLOW_REGISTRATION_KEY_AUDIENCE_INVALID'])safe.add(code);
+for(const code of ['FLOW_TRANSPORT_UNSUPPORTED','FLOW_REGISTRATION_CHALLENGE_NOT_FOUND','FLOW_REGISTRATION_NOT_FOUND','FLOW_REGISTRATION_CHALLENGE_CONSUMED','FLOW_REGISTRATION_IN_PROGRESS','FLOW_REGISTRATION_HOST_UNAVAILABLE','FLOW_REGISTRATION_HOST_AUTHORITY_DENIED','FLOW_REGISTRATION_KEY_AUDIENCE_INVALID'])safe.add(code);
 for(const code of ['FLOW_INSTALLATION_DENIED','FLOW_INSTALLATION_NOT_FOUND','FLOW_INSTALLATION_IN_PROGRESS','FLOW_INSTALLATION_REPLAY_CHANGED','FLOW_INSTALLATION_RECOVERY_EXPIRED','FLOW_INSTALLATION_ALREADY_CLAIMED','FLOW_INSTALLATION_HOST_UNAVAILABLE','FLOW_INSTALLATION_AUDIENCE_INVALID','FLOW_INSTALLATION_OPERATION_EXPIRED','FLOW_INSTALLATION_RENEW_TOO_EARLY'])safe.add(code);
 const registrationHandle=z.strictObject({id:z.uuid(),revision:z.number().int().positive(),expiresAt:z.iso.datetime()});
 const registrationCreated=registrationHandle.extend({challengeId:z.uuid()});
@@ -39,8 +39,9 @@ const challengeCreated=z.strictObject({challengeId:z.uuid(),transferNonce:Opaque
 const challengeRead=z.strictObject({challengeId:z.uuid(),expiresAt:z.iso.datetime(),state:z.enum(['PENDING','VERIFYING','COMMITTED']),context:RegistrationTupleSchema,registration:registrationHandle.nullable()});
 const problem=(reply:FastifyReply,request:FastifyRequest,status:number,code:string)=>reply.code(status).type('application/problem+json').send({type:'about:blank',title:code,status,code,requestId:request.id});
 export async function registerNativeFlowRoutes(app:FastifyInstance,options:NativeFlowRouteOptions){
+ const maxResponseBytes=16_384;
  app.addHook('onSend',async(request,reply,payload)=>{
-  const path=request.routeOptions.url??'',limit=path.includes('native-registration')?65_536:16_384;
+  const path=request.routeOptions.url??'',limit=path.includes('native-registration')?65_536:maxResponseBytes;
   if((typeof payload==='string'||Buffer.isBuffer(payload))&&Buffer.byteLength(payload)>limit){reply.code(502).type('application/problem+json');return JSON.stringify({type:'about:blank',title:'FLOW_RESPONSE_TOO_LARGE',status:502,code:'FLOW_RESPONSE_TOO_LARGE',requestId:request.id});}
   return payload;
  });
@@ -108,7 +109,7 @@ export async function registerNativeFlowRoutes(app:FastifyInstance,options:Nativ
   }
   api.get('/v1/flow-delegations/native-context',{bodyLimit:16384,preHandler:[guard],schema:{querystring:NativeContextQuerySchema,response:{200:NativeContextResponseSchema}}},async(request,reply)=>{
    if(request.body!==undefined||request.headers['transfer-encoding']||request.headers['content-length']&&request.headers['content-length']!=='0')return problem(reply,request,400,'INVALID_REQUEST');
-   return NativeContextResponseSchema.parse(await options.service.nativeContext(accesses.get(request)!,request.query));
+   return nativeContextPage(await options.service.nativeContext(accesses.get(request)!,request.query),maxResponseBytes);
   });
   api.post('/v1/flow-delegations/native-sessions',{bodyLimit:16384,preHandler:[guard],schema:{querystring:empty,body:FlowSessionCreateSchema,response:{201:FlowSessionResponseSchema}}},async(request,reply)=>reply.code(201).send(FlowSessionResponseSchema.parse(await options.service.issueNativeSession(accesses.get(request)!,request.body))));
   api.delete('/v1/flow-delegations/native-sessions/:id',{bodyLimit:16384,preHandler:[guard],schema:{params,querystring:empty,body:NativeSessionRevokeSchema,response:{200:revoked}}},async request=>revoked.parse(await options.service.revokeNativeSession(accesses.get(request)!,request.params.id,request.body)));

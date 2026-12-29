@@ -38291,54 +38291,106 @@
                     },
                     "targets": {
                       "items": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "accountId": {
-                            "exclusiveMinimum": true,
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          "channelId": {
-                            "format": "uuid",
-                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-                            "type": "string"
-                          },
-                          "inboxId": {
-                            "exclusiveMinimum": true,
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          "integrationId": {
-                            "format": "uuid",
-                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-                            "type": "string"
-                          },
-                          "provider": {
-                            "enum": [
-                              "BAILEYS"
+                        "oneOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "accountId": {
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "channelId": {
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                "type": "string"
+                              },
+                              "inboxId": {
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "integrationId": {
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                "type": "string"
+                              },
+                              "provider": {
+                                "enum": [
+                                  null
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "transport": {
+                                "enum": [
+                                  "CENTRAL_TRANSPORT"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "integrationId",
+                              "channelId",
+                              "accountId",
+                              "inboxId",
+                              "transport",
+                              "provider"
                             ],
-                            "nullable": true,
-                            "type": "string"
+                            "type": "object"
                           },
-                          "transport": {
-                            "enum": [
-                              "BROKER_TRANSPORT",
-                              "CENTRAL_TRANSPORT"
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "accountId": {
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "channelId": {
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                "type": "string"
+                              },
+                              "inboxId": {
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "integrationId": {
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                "type": "string"
+                              },
+                              "provider": {
+                                "enum": [
+                                  "BAILEYS",
+                                  "META"
+                                ],
+                                "type": "string"
+                              },
+                              "transport": {
+                                "enum": [
+                                  "BROKER_TRANSPORT"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "integrationId",
+                              "channelId",
+                              "accountId",
+                              "inboxId",
+                              "transport",
+                              "provider"
                             ],
-                            "type": "string"
+                            "type": "object"
                           }
-                        },
-                        "required": [
-                          "integrationId",
-                          "channelId",
-                          "accountId",
-                          "inboxId",
-                          "transport",
-                          "provider"
-                        ],
-                        "type": "object"
+                        ]
                       },
                       "maxItems": 100,
                       "type": "array"

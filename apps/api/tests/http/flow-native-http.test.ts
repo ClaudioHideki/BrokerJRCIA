@@ -17,6 +17,38 @@ async function harness(){
   rateLimit:{store:{kind:'memory',consume},secret,nodeEnv:'test',trustedProxyCidrs:[],ipLimit:20,identityLimit:10,windowMs:60000}}));
  return {...h,app,lookup,consume,setRole:(value:typeof role)=>{role=value;},headers:{authorization:'Bearer '+h.token},jwt:{authorization:'Bearer '+await issueAccessToken({organizationId:h.org,userId:h.actor,role:'ADMIN',authVersion:5},secret)}};
 }
+it('paginates a large native context by bytes and resumes after the last returned target',async()=>{
+ const h=await harness(),path='/v1/flow-delegations/native-context';
+ const ids=Array.from({length:173},(_,i)=>'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+ h.setMappings(ids.map((integration_id,i)=>({...h.mapping,integration_id,channel_id:randomUUID(),inbox_id:String(i+1),
+  ...(i%3===0?{}:{transport:'BROKER_TRANSPORT',provider:i%3===1?'META':'BAILEYS'})})));
+ const seen:string[]=[];
+ let cursor:string|null=null;
+ for(let page=0;page<5;page++){
+  const url:string=cursor?path+'?limit=100&cursor='+cursor:path;
+  const result=await h.app.inject({method:'GET',url,headers:h.headers});
+  expect(result.statusCode).toBe(200);
+  expect(Buffer.byteLength(result.body)).toBeLessThanOrEqual(16_384);
+  const body=result.json();
+  expect(body.targets.length).toBeGreaterThan(0);
+  if(page===0)expect(body.targets.length).toBeLessThan(100);
+  seen.push(...body.targets.map((t:{integrationId:string})=>t.integrationId));
+  cursor=body.nextCursor;
+  if(cursor===null)break;
+  expect(cursor).toBe(seen.at(-1));
+ }
+ expect(cursor).toBeNull();expect(seen).toEqual(ids);
+ expect(h.adapter.introspect).not.toHaveBeenCalled();
+});
+it('keeps the 16 KiB response guard when even one target cannot fit',async()=>{
+ const h=await harness(),context=await h.service.nativeContext(h.access,{});
+ const origin='https://example.test/'+'x'.repeat(16_384);
+ vi.spyOn(h.service,'nativeContext').mockResolvedValueOnce({...context,destination:{...context.destination,origin}});
+ const result=await h.app.inject({method:'GET',url:'/v1/flow-delegations/native-context',headers:h.headers});
+ expect(result.statusCode).toBe(502);
+ expect(result.json()).toMatchObject({code:'FLOW_RESPONSE_TOO_LARGE'});
+ expect(result.body).not.toContain(origin);
+});
 it('returns paginated native context through real Fastify with credential-only authority and no cache',async()=>{
  const h=await harness();const response=await h.app.inject({method:'GET',url:'/v1/flow-delegations/native-context?limit=1',headers:h.headers});
  expect(response.statusCode,response.body).toBe(200);expect(response.json()).toMatchObject({credential:{id:h.credential.id,expiresAt:h.expires.toISOString()},destination:{organizationId:h.org,accountId:7},targets:[{transport:'CENTRAL_TRANSPORT'}],nextCursor:null});

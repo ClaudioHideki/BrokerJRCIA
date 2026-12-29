@@ -1,4 +1,4 @@
-import {centralTurn} from './central-turn.js';
+import {centralTurn,type CentralContinuation,type CentralTurnMode} from './central-turn.js';
 import { createHash,randomBytes,randomUUID } from 'node:crypto';
 import type { OrganizationTransaction,TenantTransaction } from '../../db/tenant-transaction.js';
 import type { OutboxRow } from '../automations/repository.js';
@@ -47,6 +47,47 @@ export async function reserveCentralAutomationSend(tx:TenantTransaction,item:Out
  ON CONFLICT(organization_id,message_id) WHERE transport='CENTRAL_TRANSPORT' DO NOTHING`,
  [item.organizationId,item.channelId,binding.integrationId,binding.destinationRevision,binding.accountId,binding.inboxId,item.conversationId,map.remote_conversation_id,gate.cycle,message.id,randomUUID(),binding.origin,binding.credentialVersion,binding.ownerRevision,gate.revision,item.executionId,execution.automation_id,execution.version,randomBytes(32).toString('base64url')]);
 }
+
+// saveExecutionResult inserts both effects and the EVENT wait with the same
+// transaction timestamp. Require that active wait and both message mappings,
+// not just adjacent ordinals (the same execution can span multiple turns).
+// This predicate is added only to the scoped second claim, never to the sweep.
+const sameTurnPrompt=`
+ AND a.channel_id=$3 AND a.automation_id=$4 AND a.version=$5
+ AND a.reconcile_attempts=0 AND a.lease_expires_at IS NULL AND a.error_code IS NULL
+ AND a.sender_id IS NULL AND a.ack_message_id IS NULL
+ AND m.channel_id=a.channel_id AND m.conversation_id=a.conversation_id
+ AND m.direction='OUTGOING' AND m.source='AUTOMATION' AND m.content->>'type'='TEXT'
+ AND EXISTS (
+   SELECT 1 FROM chatwoot_mirror_attempts prev
+   JOIN messaging_messages sent ON sent.organization_id=prev.organization_id AND sent.id=prev.message_id
+   JOIN automation_executions e ON e.organization_id=prev.organization_id AND e.id=prev.execution_id
+   JOIN automation_outbox greeting ON greeting.organization_id=e.organization_id AND greeting.execution_id=e.id
+     AND greeting.ordinal=e.attempts::bigint*1000 AND greeting.remote_reference=prev.message_id::text
+   JOIN automation_outbox prompt ON prompt.organization_id=e.organization_id AND prompt.execution_id=e.id
+     AND prompt.ordinal=greeting.ordinal::bigint+1 AND prompt.created_at=greeting.created_at
+   JOIN automation_waits w ON w.organization_id=e.organization_id AND w.execution_id=e.id
+     AND w.node_id=prompt.node_id AND w.created_at=prompt.created_at AND w.kind='EVENT' AND w.status='WAITING'
+   WHERE prev.organization_id=a.organization_id AND prev.id=$2 AND prev.transport='CENTRAL_TRANSPORT'
+     AND prev.state='CONFIRMED' AND prev.ack_message_id=prev.remote_message_id
+     AND prev.reconcile_attempts=1 AND prev.error_code IS NULL
+     AND (prev.channel_id,prev.automation_id,prev.version,prev.execution_id,prev.conversation_id,prev.cycle)
+       = (a.channel_id,a.automation_id,a.version,a.execution_id,a.conversation_id,a.cycle)
+     AND (prev.integration_id,prev.origin,prev.account_id,prev.inbox_id,prev.remote_conversation_id)
+       = (a.integration_id,a.origin,a.account_id,a.inbox_id,a.remote_conversation_id)
+     AND (prev.destination_revision,prev.credential_version,prev.owner_revision,prev.control_revision)
+       = (a.destination_revision,a.credential_version,a.owner_revision,a.control_revision)
+     AND e.channel_id=a.channel_id AND e.automation_id=a.automation_id AND e.version=a.version
+     AND e.conversation_id=a.conversation_id AND e.status='WAITING' AND e.attempts>0
+     AND sent.channel_id=a.channel_id AND sent.conversation_id=a.conversation_id
+     AND sent.direction='OUTGOING' AND sent.source='AUTOMATION' AND sent.content->>'type'='TEXT'
+     AND sent.state IN ('SENT','DELIVERED','READ') AND sent.idempotency_key='automation:'||greeting.id::text
+     AND prompt.remote_reference=a.message_id::text AND m.idempotency_key='automation:'||prompt.id::text
+     AND greeting.kind='SEND_TEXT' AND greeting.status='SENT' AND greeting.attempts=1
+     AND prompt.kind='SEND_TEXT' AND prompt.status='SENT' AND prompt.attempts=1
+     AND NOT EXISTS (SELECT 1 FROM automation_outbox peer WHERE peer.organization_id=e.organization_id
+       AND peer.execution_id=e.id AND peer.ordinal IN (greeting.ordinal,prompt.ordinal) AND peer.id NOT IN (greeting.id,prompt.id))
+ )`;
 
 /** No provider resolver exists here. Every mutation uses only the tenant's approved central client. */
 export function createCentralDispatcher(options:Options) {
@@ -141,13 +182,16 @@ export function createCentralDispatcher(options:Options) {
   }
   return true;
  }
- async function dispatch(org:string) {
+ async function dispatch(org:string,continuation?:CentralContinuation) {
+  if(continuation&&continuation.scope.organizationId!==org)return false;
   const r=await transact(org,async tx=>{
+   const params=continuation?[org,continuation.after,continuation.scope.channelId,continuation.scope.automationId,continuation.scope.version]:[org];
    const row=(await tx.query<Receipt>(`SELECT a.* FROM chatwoot_mirror_attempts a JOIN messaging_messages m ON m.organization_id=a.organization_id AND m.id=a.message_id
    WHERE a.organization_id=$1 AND a.transport='CENTRAL_TRANSPORT' AND a.state='RESERVED' AND m.state='ACCEPTED'
    AND a.available_at<=now() AND (a.lease_expires_at IS NULL OR a.lease_expires_at<=now())
+   ${continuation?sameTurnPrompt:''}
    AND NOT EXISTS(SELECT 1 FROM messaging_messages p WHERE p.organization_id=m.organization_id AND p.conversation_id=m.conversation_id AND p.direction='OUTGOING'
-    AND p.state IN ('ACCEPTED','SENDING','UNKNOWN') AND (p.created_at,p.id)<(m.created_at,m.id)) ORDER BY a.available_at,a.created_at,a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED`,[org])).rows[0];
+    AND p.state IN ('ACCEPTED','SENDING','UNKNOWN') AND (p.created_at,p.id)<(m.created_at,m.id)) ORDER BY a.available_at,a.created_at,a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED`,params)).rows[0];
    if(!row)return undefined;
    return (await tx.query<Receipt>(`UPDATE chatwoot_mirror_attempts SET lease_token=$3,lease_expires_at=now()+interval '120 seconds',
     reconcile_attempts=reconcile_attempts+1 WHERE organization_id=$1 AND id=$2 RETURNING *`,[org,row.id,randomUUID()])).rows[0];
@@ -208,7 +252,7 @@ export function createCentralDispatcher(options:Options) {
    await transact(org,tx=>tx.query('UPDATE chatwoot_mirror_attempts SET ack_message_id=$3 WHERE organization_id=$1 AND id=$2 AND state=\'DISPATCHED\'',[org,r.id,ack]));
    const remote=await client.canonicalMessage(c.binding.accountId,c.binding.inboxId,Number(r.remote_conversation_id),ack);
    await confirm(org,r,ack,remote);
-   return 'CONFIRMED' as const;
+   return {status:'CONFIRMED' as const,attemptId:r.id,organizationId:org,channelId:r.channel_id,automationId:r.automation_id,version:r.version};
   }catch(error){
    if(ack===undefined&&error instanceof ChatwootError&&!error.uncertain){
     try{await transact(org,async tx=>{const {binding}=await readCentralTransportBinding(tx,org,r.integration_id,true);if(!matches(r,binding))throw new Error('CENTRAL_CONTEXT_CHANGED');
@@ -220,9 +264,11 @@ export function createCentralDispatcher(options:Options) {
   }
   return true;
  }
- return {async runOnce(org:string,interactive?:AbortSignal){if(!options.enabled||interactive?.aborted)return {processed:false};
+ return {async runOnce(org:string,interactive?:CentralTurnMode){
+  const signal=interactive&&'scope' in interactive?interactive.signal:interactive;
+  if(!options.enabled||signal?.aborted)return {processed:false};
   await transact(org,tx=>tx.query(`UPDATE chatwoot_mirror_attempts a SET state='REJECTED',error_code='CENTRAL_MESSAGE_CANCELED',updated_at=now()
    FROM messaging_messages m WHERE a.organization_id=$1 AND a.transport='CENTRAL_TRANSPORT' AND a.state='RESERVED'
    AND m.organization_id=a.organization_id AND m.id=a.message_id AND m.state='FAILED'`,[org]));
-  const reconciled=await reconcile(org);const dispatched=await centralTurn(()=>dispatch(org),interactive);return {processed:reconciled||dispatched};}};
+  const reconciled=await reconcile(org);const dispatched=await centralTurn(continuation=>dispatch(org,continuation),interactive);return {processed:reconciled||dispatched};}};
 }

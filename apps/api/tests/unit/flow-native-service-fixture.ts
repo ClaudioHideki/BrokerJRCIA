@@ -11,7 +11,7 @@ export function serviceFixture(){
  const org=randomUUID(),actor=randomUUID(),credentialId=randomUUID(),integration=randomUUID(),channel=randomUUID(),token='c'.repeat(43),nonce=randomUUID();
  const expires=new Date(Date.now()+287123),credential={id:credentialId,revision:2,scopes:['flow:read'],expires_at:expires,destination_origin:'https://native.example.test',account_id:'7',destination_revision:3,created_by:actor,issuer_auth_version:5};
  state.account={organization_id:org,base_url:credential.destination_origin,account_id:7,status:'READY',encrypted_token:'synthetic',credential_version:4,destination:{revision:3,approvalStatus:'APPROVED'}};
- const mapping={integration_id:integration,channel_id:channel,inbox_id:'9',account_id:'7',destination_revision:3,scopes:['flow:read'],transport:'CENTRAL_TRANSPORT',provider:null};
+ const mapping={integration_id:integration,channel_id:channel,inbox_id:'9',account_id:'7',destination_revision:3,scopes:['flow:read'],transport:'CENTRAL_TRANSPORT',provider:null as string|null};
  let session:any,memberRole='ADMIN',credentialLive=true,sessionLive=true,introspectionMember=true;
  let contextMappings=[mapping];
  const query=vi.fn(async(sql:string,values:any[]=[])=>{

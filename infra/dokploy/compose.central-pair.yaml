@@ -1,0 +1,6 @@
+# Optional. Apply on the messaging worker only, using the matching API build.
+# UUID organization / UUID channel / UUID published automation / positive version
+services:
+  worker:
+    environment:
+      FLOW_CENTRAL_PAIR_SCOPE: ${FLOW_CENTRAL_PAIR_SCOPE:?configure one approved automated channel and version}

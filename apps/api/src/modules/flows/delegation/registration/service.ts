@@ -45,7 +45,15 @@ export function createNativeRegistrationService(options:NativeRegistrationServic
   async issue(principal:BrokerPrincipal,raw:unknown){
    const input=RegistrationChallengeCreateSchema.parse(raw),nonce=randomBytes(32).toString('base64url');
    return options.transact(principal.organizationId,async tx=>{
-    const authority=await options.authority(tx,principal,input.credentialId,input.integrationIds),tuple=RegistrationTupleSchema.parse(authority.tuple);
+    const authority=await options.authority(tx,principal,input.credentialId,input.integrationIds);
+    // Registration and installation targets in migration 0055 cannot store META.
+    // Reject the whole selection after authorization and before persisting a challenge.
+    const parsed=RegistrationTupleSchema.safeParse(authority.tuple);
+    if(!parsed.success){
+     if(parsed.error.issues.some(({path})=>path[0]==='targets'&&path.at(-1)==='provider'))fail('FLOW_TRANSPORT_UNSUPPORTED',409);
+     throw parsed.error;
+    }
+    const tuple=parsed.data;
     if(tuple.credentialRevision!==input.expectedCredentialRevision||tuple.destinationRevision!==input.expectedDestinationRevision||tuple.accountCredentialVersion!==input.expectedAccountCredentialVersion)fail('FLOW_CONTEXT_CHANGED',409);
     const row=await repository.insert(tx,{organizationId:principal.organizationId,id:randomUUID(),origin:authority.origin,tuple,nonceHash:hash(nonce),verificationNonce:randomUUID(),actorId:principal.actorId,authVersion:principal.authVersion});
     if(!row)fail('FLOW_ACCESS_DENIED');

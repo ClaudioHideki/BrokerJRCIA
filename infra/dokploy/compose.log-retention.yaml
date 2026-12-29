@@ -1,0 +1,11 @@
+# Optional overlay for a scheduled container replacement. Do not auto-load it.
+# Archive any logs required for audit before replacing an existing container.
+services:
+  postgres:
+    logging: &bounded
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "4"
+  evolution:
+    logging: *bounded

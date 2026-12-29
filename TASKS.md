@@ -1,6 +1,13 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Candidata do Flow e da central · 29/12/2026
+
+- [x] Cobrir a descoberta de caixas META e a paginação com respostas limitadas. Preservar as restrições atuais de registro.
+- [x] Testar o despacho consecutivo de dois textos com comprovação de posse e recibo. Ver [decisão 0019](docs/adr/0019-flow-central-sequencia.md).
+- [ ] Homologar a melhoria do menu em uma única caixa, com medição antes e depois e sem entrega humana concorrente.
+- [ ] Concluir o registro multiplataforma no Broker e no JRC Conversas, validar o retorno de mensagens humanas e ligar o adaptador de IA somente após testar permissões, idempotência e isolamento.
+
 ## 28/12 · Transferência para a fila geral do JRC Conversas
 
 - [x] Aguardar o espelho confirmado das mensagens da execução antes de abrir a fila V4 na Meta individual via Broker. Quatro regressões reproduzidas e dez cenários aprovados após o ajuste.
