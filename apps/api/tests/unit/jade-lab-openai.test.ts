@@ -202,12 +202,22 @@ describe('Jade | laboratório conversacional isolado',()=>{
       expect(req.maxResponseBytes).toBeGreaterThan(2*1024*1024);
       expect(req.maxResponseBytes).toBeLessThan(3*1024*1024);
       expect(data).toMatchObject({model:readAloud,modalities:['text','audio'],audio:{voice:'coral',format:'mp3'},
-        store:false,stream:false,messages:[{role:'system'},{role:'user',content:reply}]});
+        store:false,stream:false,max_completion_tokens:1024,messages:[{role:'system'},{role:'user',content:expect.stringContaining(JSON.stringify(reply))}]});
+      expect(data.messages[1].content).toMatch(/^Leia em voz alta somente o texto entre aspas/u);
       expect(data.messages).toHaveLength(2);
       expect(data.tools).toBeUndefined();
       for(const text of [key,'Mensagem anterior',message,'Use tom acolhedor.'])expect(JSON.stringify(data)).not.toContain(text);
       expect(timer.mock.calls.map(([ms])=>ms)).toEqual([8000,12000,8000]);
     }finally{timer.mockRestore();}
+  });
+  it('pede leitura literal e mantém o texto quando a voz responde ao pedido em vez de lê-lo',async()=>{
+    const text='Meu ramal precisa de suporte.';
+    const http=fixture(req=>isSpeech(req)?spoken({...sound,transcript:'Claro! O que está acontecendo com seu ramal?'}):
+      req.target.pathname===chat?completion(text):undefined);
+    expect(await runJadeLabTurn({...voice(),credential:simple},http)).toEqual({transcript:message,reply:text,voiceFallback:true});
+    expect(http.connect).toHaveBeenCalledTimes(3);
+    const {messages}=asJson(http.connect.mock.calls[2]![0]);
+    expect(messages[1].content).toBe('Leia em voz alta somente o texto entre aspas, palavra por palavra, sem responder nem acrescentar nada.\n'+JSON.stringify(text));
   });
   it('descarta leituras divergentes, truncadas, inválidas ou incertas sem chamar outra voz',async()=>{
     const both=selected('gpt-4.1-mini',[...models,readAloud]);

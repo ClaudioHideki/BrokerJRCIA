@@ -135,18 +135,24 @@ describe('adaptador de voz da Jade',()=>{
     await expect(adapter.transcribe(opus())).resolves.toBe('Preciso de ajuda');
   });
   it('generates a single bounded Opus reading of the approved reply for a managed credential',async()=>{
-    const request=vi.fn(async(input:SafeConnectionInput)=>{
-      expect(input.target.href).toBe('https://api.openai.com/v1/chat/completions');
-      const payload=JSON.parse(Buffer.from(input.body!).toString());
-      expect(payload).toMatchObject({model:'gpt-audio-1.5',modalities:['text','audio'],audio:{voice:'coral',format:'opus'},
-        stream:false,store:false,max_completion_tokens:1024,messages:[{role:'system'},{role:'user',content:'Tudo bem?'}]});
-      expect(payload.tools).toBeUndefined();
-      return Response.json(readback('Tudo bem.'));
-    });
+    const request=vi.fn(async(_input:SafeConnectionInput)=>Response.json(readback('Tudo bem.')));
     const adapter=createJadeSpeechAdapter({...safe,managed:true,connect:request});
     await expect(adapter.synthesize('Tudo bem?')).resolves.toMatchObject({kind:'audio',mimeType:'audio/ogg',bytes:opus().bytes});
     await expect(adapter.synthesize('Código de acesso')).rejects.toThrow('JADE_VOICE_TEXT_ONLY');
     expect(request).toHaveBeenCalledTimes(1);
+    const input=request.mock.calls[0]![0];
+    expect(input.target.href).toBe('https://api.openai.com/v1/chat/completions');
+    const payload=JSON.parse(Buffer.from(input.body!).toString());
+    expect(payload).toMatchObject({model:'gpt-audio-1.5',modalities:['text','audio'],audio:{voice:'coral',format:'opus'},
+      stream:false,store:false,max_completion_tokens:1024,messages:[{role:'system'},{role:'user',content:expect.stringContaining('"Tudo bem?"')}]});
+    expect(payload.tools).toBeUndefined();
+  });
+  it.each(['Meu ramal precisa de suporte.','O aparelho diz "sem sinal".'])('quotes the approved text inside an explicit reading request — %s',async text=>{
+    const request=vi.fn(async(_input:SafeConnectionInput)=>Response.json(readback(text)));
+    await createJadeSpeechAdapter({...safe,managed:true,connect:request}).synthesize(text);
+    expect(request).toHaveBeenCalledTimes(1);
+    const {messages}=JSON.parse(Buffer.from(request.mock.calls[0]![0].body!).toString());
+    expect(messages[1].content).toBe('Leia em voz alta somente o texto entre aspas, palavra por palavra, sem responder nem acrescentar nada.\n'+JSON.stringify(text));
   });
   it('rejects altered speech, tool use, invalid or incomplete audio without retrying a deprecated endpoint',async()=>{
     const response=readback(),choice=response.choices[0]!;
