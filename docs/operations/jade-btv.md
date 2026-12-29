@@ -2,6 +2,10 @@
 
 O [adaptador BTV](../../apps/api/src/modules/jade-identity/btv.ts) segue os contratos de cliente, titularidade e segunda via observados na exportação v3.9. O Broker consulta o fornecedor por HTTPS com uma credencial do cofre da própria empresa. O Flow e a IA recebem apenas os resultados previstos pela operação. O fluxo exportado não é executado.
 
+## Compatibilidade com o JRC Conversas
+
+Na revisão cd92dce78 do Grupo JRC, o cliente do ERP usa o cabeçalho `token` e lê o CNPJ de `cpfcnpj`. O código externo pode vir de cod_cliente, codcliente ou cli_clientes_codcliente. O adaptador direto aceita os três e rejeita códigos contraditórios. O cabeçalho é restrito ao perfil Bem-te-vi controlado pelo servidor, com credencial HTTP_HEADER no cofre e origem permitida. Validar a configuração efetiva com um cadastro interno antes da ativação. Telefones podem vir de uma consulta separada na central. A Jade não exige essa consulta para identificar a empresa.
+
 ## Identidade e escopo
 
 O cliente informa apenas o CNPJ no formulário protegido. A Jade valida os dígitos verificadores, remove a formatação e consulta `GET /cliente` com o parâmetro `cpfcnpj`. A empresa só é identificada quando o ERP devolve um único cadastro com o mesmo CNPJ válido e um código de cliente positivo. A Jade recusa CPF, nome, resultado ambíguo ou CNPJ divergente.

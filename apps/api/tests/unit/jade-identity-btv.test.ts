@@ -1,3 +1,4 @@
+import {createJadeErpHttp} from '../../src/modules/jade-identity/erp.js';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {expect,it,vi} from 'vitest';
 import {BtvConfigSchema,prepareBtv,verifyBtvDocument} from '../../src/modules/jade-identity/btv.js';
@@ -161,4 +162,20 @@ it('BTV não confirma se a custódia falhar ou devolver uma URL em vez da refer�
     expect(await dispatch!()).toBeNull();
     expect(ctx.sent).toHaveLength(3);
   }
+});
+
+it('aceita o formato de cadastro e cabeçalho do conector Bem-te-vi da central somente no perfil direto',async()=>{
+  const row={cli_clientes_codcliente:28,cpfcnpj:document};
+  const ctx=mock(row,{...row,cod_cliente:29});
+  const value=randomBytes(16).toString('hex');
+  ctx.transport.resolveCredential=async()=>({type:'HTTP_HEADER',revision:4,secret:{name:'token',value},metadata:{allowedOrigins:[origin]}});
+  const btv={...cfg,documentField:'cpfcnpj',phoneField:undefined};
+  expect(await verifyBtvDocument(btv,ctx,document)).toMatchObject({customerRef,recognizedContact:false});
+  expect(ctx.sent[0]?.headers?.token).toBe(value);
+  expect(ctx.sent[0]?.url).not.toContain(value);
+  expect(await verifyBtvDocument(btv,ctx,document)).toBeNull();
+  const generic=await createJadeErpHttp(ctx.transport)(organizationId,{organizationId,credentialId,credentialRevision:4,
+   url:origin+'/cliente',encode:()=>({}),decode:()=>true},{});
+  expect(generic).toBeNull();
+  expect(ctx.sent).toHaveLength(2);
 });

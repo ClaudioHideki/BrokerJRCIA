@@ -24,7 +24,7 @@ export interface BtvContext extends Source {
 }
 type Row=Record<string,unknown>;
 type Dispatch=()=>Promise<JadeOperationReply|null>;
-const clientKeys=['codcliente','cod_cliente','CODCLIENTE','cliente_codigo','codigo_cliente'];
+const clientKeys=['codcliente','cod_cliente','cli_clientes_codcliente','CODCLIENTE','cliente_codigo','codigo_cliente'];
 const chargeKeys=['codcobranca','cod_cobranca','cobranca_codigo','codigo_cobranca'];
 const linkKeys=['link','url','boleto_url','url_boleto','boletoUrl','segunda_via_url','segundaViaUrl',
   'pdf_url','url_pdf','download_url','link_boleto','linkPdf'];
@@ -130,7 +130,7 @@ function documentLink(body:unknown,origin:string,customerRef:string,chargeRef:st
 }
 function serverProfile(config:BtvConfig,path:string){
   const {organizationId,credentialId,credentialRevision}=config;
-  return {organizationId,credentialId,credentialRevision,url:config.origin+path,maxResponseBytes:262144};
+  return {provider:'BTV' as const,organizationId,credentialId,credentialRevision,url:config.origin+path,maxResponseBytes:262144};
 }
 function read<T>(config:BtvConfig,source:Source,path:'/cliente'|'/cobrancas',query:Record<string,string>,decode:(body:unknown)=>T|null){
   return createJadeErpHttp(source.transport)(source.organizationId,{

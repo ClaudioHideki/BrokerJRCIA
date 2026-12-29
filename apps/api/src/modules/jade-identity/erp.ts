@@ -15,6 +15,7 @@ export interface JadeErpProfile<Input,Result>{
   credentialId:string;
   credentialRevision:number;
   method?:'GET'|'POST';
+  provider?:'BTV';
   query?:(input:Input)=>Record<string,string>;
   maxResponseBytes?:number;
   encode(input:Input):Record<string,unknown>;
@@ -44,7 +45,9 @@ export function createJadeErpHttp(options:JadeErpHttpOptions){
       headers.authorization='Basic '+Buffer.from(String(secret.username)+':'+String(secret.password)).toString('base64');
     }else if(credential.type==='HTTP_HEADER'&&text(secret.name)&&text(secret.value)){
       const name=String(secret.name).toLowerCase();
-      if(!/^(?:x-[a-z0-9_-]+|authorization|api-key)$/.test(name))return null;
+      // This server-owned BTV profile uses the same credential header as the JRC connector.
+      const btvHeader=profile.provider==='BTV'&&name==='token'&&/^[!-~]{1,256}$/.test(String(secret.value));
+      if(!btvHeader&&!/^(?:x-[a-z0-9_-]+|authorization|api-key)$/.test(name))return null;
       headers[name]=String(secret.value);
     }else return null;
     if(idempotencyKey)headers['idempotency-key']=idempotencyKey;
