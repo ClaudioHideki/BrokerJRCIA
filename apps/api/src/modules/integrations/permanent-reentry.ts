@@ -109,19 +109,30 @@ export function canReuse(config:string|undefined,s:Scope,r:Remote,id:number,cont
 // Only inside the worker transaction under the existing channel lock.
 // The prior physical cycle remains fenced and its authenticated observation and receipts stay intact.
 export async function rotate(tx:TenantTransaction,s:Scope & {destinationRevision:number;credentialRevision:number},
-  next:string,remote:number,contact:number,source:string,reviewedOpen=false) {
-  const args=[s.organizationId,s.integrationId,s.channelId,s.accountId,s.inboxId,s.destinationRevision,s.credentialRevision,next,remote,contact,source,reviewedOpen];
+  next:string,remote:number,contact:number,source:string,reviewedOpen=false,verifiedClosureObservationId?:string) {
+  const args=[s.organizationId,s.integrationId,s.channelId,s.accountId,s.inboxId,s.destinationRevision,s.credentialRevision,
+    next,remote,contact,source,reviewedOpen,verifiedClosureObservationId??null];
   const prior=await tx.query<{id:string}>(`SELECT m.id FROM messaging_conversations m
     JOIN messaging_conversations n ON n.organization_id=m.organization_id AND n.channel_id=m.channel_id AND n.contact_id=m.contact_id
     JOIN chatwoot_conversations cm ON cm.organization_id=m.organization_id AND cm.conversation_id=m.id
     JOIN chatwoot_attendance_controls co ON co.organization_id=m.organization_id AND co.conversation_id=m.id
       AND co.channel_id=m.channel_id AND co.integration_id=cm.integration_id AND co.remote_conversation_id=cm.remote_conversation_id
-    JOIN chatwoot_attendance_observations o ON o.organization_id=m.organization_id AND (o.id=co.last_observation_id OR $12::boolean)
+    JOIN chatwoot_attendance_observations o ON o.organization_id=m.organization_id
       AND o.conversation_id=m.id AND o.channel_id=m.channel_id AND o.integration_id=co.integration_id
       AND o.remote_conversation_id=co.remote_conversation_id AND o.account_id=co.account_id AND o.inbox_id=co.inbox_id
       AND o.destination_revision=co.destination_revision AND o.credential_revision=$7 AND o.disposition='APPLIED'
       AND o.event->>'kind'='CONVERSATION_CONTROL' AND o.event->>'status'='resolved'
       AND ((o.event->>'remoteUpdatedAt')::double precision=co.observed_remote_updated_at OR ($12::boolean AND o.event->>'remoteUpdatedAt' IS NOT NULL))
+      AND (o.id=co.last_observation_id OR $12::boolean OR EXISTS (
+        SELECT 1 FROM chatwoot_attendance_observations followup
+        WHERE followup.organization_id=o.organization_id AND followup.id=co.last_observation_id
+          AND followup.conversation_id=o.conversation_id AND followup.channel_id=o.channel_id
+          AND followup.integration_id=o.integration_id AND followup.remote_conversation_id=o.remote_conversation_id
+          AND followup.account_id=o.account_id AND followup.inbox_id=o.inbox_id
+          AND followup.destination_revision=o.destination_revision AND followup.credential_revision=o.credential_revision
+          AND followup.cycle=o.cycle AND followup.disposition='APPLIED' AND followup.event->>'kind'='HUMAN_PUBLIC'
+          AND followup.created_at>=o.created_at AND followup.id::text=$13
+      ))
     WHERE m.organization_id=$1 AND cm.integration_id=$2 AND m.channel_id=$3 AND co.account_id=$4 AND co.inbox_id=$5
       AND co.destination_revision=$6 AND n.id=$8 AND cm.remote_conversation_id=$9 AND cm.contact_id=$10 AND cm.source_id=$11
       AND m.remote_conversation_key='chatwoot-cycle:'||cm.integration_id::text||':'||cm.remote_conversation_id::text
