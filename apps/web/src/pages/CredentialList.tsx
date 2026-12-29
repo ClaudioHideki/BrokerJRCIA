@@ -1,11 +1,13 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {presetFor} from './CredentialPresets.js';
+import {customOrigin,isCustomAuth,ksys,presetFor} from './CredentialPresets.js';
 
 export type Credential={id:string;name:string;type:string;status:'ACTIVE'|'REVOKED';revision:number;keyVersion:number;fingerprint:string;metadata?:Record<string,unknown>;lastTestedAt:string|null;updatedAt:string;createdAt?:string};
 
 const services:Record<string,string>={HTTP_HEADER:'Cabeçalho HTTP',BEARER:'Token de API',BASIC:'Usuário e senha',POSTGRES:'PostgreSQL',MYSQL:'MySQL',AI_PROVIDER:'Inteligência artificial',GENERIC_JSON:'Personalizada'};
 const normalize=(value:string)=>value.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{M}/gu,'').replace(/[-\s]+/gu,'');
-const service=(item:Credential)=>presetFor(item)?.service??(item.type==='AI_PROVIDER'&&item.metadata?.openaiModel?'OpenAI':services[item.type]??item.type);
+const service=(item:Credential)=>isCustomAuth(item)
+  ?customOrigin(item)===ksys?'KSYS · Autenticação JSON':'Autenticação personalizada · JSON'
+  :presetFor(item)?.service??(item.type==='AI_PROVIDER'&&item.metadata?.openaiModel?'OpenAI':services[item.type]??item.type);
 const formatDate=(value:string)=>new Date(value).toLocaleDateString('pt-BR',{day:'2-digit',month:'short',year:'numeric'});
 const verified=(item:Credential)=>item.type==='AI_PROVIDER'&&item.metadata?.openaiModel&&item.lastTestedAt;
 function SymbolIcon({type}:{type:string}){

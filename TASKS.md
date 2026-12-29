@@ -3,6 +3,9 @@
 
 ## Jade nativa e caixa de API
 
+- [x] Aceitar os dois cabeçalhos do [KSYS](docs/operations/jade-ksys.md) em uma credencial e permitir [autenticação HTTP por JSON](docs/adr/0023-credencial-http-personalizada.md) no Flow.
+- [ ] Homologar a leitura do Helpdesk com vínculo autorizado de empresa, sem habilitar abertura de chamados.
+
 - [x] Exercitar os conectores do Bem-te-vi e do KSYS com dados sintéticos e respostas incertas.
 - [x] Validar o menu, a confirmação escrita, a expiração do formulário, o aceite humano e a reserva única da retomada.
 - [ ] Validar com os fornecedores os campos de identidade, autenticação, classificação e leitura após gravação.

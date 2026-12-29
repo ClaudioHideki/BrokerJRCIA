@@ -68,12 +68,16 @@ it('restricts the paired credentials to the reviewed KSYS provider, tenant, meth
   const base={organizationId:scope.organizationId,credentialId:randomUUID(),credentialRevision:1,
     url:ksys+'/php-helpdesk/clientes.php',method:'GET' as const,query:()=>({}),encode:()=>({}),decode:()=>true};
   const pair={...base,provider:'KSYS' as const,bemteviCredentialId:randomUUID(),bemteviCredentialRevision:1};
+  const combined={...base,provider:'KSYS' as const,authMode:'CUSTOM_AUTH' as const};
   for(const profile of [base,{...base,provider:'KSYS' as const},{...pair,provider:'BTV' as const},
+    {...combined,provider:'BTV' as const},{...combined,url:ksys+'/php-helpdesk/other.php'},
+    {...combined,url:ksys+'/php-helpdesk/criar_solicitacao.php'},{...combined,url:other+'/php-helpdesk/clientes.php'},
+    {...pair,authMode:'CUSTOM_AUTH' as const},
     {...pair,organizationId:randomUUID()},{...pair,url:ksys+'/php-helpdesk/other.php'},
     {...pair,url:ksys+'/php-helpdesk/criar_solicitacao.php'},{...pair,url:other+'/php-helpdesk/clientes.php'}]){
     allowedOrigin=new URL(profile.url).origin;
     const send=await prepare(scope.organizationId,profile,{});
-    expect(await send?.()).toBeFalsy();
+    expect(send).toBeNull();
   }
   expect(calls).toHaveLength(0);
 });

@@ -176,21 +176,18 @@ it('describes local HTTP validation without claiming live ERP connectivity',asyn
   await waitFor(()=>expect(screen.getByText(/Validação local/)).toHaveTextContent(/sem contato com o fornecedor/));
 });
 
-it.each([
- ['Bem-te-vi','Token do Bem-te-vi','Salvar Bem-te-vi','Jade Bem-te-vi','HTTP_HEADER','https://api-bemtevi.ksys.net.br'],
- ['KSYS','Token da API','Salvar token da API','Jade KSYS API','BEARER','https://api.ksys.net.br'],
- ['KSYS','Token Bemtevi da empresa','Salvar token da empresa','Jade KSYS Empresa','BEARER','https://api.ksys.net.br'],
-])('offers a single preconfigured secret field for %s / %s',async(service,label,action,name,type,origin)=>{
+it('offers a single preconfigured secret field for Bem-te-vi',async()=>{
+ const name='Jade Bem-te-vi',type='HTTP_HEADER',origin='https://api-bemtevi.ksys.net.br',label='Token do Bem-te-vi';
  setup([],{...row,name,type,metadata:{allowedOrigins:[origin]}});
  await startCreation();
- fireEvent.click(button(service!));
+ fireEvent.click(button('Bem-te-vi'));
  expect(screen.queryByLabelText('URL da OpenAI')).toBeNull();
- expect(screen.getByLabelText(label!)).toHaveAttribute('type','password');
- enter(label!,'example-value');
- fireEvent.click(button(action!));
+ expect(screen.getByLabelText(label)).toHaveAttribute('type','password');
+ enter(label,'example-value');
+ fireEvent.click(button('Salvar Bem-te-vi'));
  await waitFor(()=>expect(client.request).toHaveBeenCalledTimes(3));
- expect(JSON.parse(client.request.mock.calls[1]![1].body)).toEqual({name,type,metadata:{allowedOrigins:[origin]},secret:type==='BEARER'?{token:'example-value'}:{name:'token',value:'example-value'}});
- expect(screen.getByLabelText(label!)).toHaveValue('');
+ expect(JSON.parse(client.request.mock.calls[1]![1].body)).toEqual({name,type,metadata:{allowedOrigins:[origin]},secret:{name:'token',value:'example-value'}});
+ expect(screen.getByLabelText(label)).toHaveValue('');
 });
 it('clears unsaved values when switching between services and leaves advanced settings closed',async()=>{
  setup([]);
@@ -223,15 +220,17 @@ it('creates a new revision name after revocation and refuses accidental duplicat
   expect(await screen.findByRole('alert')).toHaveTextContent(/Trocar chave/);
   expect(client.request.mock.calls.filter(([,config])=>config?.method==='POST')).toHaveLength(1);
 });
-it('renews only the active KSYS token on its original scoped host',async()=>{
-  const old={...row,type:'BEARER',name:'Jade KSYS API',metadata:{allowedOrigins:['https://api.ksys.net.br']}};
+it.each([
+  ['Jade KSYS API','Token da API','Atualizar token da API'],
+  ['Jade KSYS Empresa','Token Bemtevi da empresa','Atualizar token da empresa']
+] as const)('renews only the active legacy %s token on its original scoped host',async(name,label,action)=>{
+  const old={...row,type:'BEARER',name,metadata:{allowedOrigins:['https://api.ksys.net.br']}};
   const current={...old,name:old.name+' (2)',id:'current'};
   setup([{...old,status:'REVOKED'},current],current);
-  await screen.findByRole('button',{name:'Abrir '+current.name});
-  await startCreation();
-  fireEvent.click(button('KSYS'));
-  enter('Token da API','Bearer synthetic');
-  fireEvent.click(button('Atualizar token da API'));
+  await openCredential(current.name);
+  fireEvent.click(button('Trocar token'));
+  enter(label,'Bearer synthetic');
+  fireEvent.click(button(action));
   await screen.findByText(/Token atualizado/);
   expect(client.request.mock.calls[1]).toEqual([provider+'/current',{method:'PUT',body:JSON.stringify({revision:4,secret:{token:'synthetic'}})}]);
 });

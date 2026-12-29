@@ -1,4 +1,4 @@
-import {HttpCredentialPolicySchema} from '@jrc/contracts';
+import {HttpCredentialPolicySchema,parseCustomAuthHeaders} from '@jrc/contracts';
 import {z} from 'zod';
 import {createAutomationSafeHttp,validateAutomationTarget} from '../automation-integrations/safe-http.js';
 import type {AutomationHttpEffectOptions} from '../automations/http-effect.js';
@@ -16,6 +16,7 @@ export interface JadeErpProfile<Input,Result>{
   credentialRevision:number;
   method?:'GET'|'POST';
   provider?:'BTV'|'KSYS';
+  authMode?:'CUSTOM_AUTH';
   bemteviCredentialId?:string;
   bemteviCredentialRevision?:number;
   query?:(input:Input)=>Record<string,string>;
@@ -35,21 +36,37 @@ export const ksysHelpdeskBase=ksysOrigin+'/php-helpdesk';
 export function isKsysHost(destination:URL){
   return destination.hostname.replace(/\.+$/,'')==='api.ksys.net.br';
 }
+const ksysOriginPolicy=z.tuple([z.literal(ksysOrigin)]);
 const ksysBearer=z.strictObject({
   type:z.literal('BEARER'),revision:z.int().positive(),
   secret:z.strictObject({token:z.string().max(4096).regex(/^[A-Za-z0-9._~+/-]+=*$/)}),
-  metadata:z.object({allowedOrigins:z.tuple([z.literal(ksysOrigin)])}),
+  metadata:z.object({allowedOrigins:ksysOriginPolicy}),
+});
+const ksysCustomAuth=z.strictObject({
+  type:z.literal('HTTP_HEADER'),revision:z.int().positive(),secret:z.unknown(),
+  metadata:z.object({allowedOrigins:ksysOriginPolicy,customAuth:z.literal(true)}),
 });
 
 // Fixed server-side policy. Never accept a second header name or origin from the Flow.
 function ksysHeaders<Input,Result>(org:string,profile:JadeErpProfile<Input,Result>,options:JadeErpHttpOptions){
   const {credentialId,credentialRevision,bemteviCredentialId:selectorId,bemteviCredentialRevision:selectorRevision}=profile;
-  if(profile.provider!=='KSYS'||!selectorId||!z.uuid().safeParse(selectorId).success
-    ||credentialId.toLowerCase()===selectorId.toLowerCase()||!z.int().positive().safeParse(selectorRevision).success)return null;
+  if(profile.provider!=='KSYS')return null;
   const allowed=profile.method==='GET'?[ksysHelpdeskBase+'/clientes.php',ksysHelpdeskBase+'/tickets.php']:
     profile.method==='POST'?[ksysHelpdeskBase+'/criar_solicitacao.php']:[];
   if(!allowed.includes(profile.url))return null;
   // Resolve at dispatch, including the first lookup after a delayed reservation.
+  if(profile.authMode==='CUSTOM_AUTH'){
+    if(selectorId!==undefined||selectorRevision!==undefined)return null;
+    return async()=>{
+      try{
+        const credential=ksysCustomAuth.parse(await options.resolveCredential(org,credentialId));
+        if(credential.revision!==credentialRevision)return null;
+        return parseCustomAuthHeaders(credential.secret,credential.metadata.allowedOrigins);
+      }catch{return null;}
+    };
+  }
+  if(profile.authMode!==undefined||!selectorId||!z.uuid().safeParse(selectorId).success
+    ||credentialId.toLowerCase()===selectorId.toLowerCase()||!z.int().positive().safeParse(selectorRevision).success)return null;
   return async()=>{
     try{
       const [api,selector]=await Promise.all([credentialId,selectorId].map(async id=>
@@ -71,7 +88,7 @@ export function createJadeErpHttp(options:JadeErpHttpOptions){
     if(destination.search||/[?#{}]/.test(profile.url))return null;
     const official=isKsysHost(destination);
     const loadPair=official?ksysHeaders(org,profile,options):null;
-    if(official&&!loadPair||!official&&(profile.bemteviCredentialId!==undefined||profile.bemteviCredentialRevision!==undefined))return null;
+    if(official&&!loadPair||!official&&(profile.authMode!==undefined||profile.bemteviCredentialId!==undefined||profile.bemteviCredentialRevision!==undefined))return null;
     let allowedOrigins=[ksysOrigin];
     const headers:Record<string,string>={accept:'application/json','content-type':'application/json'};
     if(!loadPair){

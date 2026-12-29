@@ -5,12 +5,39 @@ import type { OutboxRow } from './repository.js';
 import type { ExternalEffectDispatcher } from './service.js';
 import {validateRequestProfile} from './http-request-profile.js';
 import { renderAutomationIoPayload } from './io-payload.js';
-import {HttpQueryNodeConfigSchema} from '@jrc/contracts';
+import {HttpQueryNodeConfigSchema,parseCustomAuthHeaders} from '@jrc/contracts';
 import {assertHttpCredentialPolicy} from './http-query-policy.js';
 import type {N8nAgentGuard} from './n8n-agent-guard.js';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === 'string' ? value : '';
+
+// Response bodies and headers can become Flow state. Reject credential echoes before
+// projection, logging or resuming, including JSON escapes and stripped Bearer values.
+function rejectAuthEcho(auth:Record<string,string>,response:AutomationHttpResponse){
+  const secrets=Object.values(auth).map(value=>value.replace(/^(?:Bearer|Basic)\s+/iu,''));
+  const check=(value:string)=>{
+    if(secrets.some(secret=>value.includes(secret)))throw new AutomationHttpError('AUTOMATION_HTTP_RESPONSE_INVALID',true);
+  };
+  for(const [key,value] of Object.entries(response.headers)){
+    if(Object.hasOwn(auth,key.toLowerCase()))throw new AutomationHttpError('AUTOMATION_HTTP_RESPONSE_INVALID',true);
+    check(key);
+    check(value);
+  }
+  check(response.body);
+  if(response.body.includes('\\')){
+    try{
+      JSON.parse(response.body,(key,value:unknown)=>{
+        check(key);
+        if(typeof value==='string')check(value);
+        return value;
+      });
+    }catch(error){
+      // A plain text response may also contain backslashes.
+      if(!(error instanceof SyntaxError))throw new AutomationHttpError('AUTOMATION_HTTP_RESPONSE_INVALID',true);
+    }
+  }
+}
 export interface AutomationHttpEffectOptions {
   agentGuard?: N8nAgentGuard;
   request(input: AutomationHttpRequest): Promise<AutomationHttpResponse>;
@@ -41,7 +68,7 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
       const resolved = credentialId ? await options.resolveCredential(item.organizationId, credentialId) : null;
       let queryPolicy:string[]|undefined,url=text(payload.url);
       if(queryConfig){
-        queryPolicy=assertHttpCredentialPolicy(item.organizationId,queryConfig,resolved?{id:queryConfig.credentialId,organizationId:item.organizationId,type:resolved.type,status:'ACTIVE',revision:resolved.revision??0,allowedOrigins:resolved.metadata?.allowedOrigins}:null);
+        queryPolicy=assertHttpCredentialPolicy(item.organizationId,queryConfig,resolved?{id:queryConfig.credentialId,organizationId:item.organizationId,type:resolved.type,status:'ACTIVE',revision:resolved.revision??0,allowedOrigins:resolved.metadata?.allowedOrigins,customAuth:resolved.metadata?.customAuth}:null);
         const rendered=guarded?queryConfig:HttpQueryNodeConfigSchema.parse(Object.fromEntries(Object.entries(payload).filter(([key])=>!['variables','runtimeStateVersion','nodeType'].includes(key))));
         const destination=new URL(queryConfig.url);for(const [name,value]of Object.entries(rendered.queryParameters))destination.searchParams.set(name,value);url=destination.href;
       }
@@ -52,8 +79,17 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         if(resolved?.type==='HTTP_HEADER'&&Object.hasOwn(headers,text(resolved.secret.name).toLowerCase()))throw new Error('AUTOMATION_HTTP_HEADER_CONFLICT');
         payload.body=payload.bodyJson;
       }
-      if (resolved) {
+      let customHeaders:Record<string,string>|undefined;
+      if(resolved?.metadata?.customAuth===true){
+        // Unversioned historical nodes do not pin a revision or enforce an origin.
+        if(!queryPolicy||resolved.type!=='HTTP_HEADER')throw new Error('AUTOMATION_HTTP_CREDENTIAL_INVALID');
+        customHeaders=parseCustomAuthHeaders(resolved.secret,queryPolicy);
+        if(Object.keys(headers).some(name=>Object.hasOwn(customHeaders!,name.toLowerCase())))
+          throw new Error('AUTOMATION_HTTP_HEADER_CONFLICT');
+        Object.assign(headers,customHeaders);
+      }else if (resolved) {
         const secret = resolved.secret;
+        if(resolved.type==='HTTP_HEADER'&&Object.hasOwn(secret,'headers'))throw new Error('AUTOMATION_HTTP_CREDENTIAL_INVALID');
         if(queryConfig){
           const required=resolved.type==='BEARER'?['token']:resolved.type==='BASIC'?['username','password']:['name','value'];
           if(required.some(key=>!text(secret[key]).trim()))throw new Error('AUTOMATION_HTTP_CREDENTIAL_INVALID');
@@ -75,6 +111,7 @@ export function createAutomationHttpEffectDispatcher(options: AutomationHttpEffe
         url, headers, ...(payload.body === undefined ? {} : { body: typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body) }),
         timeoutMs: Number(payload.timeoutMs ?? 15000), retryAttempts: Number(payload.retryAttempts ?? 0),
         ...(queryConfig?{allowedOrigins:queryPolicy!,redirectLimit:0,maxResponseBytes:queryConfig.maxResponseBytes}:{}) });
+      if(customHeaders)rejectAuthEcho(customHeaders,response);
       if(queryConfig?.responseMode==='selected'){
         const review=agent?.review(response);
         if(agent&&(!review||review.status!==200||!['REPLY','END','GROUP','HANDOFF'].includes(review.fields.kind))){

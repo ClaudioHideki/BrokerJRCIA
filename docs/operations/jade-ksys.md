@@ -17,6 +17,8 @@ Para usar o adaptador direto, configure `JADE_NATIVE_CONFIG_JSON.profiles.driver
 | `organizationId` | UUID da organização no Broker. |
 | `baseUrl` | Diretório HTTPS homologado terminado em `/php-helpdesk`, sem usuário, senha, parâmetros ou fragmentos. |
 | `credentialId`, `credentialRevision` | UUID e revisão positiva da credencial ativa no cofre da mesma organização, com autorização para a origem HTTPS escolhida. |
+| `authMode` | Para uma credencial única do KSYS, use `CUSTOM_AUTH` sem os campos de seleção de uma segunda credencial. |
+| `bemteviCredentialId`, `bemteviCredentialRevision` | No modo anterior, sem `authMode`, a API e a empresa têm dois registros Bearer diferentes. Esses dois campos indicam o segundo registro. |
 | `clientPages` | Objeto opcional em que cada chave é um código de empresa KSYS e cada valor é a página conhecida, de 1 a 20. O padrão é a página 1. |
 | `targetCompanyId` | Código numérico da empresa que recebe as solicitações. Omitir somente quando for a própria origem. |
 | `writeEnabled` | A gravação fica desligada por padrão. Somente `true` permite preparar a abertura. |
@@ -24,7 +26,22 @@ Para usar o adaptador direto, configure `JADE_NATIVE_CONFIG_JSON.profiles.driver
 | `typeId`, `itemId`, `serviceId` | Códigos de tipo, item e serviço homologados para a classificação. Obrigatórios para gravação. |
 | `priorityId`, `statusId` | Prioridade inicial, com padrão 1, e status inicial opcional. |
 
-A referência aponta para autenticação HTTP customizada e não inclui os valores do cofre. Conferir se a integração usa cabeçalho individual, Bearer ou Basic. Se depender de vários cabeçalhos ou de outro mecanismo, manter a escrita bloqueada até configurar e testar um tipo compatível. O cliente e o agente de IA não escolhem a URL, a credencial ou a empresa de destino.
+## Cadastro único no Broker
+
+Em **Credenciais → Criar credencial → KSYS**, use os dois campos protegidos ou **Colar JSON**. Ambos gravam uma única versão da credencial. O formato segue o [contrato do Helpdesk](https://api.ksys.net.br/php-helpdesk/openapi.yaml). Exemplo fictício para o modo JSON
+
+```json
+{
+  "headers": {
+    "Authorization": "Bearer TOKEN_DA_API",
+    "Authorization-Bemtevi": "Bearer TOKEN_DA_EMPRESA"
+  }
+}
+```
+
+Os dois valores precisam ser diferentes. Os campos protegidos acrescentam o prefixo Bearer. No JSON, inclua o prefixo em ambos. A origem da credencial fica restrita a `https://api.ksys.net.br`. A Jade usa o diretório `/php-helpdesk` e apenas os endpoints de clientes, tickets e abertura autorizada. Os valores não entram na configuração dos blocos. O cliente e o agente de IA não escolhem a URL, a credencial ou a empresa de destino.
+
+O cadastro e a verificação local não comprovam acesso externo. Antes de ligar a Jade, configurar e revisar o vínculo do perfil com a empresa e a revisão da credencial, conferir a versão do worker de I/O e homologar uma consulta autorizada. A abertura continua desligada por padrão. Os vínculos com pares antigos não são migrados automaticamente.
 
 ## Operações e critérios de aceite
 

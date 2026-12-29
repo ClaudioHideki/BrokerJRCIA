@@ -66,6 +66,10 @@ describe('KSYS oficial | autorização da API e seleção da empresa',()=>{
   const profile={organizationId,baseUrl:endpoint+'/php-helpdesk',credentialId:randomUUID(),credentialRevision:2,
     bemteviCredentialId:randomUUID(),bemteviCredentialRevision:4};
   const primary=randomUUID(),selector=randomUUID();
+  const combined={organizationId,baseUrl:profile.baseUrl,credentialId:profile.credentialId,
+    credentialRevision:profile.credentialRevision,authMode:'CUSTOM_AUTH'} as const;
+  const headers={authorization:'Bearer '+primary,'authorization-bemtevi':'Bearer '+selector};
+  const custom={type:'HTTP_HEADER' as const,revision:2,secret:{headers},metadata:{allowedOrigins:[endpoint],customAuth:true}};
   const bearer=(revision:number,token:string)=>({type:'BEARER' as const,revision,secret:{token},metadata:{allowedOrigins:[endpoint]}});
   function paired(){
     const f=fixture();
@@ -88,6 +92,69 @@ describe('KSYS oficial | autorização da API e seleção da empresa',()=>{
     }
     expect(KsysConfigSchema.safeParse({...configuration,baseUrl:profile.baseUrl}).success).toBe(false);
     expect(KsysConfigSchema.safeParse(configuration).success).toBe(true);
+  });
+  it('permite uma única referência explícita para Custom Auth apenas no KSYS oficial',()=>{
+    expect(KsysConfigSchema.parse(combined).writeEnabled).toBe(false);
+    for(const patch of [{authMode:undefined},{authMode:'unknown'},{credentialRevision:0},
+      {bemteviCredentialId:profile.bemteviCredentialId},{bemteviCredentialRevision:4},profile,
+      {baseUrl:configuration.baseUrl},{baseUrl:endpoint+'/extra/php-helpdesk'}]){
+      expect(KsysConfigSchema.safeParse({...combined,...patch}).success).toBe(false);
+    }
+  });
+  it('envia o par de cabeçalhos do JSON no transporte protegido, sem chamar uma segunda credencial',async()=>{
+    const {context,run,credentials}=paired();
+    credentials.clear();
+    credentials.set(combined.credentialId,custom);
+    const seen:string[]=[];
+    context.transport.request=createAutomationSafeHttp({
+      resolve:async()=>['8.8.8.8'],
+      connect:async req=>{
+        expect(req.target.origin).toBe(endpoint);
+        expect(req.headers).toMatchObject(headers);
+        expect(req.target.href).not.toContain(primary);
+        expect(req.target.href).not.toContain(selector);
+        expect(req.body).toBeUndefined();
+        seen.push(req.target.pathname);
+        const data=seen.length===1?{clientes:[{COD_EMPRESA:17}],page:1}:{tickets:[],page:1,totalPages:1};
+        return Response.json({status:1,data});
+      },
+    });
+    expect(await run(check,combined)).toEqual({organizationId,customerRef:'17',duplicate:false});
+    expect(await run(create,combined)).toBeNull();
+    expect(seen).toEqual(['/php-helpdesk/clientes.php','/php-helpdesk/tickets.php']);
+  });
+  it('rejeita JSON com origem, revisão, modo ou cabeçalhos incompatíveis antes de qualquer chamada',async()=>{
+    for(const invalid of [
+      bearer(2,primary),{...custom,revision:3},{...custom,metadata:{allowedOrigins:[endpoint]}},
+      {...custom,metadata:{...custom.metadata,allowedOrigins:[endpoint,origin]}},
+      {...custom,metadata:{...custom.metadata,allowedOrigins:[origin]}},
+      ...[{authorization:headers.authorization},{...headers,extra:'unexpected'},{...headers,authorization:primary},
+        {...headers,authorization:headers['authorization-bemtevi']},{...headers,'authorization-bemtevi':'Basic '+selector},
+        {...headers,authorization:'Bearer invalid\r\nInjected: yes'}].map(value=>({...custom,secret:{headers:value}})),
+    ]){
+      const f=paired();
+      f.credentials.set(combined.credentialId,invalid);
+      expect(await f.run(check,combined)).toBeNull();
+      expect(f.state.calls).toHaveLength(0);
+    }
+  });
+  it('reconfere a revisão na escrita e mantém um só POST simulado com o par do cofre',async()=>{
+    vi.useFakeTimers();
+    const config={...configuration,...combined};
+    const expired=paired();
+    expired.credentials.set(combined.credentialId,custom);
+    expired.context.authorize=async()=>{expired.credentials.set(combined.credentialId,{...custom,revision:3});return true;};
+    expect(await settle(expired.run(create,config))).toBeNull();
+    expect(expired.state.calls.map(call=>call.method)).toEqual(['GET','GET']);
+    const f=paired();
+    f.credentials.set(combined.credentialId,custom);
+    expect(await settle(f.run(create,config))).toMatchObject({confirmed:true,reference:'67'});
+    expect(f.state.calls.map(call=>call.method)).toEqual(['GET','GET','POST','GET']);
+    for(const call of f.state.calls){
+      expect(call.headers).toMatchObject(headers);
+      expect(call.body??'').not.toContain(primary);
+      expect(call.body??'').not.toContain(selector);
+    }
   });
   it('delivers exactly two scoped headers through the real transport with simulated DNS and sockets',async()=>{
     const {context,run}=paired();

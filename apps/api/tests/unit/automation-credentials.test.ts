@@ -1,4 +1,5 @@
 import { describe,expect,it,vi } from 'vitest';
+import {createCredentialTester} from '../../src/modules/automation-integrations/credential-tester.js';
 import type { TenantTransaction } from '../../src/db/tenant-transaction.js';
 import { createCredentialService,createCredentialVault,createPostgresCredentialRepository,type CredentialRepository,type CredentialRow } from '../../src/modules/automation-integrations/credentials.js';
 
@@ -19,6 +20,50 @@ describe('credential vault',()=>{
  it('returns metadata but never encrypted material or the secret',async()=>{const h=fixture(),created=await h.service.create(org,{name:'Meta',type:'BEARER',secret:{token:'canary-never-return'},metadata:{provider:'meta'}});expect(JSON.stringify(created)).not.toContain('canary');expect(JSON.stringify(created)).not.toContain('encrypted');const row=h.rows.get(created.id)!;expect(row.encryptedSecret).not.toContain('canary');await h.service.test(org,created.id);expect(h.tester.test).toHaveBeenCalledWith('BEARER',{token:'canary-never-return'},{provider:'meta'});});
  it('binds ciphertext to tenant, type and record through AAD',async()=>{const vault=createCredentialVault(JSON.stringify({1:key})),sealed=vault.seal(org,'BEARER','11111111-2222-4333-8444-555555555555',{token:'secret'}),row={organizationId:org,type:'BEARER',id:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',keyVersion:1,status:'ACTIVE',encryptedSecret:sealed.encrypted} as CredentialRow;expect(()=>vault.open(row)).toThrow('INTEGRATION_SECRET_UNAVAILABLE');});
  it('deletes ciphertext on revocation',async()=>{const h=fixture(),created=await h.service.create(org,{name:'Banco',type:'POSTGRES',secret:{url:'postgres://example'},metadata:{}});await h.service.revoke(org,created.id,created.revision);expect(h.rows.get(created.id)?.encryptedSecret).toBeNull();});
+});
+
+describe('encrypted HTTP custom authentication',()=>{
+ const metadata={customAuth:true,allowedOrigins:['https://api.ksys.net.br']};
+ const headers={Authorization:'Bearer canary.A','Authorization-Bemtevi':'Bearer canary.B'};
+ const input={name:'KSYS Helpdesk',type:'HTTP_HEADER' as const,metadata,secret:{headers}};
+ it('stores the pair atomically and resolves only within its owning tenant',async()=>{
+  const h=fixture(),created=await h.service.create(org,input);
+  expect(created.metadata).toEqual(metadata);
+  expect(JSON.stringify([created,await h.service.list(org),h.rows.get(created.id)])).not.toContain('canary');
+  await expect(h.service.resolve(org+'x',created.id)).rejects.toMatchObject({code:'CREDENTIAL_NOT_FOUND'});
+  const resolved=await h.service.resolve(org,created.id);
+  expect(resolved.secret).toEqual({headers:{authorization:'Bearer canary.A','authorization-bemtevi':'Bearer canary.B'}});
+  await expect(createCredentialTester().test('HTTP_HEADER',resolved.secret,metadata)).resolves.toBeUndefined();
+  const changed=await h.service.rotate(org,created.id,{revision:1,secret:{headers:{...headers,Authorization:'Bearer canary.C'}}});
+  expect(changed.revision).toBe(2);
+  expect((await h.service.resolve(org,created.id)).secret).toEqual({headers:{authorization:'Bearer canary.C','authorization-bemtevi':'Bearer canary.B'}});
+  await expect(h.service.rotate(org,created.id,{revision:1,secret:input.secret})).rejects.toMatchObject({code:'CREDENTIAL_CHANGED'});
+  await h.service.revoke(org,created.id,2);
+  await expect(h.service.resolve(org,created.id)).rejects.toThrow('CREDENTIAL_REVOKED');
+ });
+ it('rejects unsafe metadata, mixed types and incomplete pairs before storing secrets',async()=>{
+  const h=fixture();
+  for(const invalid of [{...input,metadata:{...metadata,authorization:'canary'}},{...input,metadata:{}},
+    {...input,metadata:{...metadata,customAuth:false}},{...input,type:'BEARER' as const},
+    {...input,secret:{name:'authorization',value:'canary'}},{...input,secret:{headers:{...headers,Host:'foo'}}}]){
+   await expect(h.service.create(org,invalid)).rejects.toMatchObject({code:'CREDENTIAL_CUSTOM_AUTH_INVALID'});
+  }
+  expect(h.rows.size).toBe(0);
+  await expect(createCredentialTester().test('HTTP_HEADER',{headers:{Authorization:'Bearer canary'}},metadata))
+    .rejects.toMatchObject({code:'CREDENTIAL_CUSTOM_AUTH_INVALID'});
+ });
+ it('prevents retargeting, partial replacement and changing between legacy and custom via rotation',async()=>{
+  const h=fixture(),created=await h.service.create(org,input);
+  await expect(h.service.updateHttpPolicy(org,created.id,{revision:1,allowedOrigins:['https://other.example.org']}))
+   .rejects.toMatchObject({code:'CREDENTIAL_CUSTOM_AUTH_ORIGIN_FIXED'});
+  for(const secret of [{name:'authorization',value:'canary'},{headers:{Authorization:'Bearer canary'}}]){
+   await expect(h.service.rotate(org,created.id,{revision:1,secret})).rejects.toMatchObject({code:'CREDENTIAL_CUSTOM_AUTH_INVALID'});
+  }
+  const legacy=await h.service.create(org,{type:'HTTP_HEADER',name:'Legacy',metadata:{allowedOrigins:metadata.allowedOrigins},secret:{name:'X-Key',value:'original'}});
+  await expect(h.service.rotate(org,legacy.id,{revision:1,secret:input.secret})).rejects.toMatchObject({code:'CREDENTIAL_CUSTOM_AUTH_INVALID'});
+  expect((await h.service.resolve(org,legacy.id)).secret).toEqual({name:'X-Key',value:'original'});
+  expect(await h.service.get(org,created.id)).toEqual(created);
+ });
 });
 
 describe('managed OpenAI credentials',()=>{
@@ -91,6 +136,6 @@ describe('managed OpenAI credentials',()=>{
  it('invalidates proof of access to the previous key on managed rotation in PostgreSQL',async()=>{
   const query=vi.fn(async()=>({rows:[]}));
   await createPostgresCredentialRepository().rotate({query} as unknown as TenantTransaction,{org,id:'record',revision:1,keyVersion:1,encrypted:'ciphertext',fingerprint:'digest'});
-  expect(query).toHaveBeenCalledWith(expect.stringMatching(/last_tested_at\s*=\s*case when type='AI_PROVIDER' and metadata \? 'openaiModel' then null else last_tested_at end/i),expect.any(Array));
+  expect(query).toHaveBeenCalledWith(expect.stringMatching(/last_tested_at\s*=\s*case when \(type='AI_PROVIDER' and metadata \? 'openaiModel'\) or \(type='HTTP_HEADER' and metadata \? 'customAuth'\) then null else last_tested_at end/i),expect.any(Array));
  });
 });

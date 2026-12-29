@@ -35,6 +35,7 @@ export * from './automation-subflow.js';
 export * from './automation-package.js';
 export * from './guided-setup.js';
 export * from './automation-http-query.js';
+export * from './custom-auth.js';
 export * from './automation-input.js';
 export * from './automation-menu.js';
 export * from './automation-simulation.js';

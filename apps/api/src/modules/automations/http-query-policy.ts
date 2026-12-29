@@ -4,13 +4,22 @@ import type {TenantTransaction} from '../../db/tenant-transaction.js';
 import type {SubflowSnapshot} from './subflow-dependencies.js';
 import {AutomationError} from './errors.js';
 
-export interface HttpCredentialMetadata {id:string;organizationId:string;type:string;revision:number;status:string;allowedOrigins:unknown}
+export interface HttpCredentialMetadata {id:string;organizationId:string;type:string;revision:number;status:string;allowedOrigins:unknown;customAuth?:unknown}
 export function assertHttpCredentialPolicy(org:string,config:HttpQueryNodeConfig,current:HttpCredentialMetadata|null):string[]{
  if(!current||current.id!==config.credentialId||current.organizationId!==org||current.status!=='ACTIVE'||!['HTTP_HEADER','BEARER','BASIC'].includes(current.type))throw new AutomationError('AUTOMATION_HTTP_CREDENTIAL_UNAVAILABLE',409);
  if(current.revision!==config.credentialRevision)throw new AutomationError('AUTOMATION_HTTP_CREDENTIAL_CHANGED',409);
  const policy=HttpCredentialPolicySchema.safeParse({allowedOrigins:current.allowedOrigins});
  if(!policy.success)throw new AutomationError('AUTOMATION_HTTP_POLICY_REQUIRED',409);
- if(!policy.data.allowedOrigins.includes(new URL(config.url).origin))throw new AutomationError('AUTOMATION_HTTP_ORIGIN_NOT_ALLOWED',409);
+ const origin=new URL(config.url).origin;
+ if(!policy.data.allowedOrigins.includes(origin))throw new AutomationError('AUTOMATION_HTTP_ORIGIN_NOT_ALLOWED',409);
+ // An absent JSON key from PostgreSQL is null, and an absent runtime property is undefined.
+ if(current.customAuth!=null){
+  if(current.customAuth!==true||current.type!=='HTTP_HEADER'||policy.data.allowedOrigins.length!==1)
+   throw new AutomationError('AUTOMATION_HTTP_POLICY_REQUIRED',409);
+  // Check the original spelling before URL normalisation can collapse traversal or encoded segments.
+  if(origin==='https://api.ksys.net.br'&&!/^https:\/\/api\.ksys\.net\.br\/php-helpdesk\/[a-zA-Z0-9_-]+\.php$/u.test(config.url))
+   throw new AutomationError('AUTOMATION_HTTP_ORIGIN_NOT_ALLOWED',409);
+ }
  return policy.data.allowedOrigins;
 }
 export async function assertHttpQueryPolicies(tx:TenantTransaction,org:string,snapshot:Pick<SubflowSnapshot,'root'|'resolve'>):Promise<void>{
@@ -23,7 +32,7 @@ export async function assertHttpQueryPolicies(tx:TenantTransaction,org:string,sn
      const config=HttpQueryNodeConfigSchema.parse(node.data);
      // No vault/ciphertext/fingerprint is selected. The shared row lock serializes publication
      // against credential rotation, revocation and policy CAS in the same tenant.
-     const row=(await tx.query<HttpCredentialMetadata>(`select id,organization_id as "organizationId",type,status,revision,metadata->'allowedOrigins' as "allowedOrigins" from automation_credentials where organization_id=$1 and id=$2 for share`,[org,config.credentialId])).rows[0]??null;
+     const row=(await tx.query<HttpCredentialMetadata>(`select id,organization_id as "organizationId",type,status,revision,metadata->'allowedOrigins' as "allowedOrigins",metadata->'customAuth' as "customAuth" from automation_credentials where organization_id=$1 and id=$2 for share`,[org,config.credentialId])).rows[0]??null;
      assertHttpCredentialPolicy(org,config,row);
     }catch(error){
      const code=error instanceof AutomationError?error.code:'AUTOMATION_HTTP_CONFIG_INVALID';

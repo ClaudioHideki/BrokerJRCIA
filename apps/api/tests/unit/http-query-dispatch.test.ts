@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 import {createAutomationHttpEffectDispatcher} from '../../src/modules/automations/http-effect.js';
-import {AutomationHttpError} from '../../src/modules/automation-integrations/safe-http.js';
+import {AutomationHttpError,createAutomationSafeHttp} from '../../src/modules/automation-integrations/safe-http.js';
 import type {OutboxRow} from '../../src/modules/automations/repository.js';
 const org='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222';
 const config={httpConfigVersion:1,method:'GET',url:'https://api.example.test/lookup',credentialId:id,credentialRevision:3,queryParameters:{search:'{{message}}'},target:'result',timeoutMs:5000,maxResponseBytes:32768,retryAttempts:1};
@@ -62,6 +62,95 @@ describe('bounded HTTP query dispatch through the canonical adapter',()=>{
 });
 
 const write={...config,httpConfigVersion:2,method:'POST',retryAttempts:0,headers:{'accept-language':'pt-BR','x-request-id':'{{ref}}'},bodyJson:'{"value":"{{message}}"}',runtimeStateVersion:2,variables:{ref:'abc',message:'a","other":"x'}};
+describe('custom JSON auth from the company vault',()=>{
+ const origin='https://api.ksys.net.br';
+ const pair={authorization:'Bearer synthetic-api-only','authorization-bemtevi':'Bearer synthetic-company-only'};
+ const custom={...credential,type:'HTTP_HEADER',secret:{headers:pair},metadata:{allowedOrigins:[origin],customAuth:true}};
+ const query={...config,url:origin+'/php-helpdesk/clientes.php',queryParameters:{page:'1'}};
+ const action={...write,url:origin+'/php-helpdesk/criar_solicitacao.php'};
+ const customFixture=()=>{
+  const options=fixture();
+  options.resolveCredential.mockResolvedValue(custom);
+  return options;
+ };
+ it.each([query,action])('injects both tokens on the $method transport only',async payload=>{
+  const options=customFixture();
+  const result=await createAutomationHttpEffectDispatcher(options).dispatch(item(payload));
+  expect(result.kind).toBe('SENT');
+  expect(options.resolveCredential).toHaveBeenCalledWith(org,id);
+  expect(options.request).toHaveBeenCalledTimes(1);
+  const request=options.request.mock.calls[0]![0];
+  expect(request).toMatchObject({method:payload.method,headers:pair,allowedOrigins:[origin],redirectLimit:0});
+  if(payload.method==='POST')expect(request.headers).toMatchObject({'content-type':'application/json','x-request-id':'abc'});
+  expect(JSON.stringify([result,options.audit.mock.calls,request.url,request.body])).not.toContain('synthetic-');
+ });
+ it('uses the same JSON credential shape for independent ERP origins, including response mapping',async()=>{
+  const options=fixture();
+  options.resolveCredential.mockResolvedValue({...custom,metadata:{...credential.metadata,customAuth:true},
+   secret:{headers:{Authorization:'Bearer synthetic-erp-only','X-API-Key':'synthetic-alt-key'}}});
+  options.request.mockResolvedValue({status:200,headers:{},body:'{"payload":{"status":"ok"}}',bytes:27,outcome:'success'});
+  const result=await createAutomationHttpEffectDispatcher(options).dispatch(item({...config,
+   responseMode:'selected',responseFields:[{path:'payload.status',target:'situacao'}]}));
+  expect(options.request).toHaveBeenCalledWith(expect.objectContaining({headers:{authorization:'Bearer synthetic-erp-only','x-api-key':'synthetic-alt-key'}}));
+  expect(result).toMatchObject({kind:'SENT',resumePayload:{output:{fields:{situacao:'ok'}}}});
+ });
+ it.each([
+  {method:'GET',url:query.url,credentialId:id},
+  {...query,credentialRevision:1},
+  {...query,url:'https://other.example.test/php-helpdesk/clientes.php'},
+  ...['/outro/clientes.php','/php-helpdesk/../php-helpdesk/clientes.php','/php-helpdesk/%63lientes.php',
+   '/php-helpdesk//clientes.php','/php-helpdesk/lista/clientes.php','/php-helpdesk/clientes.php/','/php-helpdesk/'].map(path=>({...query,url:origin+path}))
+ ])('requires a versioned request to a direct allowed KSYS endpoint ($url)',async payload=>{
+  const options=customFixture();
+  expect((await createAutomationHttpEffectDispatcher(options).dispatch(item(payload))).kind).toBe('FAILED');
+  expect(options.request).not.toHaveBeenCalled();
+ });
+ it.each([
+  {secret:{headers:{authorization:pair.authorization}}},
+  {secret:{headers:{...pair,'idempotency-key':'fake'}}},
+  {secret:{name:'Authorization',value:pair.authorization}},
+  {type:'BEARER',secret:{token:'synthetic-test'}},
+  {metadata:{allowedOrigins:[origin]}},
+  {metadata:{customAuth:true,allowedOrigins:[origin,'https://other.example.test']}}
+ ])('rejects mismatched vault metadata and incomplete or unsafe pairs before sending',async override=>{
+  const options=customFixture();
+  options.resolveCredential.mockResolvedValue({...custom,...override});
+  expect((await createAutomationHttpEffectDispatcher(options).dispatch(item(action))).kind).toBe('FAILED');
+  expect(options.request).not.toHaveBeenCalled();
+  expect(JSON.stringify(options.audit.mock.calls)).not.toContain('synthetic-');
+ });
+ it.each(['X-Request-Id','Accept','Content-Type','Idempotency-Key'])('cannot overwrite %s',async name=>{
+  const options=fixture();
+  options.resolveCredential.mockResolvedValue({...custom,metadata:{...credential.metadata,customAuth:true},
+   secret:{headers:{[name]:'synthetic-conflict'}}});
+  expect((await createAutomationHttpEffectDispatcher(options).dispatch(item(write))).kind).toBe('FAILED');
+  expect(options.request).not.toHaveBeenCalled();
+ });
+ it('does not carry a custom secret through a same-origin redirect',async()=>{
+  const options=customFixture(),connect=vi.fn().mockResolvedValue(new Response(null,{status:302,headers:{location:'/other'}}));
+  const result=await createAutomationHttpEffectDispatcher({...options,request:createAutomationSafeHttp({
+   resolve:async()=>['8.8.8.8'],connect
+  })}).dispatch(item(query));
+  expect(result).toMatchObject({kind:'FAILED',error:'AUTOMATION_HTTP_REDIRECT_LIMIT'});
+  expect(connect).toHaveBeenCalledTimes(1);
+ });
+ it.each([
+  {headers:{'x-trace':'synthetic-company-only'},body:'ok'},
+  {headers:{'Authorization-Bemtevi':'different-secret'},body:'ok'},
+  {headers:{},body:'Invalid Bearer synthetic-api-only'},
+  {headers:{},body:'{"ok":"synthetic-\\u0063ompany-only"}'},
+ ])('does not put reflected values in an audit, full body or projected receipt',async fields=>{
+  const options=customFixture();
+  options.request.mockResolvedValue({status:200,bytes:fields.body.length,outcome:'success',...fields});
+  const dispatcher=createAutomationHttpEffectDispatcher(options);
+  const read=await dispatcher.dispatch(item(query));
+  expect(read).toMatchObject({kind:'FAILED',error:'AUTOMATION_HTTP_RESPONSE_INVALID'});
+  const post=await dispatcher.dispatch(item({...action,responseMode:'selected',responseFields:[{path:'ok',target:'okResult'}]}));
+  expect(post).toEqual({kind:'UNKNOWN',error:'AUTOMATION_HTTP_RESPONSE_INVALID'});
+  expect(options.request).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify([read,post,options.audit.mock.calls])).not.toMatch(/synthetic-|different-secret/);
+ });
+});
 it.each(['POST','PUT','PATCH'])('renders JSON as data for %s and never replays ambiguous actions',async method=>{
  const options=fixture(),dispatcher=createAutomationHttpEffectDispatcher(options)
  options.request.mockRejectedValueOnce(new AutomationHttpError('AUTOMATION_HTTP_TRANSPORT_FAILED',true))

@@ -15,6 +15,7 @@ const baseUrl=z.url().max(1800).refine(value=>{
 });
 export const KsysConfigSchema=z.strictObject({
   organizationId:z.uuid(),baseUrl,credentialId:z.uuid(),credentialRevision:code,
+  authMode:z.literal('CUSTOM_AUTH').optional(),
   bemteviCredentialId:z.uuid().optional(),bemteviCredentialRevision:code.optional(),
   clientPages:z.record(key,code.max(20)).optional(),targetCompanyId:code.optional(),
   writeEnabled:z.boolean().default(false),requesterId:code.optional(),typeId:code.optional(),
@@ -23,10 +24,11 @@ export const KsysConfigSchema=z.strictObject({
   const {bemteviCredentialId:id,bemteviCredentialRevision:revision}=config;
   let url:URL;
   try{url=new URL(config.baseUrl);}catch{return false;}
-  if(!isKsysHost(url))return id===undefined&&revision===undefined;
-  return config.baseUrl.replace(/\/$/,'')===ksysHelpdeskBase&&!!id&&revision!==undefined&&
-    id.toLowerCase()!==config.credentialId.toLowerCase();
-},'Confira a origem KSYS e as duas credenciais independentes da empresa.');
+  if(!isKsysHost(url))return config.authMode===undefined&&id===undefined&&revision===undefined;
+  if(config.baseUrl.replace(/\/$/,'')!==ksysHelpdeskBase)return false;
+  if(config.authMode==='CUSTOM_AUTH')return id===undefined&&revision===undefined;
+  return !!id&&revision!==undefined&&id.toLowerCase()!==config.credentialId.toLowerCase();
+},'Confira a origem do KSYS e use uma credencial Custom Auth ou duas credenciais Bearer independentes.');
 export type KsysConfig=z.infer<typeof KsysConfigSchema>;
 export interface KsysContext{
   organizationId:string;
@@ -120,6 +122,7 @@ export async function prepareKsys(raw:unknown,context:KsysContext,operation:Jade
   const root=config.baseUrl.replace(/\/$/,'');
   const prepare=createJadeErpHttp(context.transport);
   const credential={provider:'KSYS' as const,organizationId,credentialId:config.credentialId,credentialRevision:config.credentialRevision,
+    ...(config.authMode?{authMode:config.authMode}:{}),
     ...(config.bemteviCredentialId&&config.bemteviCredentialRevision?
       {bemteviCredentialId:config.bemteviCredentialId,bemteviCredentialRevision:config.bemteviCredentialRevision}:{})};
   const read=(endpoint:'clientes'|'tickets',query:Record<string,string>)=>prepare(organizationId,{
