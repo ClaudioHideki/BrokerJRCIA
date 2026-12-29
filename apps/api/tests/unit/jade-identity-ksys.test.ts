@@ -1,6 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import type {AutomationHttpRequest} from '../../src/modules/automation-integrations/safe-http.js';
+import {createAutomationSafeHttp,type AutomationHttpRequest} from '../../src/modules/automation-integrations/safe-http.js';
 import type {JadeOperation} from '../../src/modules/jade-identity/operations.js';
 import {prepareKsys,KsysConfigSchema,type KsysContext} from '../../src/modules/jade-identity/ksys.js';
 
@@ -60,6 +60,117 @@ async function settle<T>(work:Promise<T>){
   return work;
 }
 afterEach(()=>vi.useRealTimers());
+
+describe('KSYS oficial | autorização da API e seleção da empresa',()=>{
+  const endpoint='https://api.ksys.net.br';
+  const profile={organizationId,baseUrl:endpoint+'/php-helpdesk',credentialId:randomUUID(),credentialRevision:2,
+    bemteviCredentialId:randomUUID(),bemteviCredentialRevision:4};
+  const primary=randomUUID(),selector=randomUUID();
+  const bearer=(revision:number,token:string)=>({type:'BEARER' as const,revision,secret:{token},metadata:{allowedOrigins:[endpoint]}});
+  function paired(){
+    const f=fixture();
+    type Credential=Awaited<ReturnType<KsysContext['transport']['resolveCredential']>>;
+    const credentials=new Map<string,Credential>([[profile.credentialId,bearer(2,primary)],[profile.bemteviCredentialId,bearer(4,selector)]]);
+    f.context.transport.resolveCredential=async(org,id)=>{
+      if(org!==organizationId||!credentials.has(id))throw Error('missing credential');
+      return credentials.get(id)!;
+    };
+    return {...f,credentials};
+  }
+  it('requires the exact base and two different credential references with their revisions',()=>{
+    expect(KsysConfigSchema.parse(profile).writeEnabled).toBe(false);
+    expect(KsysConfigSchema.safeParse({...profile,baseUrl:profile.baseUrl+'/'}).success).toBe(true);
+    for(const patch of [{bemteviCredentialId:undefined},{bemteviCredentialRevision:undefined},
+      {bemteviCredentialId:undefined,bemteviCredentialRevision:undefined},{bemteviCredentialRevision:0},
+      {bemteviCredentialId:profile.credentialId.toUpperCase()},{baseUrl:origin+'/php-helpdesk'},
+      {baseUrl:endpoint+'/extra/php-helpdesk'},{baseUrl:endpoint+':8443/php-helpdesk'}]){
+      expect(KsysConfigSchema.safeParse({...profile,...patch}).success).toBe(false);
+    }
+    expect(KsysConfigSchema.safeParse({...configuration,baseUrl:profile.baseUrl}).success).toBe(false);
+    expect(KsysConfigSchema.safeParse(configuration).success).toBe(true);
+  });
+  it('delivers exactly two scoped headers through the real transport with simulated DNS and sockets',async()=>{
+    const {context,run}=paired();
+    const seen:string[]=[];
+    context.transport.request=createAutomationSafeHttp({
+      resolve:async()=>['8.8.8.8'],
+      connect:async({target,method,headers,body})=>{
+        expect(target.origin).toBe(endpoint);
+        expect(method).toBe('GET');
+        expect(body).toBeUndefined();
+        expect(target.href).not.toContain(primary);
+        expect(target.href).not.toContain(selector);
+        expect(headers.authorization).toBe('Bearer '+primary);
+        expect(headers['authorization-bemtevi']).toBe('Bearer '+selector);
+        seen.push(target.pathname);
+        const data=seen.length===1?{clientes:[{COD_EMPRESA:17}],page:1}:{tickets:[],page:1,totalPages:1};
+        return Response.json({status:1,data});
+      },
+    });
+    expect(await run(check,profile)).toEqual({organizationId,customerRef:'17',duplicate:false});
+    expect(await run(create,profile)).toBeNull();
+    expect(seen).toEqual(['/php-helpdesk/clientes.php','/php-helpdesk/tickets.php']);
+  });
+  it.each(['primary','selector'])('prevents any request for a wrong, missing, stale or unsafe %s credential',async role=>{
+    const isApi=role==='primary',id=isApi?profile.credentialId:profile.bemteviCredentialId;
+    const revision=isApi?2:4;
+    const correct=bearer(revision,isApi?primary:selector);
+    for(const changed of [
+      null,{...correct,revision:revision+1},{...correct,metadata:{}},
+      {...correct,metadata:{allowedOrigins:[origin]}},{...correct,metadata:{allowedOrigins:[endpoint,origin]}},
+      {...correct,type:'HTTP_HEADER' as const,secret:{name:'token',value:randomUUID()}},
+      ...['','Bearer '+randomUUID(),'bad\r\nx-test: injected','bad\n','bad\u0000',isApi?selector:primary].map(token=>bearer(revision,token)),
+    ]){
+      const {run,state,credentials}=paired();
+      if(changed)credentials.set(id,changed);else credentials.delete(id);
+      expect(await run(check,profile)).toBeNull();
+      expect(state.calls).toHaveLength(0);
+    }
+  });
+  it('rechecks the second credential before the next request and never follows redirects',async()=>{
+    const f=paired();
+    const request=f.context.transport.request!;
+    f.context.transport.request=async req=>{
+      const response=await request(req);
+      f.credentials.set(profile.bemteviCredentialId,bearer(5,randomUUID()));
+      return response;
+    };
+    expect(await f.run(check,profile)).toBeNull();
+    expect(f.state.calls).toHaveLength(1);
+    const other=paired();
+    const connect=vi.fn(async()=>Response.redirect(origin+'/other'));
+    other.context.transport.request=createAutomationSafeHttp({resolve:async()=>['8.8.8.8'],connect});
+    expect(await other.run(check,profile)).toBeNull();
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+  it('rejects a credential revoked between preparation and the first read',async()=>{
+    const f=paired();
+    const dispatch=await prepareKsys(profile,f.context,check);
+    expect(dispatch).not.toBeNull();
+    f.credentials.delete(profile.credentialId);
+    expect(await dispatch!()).toBeNull();
+    expect(f.state.calls).toHaveLength(0);
+  });
+  it('blocks the simulated write if the selector expires after the final authorization check',async()=>{
+    vi.useFakeTimers();
+    const f=paired();
+    f.context.authorize=async()=>{f.credentials.delete(profile.bemteviCredentialId);return true;};
+    expect(await settle(f.run(create,{...configuration,...profile}))).toBeNull();
+    expect(f.state.calls.map(call=>call.method)).toEqual(['GET','GET']);
+    expect(f.state.post).toBe(false);
+  });
+  it('uses the same two authorizations on a single mocked submission and its confirmation read',async()=>{
+    vi.useFakeTimers();
+    const f=paired();
+    expect(await settle(f.run(create,{...configuration,...profile}))).toMatchObject({confirmed:true,reference:'67'});
+    expect(f.state.calls.map(call=>call.method)).toEqual(['GET','GET','POST','GET']);
+    for(const call of f.state.calls){
+      expect(call.headers).toMatchObject({authorization:'Bearer '+primary,'authorization-bemtevi':'Bearer '+selector});
+      expect(call.body??'').not.toContain(primary);
+      expect(call.body??'').not.toContain(selector);
+    }
+  });
+});
 
 describe('KSYS direto | escopo e confirmação real de gravação',()=>{
   it('consulta só a página de origem mapeada e exige uma identificação inequívoca',async()=>{

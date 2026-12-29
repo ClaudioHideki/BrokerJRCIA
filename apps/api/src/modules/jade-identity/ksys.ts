@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {HttpAllowedOriginSchema} from '@jrc/contracts';
 import {z} from 'zod';
-import {createJadeErpHttp,type JadeErpHttpOptions} from './erp.js';
+import {createJadeErpHttp,isKsysHost,ksysHelpdeskBase,type JadeErpHttpOptions} from './erp.js';
 import type {JadeOperation,JadeOperationReply} from './operations.js';
 
 const code=z.number().int().positive();
@@ -15,10 +15,18 @@ const baseUrl=z.url().max(1800).refine(value=>{
 });
 export const KsysConfigSchema=z.strictObject({
   organizationId:z.uuid(),baseUrl,credentialId:z.uuid(),credentialRevision:code,
+  bemteviCredentialId:z.uuid().optional(),bemteviCredentialRevision:code.optional(),
   clientPages:z.record(key,code.max(20)).optional(),targetCompanyId:code.optional(),
   writeEnabled:z.boolean().default(false),requesterId:code.optional(),typeId:code.optional(),
   itemId:code.optional(),serviceId:code.optional(),priorityId:code.optional(),statusId:code.optional(),
-});
+}).refine(config=>{
+  const {bemteviCredentialId:id,bemteviCredentialRevision:revision}=config;
+  let url:URL;
+  try{url=new URL(config.baseUrl);}catch{return false;}
+  if(!isKsysHost(url))return id===undefined&&revision===undefined;
+  return config.baseUrl.replace(/\/$/,'')===ksysHelpdeskBase&&!!id&&revision!==undefined&&
+    id.toLowerCase()!==config.credentialId.toLowerCase();
+},'Confira a origem KSYS e as duas credenciais independentes da empresa.');
 export type KsysConfig=z.infer<typeof KsysConfigSchema>;
 export interface KsysContext{
   organizationId:string;
@@ -111,13 +119,15 @@ export async function prepareKsys(raw:unknown,context:KsysContext,operation:Jade
   const page=config.clientPages?.[customerRef]??1;
   const root=config.baseUrl.replace(/\/$/,'');
   const prepare=createJadeErpHttp(context.transport);
-  const credential={organizationId,credentialId:config.credentialId,credentialRevision:config.credentialRevision};
+  const credential={provider:'KSYS' as const,organizationId,credentialId:config.credentialId,credentialRevision:config.credentialRevision,
+    ...(config.bemteviCredentialId&&config.bemteviCredentialRevision?
+      {bemteviCredentialId:config.bemteviCredentialId,bemteviCredentialRevision:config.bemteviCredentialRevision}:{})};
   const read=(endpoint:'clientes'|'tickets',query:Record<string,string>)=>prepare(organizationId,{
     ...credential,url:root+'/'+endpoint+'.php',method:'GET',query:()=>query,maxResponseBytes:262144,
     encode:()=>({}),decode:raw=>response.parse(raw).data??raw,
   },{});
   const readTickets=(n:number)=>read('tickets',{cod_empresa:String(target),page:String(n),limit:'200'});
-  // Resolve the reviewed scope before reservation. Each subsequent request checks the vault again.
+  // Validate the request profile before reservation. Official credentials are rechecked at dispatch.
   const client=await read('clientes',{page:String(page),limit:'200'}).catch(()=>null);
   if(!client)return null;
   let used=false;

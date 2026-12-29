@@ -56,3 +56,24 @@ it('allows a bounded supplier GET only via typed query parameters',async()=>{
  expect(await prepare(scope.organizationId,{...cfg,query:()=>({unsafe:'x'.repeat(2200)})},{})).toBeNull();
  expect(await prepare(scope.organizationId,{...cfg,method:'POST'},{})).toBeNull();
 });
+
+it('restricts the paired credentials to the reviewed KSYS provider, tenant, method, origin and path',async()=>{
+  const calls:AutomationHttpRequest[]=[];
+  const ksys='https://api.ksys.net.br',other='https://erp.example.test';
+  let allowedOrigin=ksys;
+  const prepare=createJadeErpHttp({
+    resolveCredential:async()=>({type:'BEARER',secret:{token:randomUUID()},revision:1,metadata:{allowedOrigins:[allowedOrigin]}}),
+    async request(req){calls.push(req);return {status:200,outcome:'success',bytes:2,headers:{},body:'{}'};},
+  });
+  const base={organizationId:scope.organizationId,credentialId:randomUUID(),credentialRevision:1,
+    url:ksys+'/php-helpdesk/clientes.php',method:'GET' as const,query:()=>({}),encode:()=>({}),decode:()=>true};
+  const pair={...base,provider:'KSYS' as const,bemteviCredentialId:randomUUID(),bemteviCredentialRevision:1};
+  for(const profile of [base,{...base,provider:'KSYS' as const},{...pair,provider:'BTV' as const},
+    {...pair,organizationId:randomUUID()},{...pair,url:ksys+'/php-helpdesk/other.php'},
+    {...pair,url:ksys+'/php-helpdesk/criar_solicitacao.php'},{...pair,url:other+'/php-helpdesk/clientes.php'}]){
+    allowedOrigin=new URL(profile.url).origin;
+    const send=await prepare(scope.organizationId,profile,{});
+    expect(await send?.()).toBeFalsy();
+  }
+  expect(calls).toHaveLength(0);
+});

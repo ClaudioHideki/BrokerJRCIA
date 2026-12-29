@@ -15,7 +15,9 @@ export interface JadeErpProfile<Input,Result>{
   credentialId:string;
   credentialRevision:number;
   method?:'GET'|'POST';
-  provider?:'BTV';
+  provider?:'BTV'|'KSYS';
+  bemteviCredentialId?:string;
+  bemteviCredentialRevision?:number;
   query?:(input:Input)=>Record<string,string>;
   maxResponseBytes?:number;
   encode(input:Input):Record<string,unknown>;
@@ -27,29 +29,68 @@ export interface JadeIdentityAdapterOptions extends JadeErpHttpOptions {
 function text(value:unknown){
   return typeof value==='string'&&value.trim()&&!/[\r\n]/.test(value)?value:null;
 }
+
+const ksysOrigin='https://api.ksys.net.br';
+export const ksysHelpdeskBase=ksysOrigin+'/php-helpdesk';
+export function isKsysHost(destination:URL){
+  return destination.hostname.replace(/\.+$/,'')==='api.ksys.net.br';
+}
+const ksysBearer=z.strictObject({
+  type:z.literal('BEARER'),revision:z.int().positive(),
+  secret:z.strictObject({token:z.string().max(4096).regex(/^[A-Za-z0-9._~+/-]+=*$/)}),
+  metadata:z.object({allowedOrigins:z.tuple([z.literal(ksysOrigin)])}),
+});
+
+// Fixed server-side policy. Never accept a second header name or origin from the Flow.
+function ksysHeaders<Input,Result>(org:string,profile:JadeErpProfile<Input,Result>,options:JadeErpHttpOptions){
+  const {credentialId,credentialRevision,bemteviCredentialId:selectorId,bemteviCredentialRevision:selectorRevision}=profile;
+  if(profile.provider!=='KSYS'||!selectorId||!z.uuid().safeParse(selectorId).success
+    ||credentialId.toLowerCase()===selectorId.toLowerCase()||!z.int().positive().safeParse(selectorRevision).success)return null;
+  const allowed=profile.method==='GET'?[ksysHelpdeskBase+'/clientes.php',ksysHelpdeskBase+'/tickets.php']:
+    profile.method==='POST'?[ksysHelpdeskBase+'/criar_solicitacao.php']:[];
+  if(!allowed.includes(profile.url))return null;
+  // Resolve at dispatch, including the first lookup after a delayed reservation.
+  return async()=>{
+    try{
+      const [api,selector]=await Promise.all([credentialId,selectorId].map(async id=>
+        ksysBearer.parse(await options.resolveCredential(org,id))));
+      if(!api||!selector||api.revision!==credentialRevision||selector.revision!==selectorRevision||
+        api.secret.token===selector.secret.token)return null;
+      return {authorization:'Bearer '+api.secret.token,'authorization-bemtevi':'Bearer '+selector.secret.token};
+    }catch{return null;}
+  };
+}
+
 export function createJadeErpHttp(options:JadeErpHttpOptions){
   const request=options.request??createAutomationSafeHttp({});
   return async function prepare<Input,Result>(org:string,profile:JadeErpProfile<Input,Result>|null,input:Input,idempotencyKey?:string){
     if(!profile||profile.organizationId!==org||!z.uuid().safeParse(profile.credentialId).success
       ||!Number.isSafeInteger(profile.credentialRevision)||profile.credentialRevision<1)return null;
-    const credential=await options.resolveCredential(org,profile.credentialId);
-    if(credential.revision!==profile.credentialRevision)return null;
-    const {allowedOrigins}=HttpCredentialPolicySchema.parse({allowedOrigins:credential.metadata?.allowedOrigins});
-    const destination=validateAutomationTarget(profile.url,allowedOrigins);
+    let destination:URL;
+    try{destination=validateAutomationTarget(profile.url);}catch{return null;}
     if(destination.search||/[?#{}]/.test(profile.url))return null;
-
+    const official=isKsysHost(destination);
+    const loadPair=official?ksysHeaders(org,profile,options):null;
+    if(official&&!loadPair||!official&&(profile.bemteviCredentialId!==undefined||profile.bemteviCredentialRevision!==undefined))return null;
+    let allowedOrigins=[ksysOrigin];
     const headers:Record<string,string>={accept:'application/json','content-type':'application/json'};
-    const {secret}=credential;
-    if(credential.type==='BEARER'&&text(secret.token))headers.authorization='Bearer '+secret.token;
-    else if(credential.type==='BASIC'&&text(secret.username)&&text(secret.password)){
-      headers.authorization='Basic '+Buffer.from(String(secret.username)+':'+String(secret.password)).toString('base64');
-    }else if(credential.type==='HTTP_HEADER'&&text(secret.name)&&text(secret.value)){
-      const name=String(secret.name).toLowerCase();
-      // This server-owned BTV profile uses the same credential header as the JRC connector.
-      const btvHeader=profile.provider==='BTV'&&name==='token'&&/^[!-~]{1,256}$/.test(String(secret.value));
-      if(!btvHeader&&!/^(?:x-[a-z0-9_-]+|authorization|api-key)$/.test(name))return null;
-      headers[name]=String(secret.value);
-    }else return null;
+    if(!loadPair){
+      const credential=await options.resolveCredential(org,profile.credentialId);
+      if(credential.revision!==profile.credentialRevision)return null;
+      allowedOrigins=HttpCredentialPolicySchema.parse({allowedOrigins:credential.metadata?.allowedOrigins}).allowedOrigins;
+      if(!allowedOrigins.includes(destination.origin))return null;
+      const {secret}=credential;
+      if(credential.type==='BEARER'&&text(secret.token))headers.authorization='Bearer '+secret.token;
+      else if(credential.type==='BASIC'&&text(secret.username)&&text(secret.password)){
+        headers.authorization='Basic '+Buffer.from(String(secret.username)+':'+String(secret.password)).toString('base64');
+      }else if(credential.type==='HTTP_HEADER'&&text(secret.name)&&text(secret.value)){
+        const name=String(secret.name).toLowerCase();
+        // This server-owned BTV profile uses the same credential header as the JRC connector.
+        const btvHeader=profile.provider==='BTV'&&name==='token'&&/^[!-~]{1,256}$/.test(String(secret.value));
+        if(!btvHeader&&!/^(?:x-[a-z0-9_-]+|authorization|api-key)$/.test(name))return null;
+        headers[name]=String(secret.value);
+      }else return null;
+    }
     if(idempotencyKey)headers['idempotency-key']=idempotencyKey;
     const method=profile.method??'POST';
     const maxResponseBytes=profile.maxResponseBytes??32768;
@@ -70,7 +111,9 @@ export function createJadeErpHttp(options:JadeErpHttpOptions){
       if(!body||Buffer.byteLength(body)>16*1024)return null;
     }
     return async()=>{
-      const response=await request({method,url:destination.href,headers,...(body?{body}:{}),allowedOrigins,
+      const pair=loadPair?await loadPair():{};
+      if(!pair)return null;
+      const response=await request({method,url:destination.href,headers:{...headers,...pair},...(body?{body}:{}),allowedOrigins,
         retryAttempts:0,redirectLimit:0,timeoutMs:5000,maxResponseBytes});
       if(response.outcome!=='success'||response.status<200||response.status>=300||Buffer.byteLength(response.body)>maxResponseBytes)return null;
       return profile.decode(JSON.parse(response.body));
