@@ -6,6 +6,8 @@
 
 A IA classifica ou responde com o material autorizado. O servidor decide qual remetente está na conversa, qual ERP consultar e qual operação pode ocorrer. Os blocos internos usam `jadeConfigVersion: 1`. A política da versão publicada deve corresponder à organização, ao canal, à integração, à conta, à caixa, à revisão do destino e a três times diferentes. O pacote exportado não leva chaves, times, números, páginas de clientes ou credenciais. Revalidar publicação e vínculos após cada alteração de versão.
 
+No modo direto da Operadora, um único cadastro com CNPJ válido identifica a empresa. O telefone é uma indicação opcional de contato reconhecido. O remetente da conversa ainda vincula o desafio ao canal e à execução. Acesso a dados privados e operações pede autorização assinada independente, limitada à execução e ao setor.
+
 A página de identidade recebe o documento no corpo de uma requisição de origem permitida. O token vai no fragmento do link. A abertura da página e uma prévia do mensageiro não confirmam o cadastro. Armazenar somente os resumos autenticados do desafio e as referências autorizadas nas novas tabelas. O link, que pode constar na conversa e no estado do fluxo, é sensível até expirar. Proteger os históricos e nunca incluir links reais nos relatórios, nem habilitar registro de corpos HTTP no proxy. O provedor de transcrição trata o áudio antes da filtragem de texto.
 
 ## Efeitos com recibo

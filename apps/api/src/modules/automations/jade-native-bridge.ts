@@ -23,7 +23,7 @@ export function jadeDocumentsFor(env:NodeJS.ProcessEnv,redis:RedisEvalClient){
    return {documents,saveDocument:(documentRef:string,url:string)=>documents.issue({organizationId:policy.organizationId,documentRef,url})};
  }catch{return null;}
 }
-type Options=Pick<ConfiguredJadeErpOptions,'transact'|'resolveCredential'|'request'|'saveDocument'>;
+type Options=Pick<ConfiguredJadeErpOptions,'transact'|'resolveCredential'|'request'|'saveDocument'|'readGrants'>;
 type State={conversationId:string;sender:string;purpose:'SUPPORT'|'BILLING';node:string;waitId:string|null;
  customerRef:string|null;chargeRef:string|null;subject:string;messageId:string|null;confirmationId:string|null};
 const reject=():OutboxDispatchResult=>({kind:'UNKNOWN',error:'JADE_AUTHORITY_OR_RECEIPT_UNCERTAIN'});
@@ -75,9 +75,9 @@ export function createJadeBridge(env:NodeJS.ProcessEnv,options:Options){
    return !!s&&b.organizationId===org&&b.channelId===channelId&&b.conversationId===s.conversationId&&
     b.cycleId===s.conversationId&&b.purpose===s.purpose&&s.waitId===b.waitId;
  }
- async function resume(tx:TenantTransaction,id:string,waitId:string,verified:boolean){
+ async function resume(tx:TenantTransaction,id:string,waitId:string,verified:boolean,identified=false,recognized=false){
   return repo.resumeExecution(tx,{org,id,eventId:randomUUID(),eventKey:'jade:form:'+waitId,
-   payload:{outcome:'success',output:verified?'VERIFIED':'DENIED'}});
+   payload:{outcome:'success',output:verified?'VERIFIED':identified?(recognized?'CONTACT_RECOGNIZED':'COMPANY_IDENTIFIED'):'DENIED'}});
  }
  const store=createJadeIdentityStore({transact,
   async resolveSender(tx,b){
@@ -89,11 +89,16 @@ export function createJadeBridge(env:NodeJS.ProcessEnv,options:Options){
   },
   async resume(tx,b,decision){
    const s=await current(tx,b.executionId);
-   return matches(s,b)&&s.node==='wait_identity'&&resume(tx,b.executionId,b.waitId,decision.verified);
+   return matches(s,b)&&s.node==='wait_identity'&&resume(tx,b.executionId,b.waitId,decision.verified,
+     !decision.verified&&decision.companyIdentified===true,!decision.verified&&decision.recognizedContact===true);
   }
  });
+ const rawGrantKey=env.JADE_CORE_GRANT_KEY??'';
+ const grantKey=Buffer.from(rawGrantKey,'base64');
+ const validGrantKey=grantKey.length===32&&grantKey.toString('base64')===rawGrantKey&&
+  rawGrantKey!==env.JADE_IDENTITY_KEY&&rawGrantKey!==env.JADE_DOCUMENT_KEY;
  function adapters(item?:OutboxRow){
-  return createConfiguredJadeErp({...options,profiles:policy!.profiles,directory:env.JADE_TRUSTED_BINDINGS_JSON??'',organizationId:org,secret,
+  return createConfiguredJadeErp({...options,profiles:policy!.profiles,organizationId:org,secret,...(validGrantKey?{grantKey}:{}),
     authorize:async(scope,identity,op)=>!!item&&transact(org,async tx=>{
       const s=await current(tx,scope.executionId,item);
       if(!matches(s,scope)||s.sender!==scope.sender||s.customerRef!==identity.customerRef)return false;

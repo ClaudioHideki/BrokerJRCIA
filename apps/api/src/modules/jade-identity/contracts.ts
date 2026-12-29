@@ -7,7 +7,7 @@ export const JadeIdentityBindingSchema=z.strictObject({
 });
 export type JadeIdentityBinding=z.infer<typeof JadeIdentityBindingSchema>;
 export type JadeIdentityScope=JadeIdentityBinding & {sender:string};
-export type JadeIdentityResult={verified:false}|{verified:true;customerRef:string};
+export type JadeIdentityResult={verified:false;companyIdentified?:true;recognizedContact?:boolean}|{verified:true;customerRef:string};
 export interface JadeErpMatch {
   organizationId:string;
   sender:string;
@@ -15,8 +15,11 @@ export interface JadeErpMatch {
   customerRef:string;
   billingAuthorized:boolean;
   document?:string;
+  recognizedContact?:boolean;
+  companyOnly?:true;
 }
 export interface JadeIdentityErp {
+  documentType?:'CNPJ';
   /** Return a single authorized registration, never a first match from a list. */
   identify(scope:JadeIdentityScope):Promise<JadeErpMatch|null>;
   verify(scope:JadeIdentityScope, document:string):Promise<JadeErpMatch|null>;

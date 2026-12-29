@@ -4,11 +4,11 @@ O [adaptador BTV](../../apps/api/src/modules/jade-identity/btv.ts) segue os cont
 
 ## Identidade e escopo
 
-O arquivo de referência permite consulta de cliente por documento, código e nome. Não há consulta por telefone documentada nesse arquivo. O modo `CORE_V1` do Broker começa com um [vínculo assinado de curta duração](../../apps/api/src/modules/jade-identity/core-directory.ts) entre o remetente e os códigos de cliente. A origem desse vínculo deve ser um cadastro verificado. Para Suporte, o código da empresa no KSYS precisa estar vinculado ao registro BTV correspondente.
+O cliente informa apenas o CNPJ no formulário protegido. A Jade valida os dígitos verificadores, remove a formatação e consulta `GET /cliente` com o parâmetro `cpfcnpj`. A empresa só é identificada quando o ERP devolve um único cadastro com o mesmo CNPJ válido e um código de cliente positivo. A Jade recusa CPF, nome, resultado ambíguo ou CNPJ divergente.
 
-O cliente informa o documento no formulário protegido. A Jade consulta `GET /cliente` com `cpfcnpj` e exige exatamente um cadastro, documento com dígitos verificadores válidos, telefone coincidente e código positivo. O telefone deve vir como texto brasileiro com DDD, com ou sem DDI 55. Não há tentativa por apelido, nome parcial, últimos dígitos ou inclusão e remoção do nono dígito. O resultado precisa corresponder ao vínculo assinado inicial.
+O telefone é opcional. Se a empresa configurou `phoneField` e o número do cadastro coincide com o remetente, `recognizedContact` vale `true`. O adaptador reconhece números brasileiros com DDD e números internacionais com DDI explícito. Quando o campo estiver ausente, inválido ou diferente, o contato fica sem reconhecimento e a identificação da empresa continua normalmente. O arquivo de referência não documenta busca por telefone.
 
-O Financeiro exige autorização financeira explícita nesse vínculo e valor booleano verdadeiro no campo homologado do cadastro. O Suporte pode seguir sem permissão financeira. Se a consulta não devolver os campos necessários ou houver mais de um titular possível, encaminhar ao atendimento humano sem exibir dados do ERP.
+Identificar uma empresa ou reconhecer o contato não concede acesso aos dados financeiros. Para listar cobranças ou emitir uma segunda via, o Broker exige uma concessão válida para aquele atendimento e valor booleano verdadeiro no campo financeiro homologado do cadastro. O Suporte usa o código KSYS correspondente à empresa identificada. Quando faltar uma autorização ou o vínculo entre os sistemas, encaminhar ao atendimento humano sem exibir dados do ERP.
 
 ## Parâmetros do servidor
 
@@ -19,7 +19,8 @@ O perfil `CORE_V1` agrupa `btv` e `ksys`. Estes são os campos de `btv`.
 | `organizationId` | UUID da organização do piloto, igual ao do perfil KSYS e do vínculo verificado. |
 | `origin` | Origem HTTPS do Bem-te-vi autorizada no cofre, sem caminho, parâmetros ou barra final. |
 | `credentialId`, `credentialRevision` | UUID e revisão positiva da credencial da empresa naquele ambiente. A integração de referência usa autenticação por cabeçalho HTTP. |
-| `documentField`, `phoneField` | Nomes distintos de campos diretos do cliente, confirmados com o fornecedor. Obrigatórios para validar o formulário. |
+| `documentField` | Nome do campo direto de CNPJ no cadastro. Obrigatório para identificar a empresa. |
+| `phoneField` | Campo opcional de telefone para reconhecimento do contato, sem efeito sobre permissões. |
 | `billingField` | Campo direto distinto que retorna `true` para autorização financeira. Sem ele, nenhuma emissão. |
 | `mode` | `READ_ONLY` por padrão. `EXECUTE` só após aprovação da empresa para a origem e a credencial do ambiente escolhido. |
 | `documentOrigin` | Origem HTTPS exata que disponibiliza o documento ao titular. Obrigatória em `EXECUTE`, igual à origem autorizada no serviço de resgate. |
@@ -37,8 +38,8 @@ Os nomes dos campos de documento, telefone e autorização financeira não foram
 ## Homologação e ativação
 
 - Em homologação, selecionar origem e credencial exclusivas do ambiente isolado. A exportação original exige ambiente de produção para escrita. No Broker a autorização é por empresa, perfil e destino, com leitura como padrão. Não reutilizar credenciais reais em simulações.
-- A consulta por CPF ou CNPJ usa parâmetro GET por exigência do contrato do fornecedor. Confirmar que proxy, monitoramento, histórico de requisições e registros do fornecedor omitem a query string. Manter telefone, documento, endereço de entrega, referência de resgate e chaves fora do chat da IA e dos logs.
-- Com `READ_ONLY`, conferir identificação, troca de remetente, ausência de permissão, cobrança quitada e cobrança de terceiro. Verificar que o usuário recebe encaminhamento apropriado quando uma verificação falha.
+- A consulta por CNPJ usa parâmetro GET por exigência do contrato do fornecedor. Confirmar que proxy, monitoramento, histórico de requisições e registros do fornecedor omitem a query string. Manter telefone, documento, endereço de entrega, referência de resgate e chaves fora do chat da IA e dos logs.
+- Com `READ_ONLY`, conferir identificação da mesma empresa com telefone reconhecido, diferente, internacional e ausente. Conferir a recusa de CPF e CNPJ divergente, a ausência de concessão financeira, cobrança quitada e cobrança de terceiro. Verificar que o usuário recebe encaminhamento apropriado quando uma verificação falha.
 - Com autorização específica e conta controlada, verificar confirmação da cobrança escolhida, uma emissão única, resgate apenas pelo fluxo autorizado, expiração e repetição da mesma confirmação. Conferir que nenhum envio acontece para outra empresa ou linha.
 - Para ativar a escrita real, revisar origem, cofre, acesso do Financeiro, vínculo do piloto, custódia, recibos e autorização explícita no Flow. Até essa validação, manter `READ_ONLY` e o atendimento na fila definida pela empresa. A reversão da emissão é retornar a `READ_ONLY` e reconciliar eventuais recibos pendentes.
 

@@ -38,17 +38,18 @@ function readId(row:Row,keys:string[]){
   const values=keys.filter(k=>Object.hasOwn(row,k)).map(k=>id(row[k]));
   return new Set(values).size===1?values[0]??null:null;
 }
-function documentOf(value:unknown){
+function companyDocument(value:unknown){
   if(typeof value!=='string'||value.length>24)return null;
-  const cpf=parseInputCapture('cpf',value);
-  const result=cpf.valid?cpf:parseInputCapture('cnpj',value);
+  const result=parseInputCapture('cnpj',value);
   return result.valid?String(result.value):null;
 }
+const isDocumentKey=(value:string)=>!!companyDocument(value)||parseInputCapture('cpf',value).valid;
 function registeredPhone(value:unknown){
   if(typeof value!=='string'||value.length>32||!/^\+?[\d(). -]+$/.test(value))return null;
   const digits=value.replace(/\D/g,'');
+  if(value.startsWith('+'))return /^[1-9]\d{7,14}$/.test(digits)?digits:null;
   if(!value.startsWith('+')&&/^\d{10,11}$/.test(digits))return '55'+digits;
-  return /^55\d{10,11}$/.test(digits)?digits:null;
+  return /^[1-9]\d{7,14}$/.test(digits)?digits:null;
 }
 function failed(row:Row){
   return row.status===0||row.status==='0'||row.status===false||row.success===false||row.ok===false
@@ -141,17 +142,18 @@ function read<T>(config:BtvConfig,source:Source,path:'/cliente'|'/cobrancas',que
 export async function verifyBtvDocument(raw:unknown,context:Source&{sender:string},input:string):Promise<JadeErpMatch|null>{
   try{
     const parsed=BtvConfigSchema.safeParse(raw);
-    const document=documentOf(input);
+    const document=companyDocument(input);
     const {organizationId,sender}=context;
-    if(!parsed.success||parsed.data.organizationId!==organizationId||!document||!/^55\d{10,11}$/.test(sender))return null;
+    if(!parsed.success||parsed.data.organizationId!==organizationId||!document||!/^[1-9]\d{7,14}$/.test(sender))return null;
     const {documentField,phoneField,billingField}=parsed.data;
-    if(!documentField||!phoneField)return null;
+    if(!documentField)return null;
     const get=await read(parsed.data,context,'/cliente',{cpfcnpj:document},oneClient);
     const row=await get?.();
-    if(!row||documentOf(row[documentField])!==document||registeredPhone(row[phoneField])!==sender)return null;
+    if(!row||companyDocument(row[documentField])!==document)return null;
     const customerRef=readId(row,clientKeys);
-    if(!customerRef||customerRef===sender||documentOf(customerRef))return null;
-    return {organizationId,customerRef,sender,document,billingAuthorized:!!billingField&&row[billingField]===true};
+    if(!customerRef||customerRef===sender||isDocumentKey(customerRef))return null;
+    const recognizedContact=!!phoneField&&registeredPhone(row[phoneField])===sender;
+    return {organizationId,customerRef,sender,document,recognizedContact,billingAuthorized:!!billingField&&row[billingField]===true};
   }catch{return null}
 }
 
@@ -179,7 +181,7 @@ export async function prepareBtv(raw:unknown,context:BtvContext,operation:JadeOp
   try{
     const parsed=BtvConfigSchema.safeParse(raw);
     const {organizationId,customerRef,idempotencyKey,authorize,saveDocument}=context;
-    if(!parsed.success||parsed.data.organizationId!==organizationId||id(customerRef)!==customerRef||documentOf(customerRef))return null;
+    if(!parsed.success||parsed.data.organizationId!==organizationId||id(customerRef)!==customerRef||isDocumentKey(customerRef))return null;
     const config=parsed.data;
     if(operation.kind==='BTV_FIND_CLIENT')return await prepareRead(config,context,false);
     if(operation.kind==='BTV_GET_CLIENT_CONTEXT')return await prepareRead(config,context,true);

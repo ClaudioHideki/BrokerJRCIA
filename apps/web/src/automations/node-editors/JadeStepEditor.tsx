@@ -1,8 +1,8 @@
 import {JadeStepSchema,type FlowNode} from '@jrc/contracts';
 
 const guides={
-  ISSUE:['Validar cadastro pelo telefone','O Broker consulta o Bem-te-vi com o telefone de origem e devolve o link temporário. Envie o link ao cliente por escrito.'],
-  WAIT:['Aguardar validação','O Flow aguarda a verificação do documento na página segura. Ligue a saída de falha ao atendimento humano.'],
+  ISSUE:['Identificar empresa pelo CNPJ','Envie o link temporário por escrito. O cliente informa o CNPJ no formulário seguro. O telefone é opcional e serve apenas para reconhecer o contato.'],
+  WAIT:['Aguardar validação','O Flow aguarda a consulta ao cadastro. Se faltar autorização para consultar dados privados ou executar uma operação, encaminhe ao time do setor.'],
   CHECK_TICKET:['Consultar chamados','O KSYS verifica se já existe um chamado para o pedido. Prossiga com a abertura somente após descartar duplicidade.'],
   CHECK_BILLING:['Consultar cobranças','O Bem-te-vi confere as cobranças do titular verificado. Encaminhe divergências ao Financeiro.'],
   CREATE_TICKET:['Abrir chamado','Exige cadastro validado, consulta prévia e confirmação do cliente. Use o protocolo devolvido pelo KSYS.'],

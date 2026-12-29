@@ -1,6 +1,6 @@
-# Jade · identidade e operações do Bem-te-vi e KSYS
+# Jade · contrato normalizado alternativo
 
-Para o modo direto CORE_V1 e as restrições do piloto, consulte [preparação da Jade](jade-migracao.md).
+Na Operadora a empresa é identificada apenas pelo CNPJ e o telefone é opcional. Esta página trata exclusivamente do contrato alternativo legado CPF_CNPJ. Para o modo direto CORE_V1 da Operadora, consulte [preparação da Jade](jade-migracao.md).
 
 O Broker separa a identificação pelo telefone, a confirmação do documento e a autorização de uma ação financeira ou de suporte. Esta página descreve o contrato normalizado do Broker. A compatibilidade com cada fornecedor depende de um adaptador homologado. A exportação da Jade não comprova que o ERP já devolva o vínculo do telefone, a autorização de cobrança ou os recibos exigidos.
 

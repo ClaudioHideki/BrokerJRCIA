@@ -37,17 +37,22 @@ export function assertJadeScope(org:string,snapshot:SubflowSnapshot,version:numb
   code:'JADE_NATIVE_SCOPE_REQUIRED',message:'Confira o canal oficial, a versão, o cofre, os times e as integrações da Jade antes de ativar.'}]);
  if(!p||!teams||p.organizationId!==org||p.channelId!==channel||p.automationId!==snapshot.root.automationId||p.version!==version||
     !JadeErpProfilesSchema.safeParse(p.profiles).success||new Set(Object.values(teams)).size!==3||
-    !p.documentOrigin||steps.length!==Object.keys(jadeSteps).length||
+    (!p.documentOrigin&&p.profiles.driver!=='CORE_V1')||steps.length!==Object.keys(jadeSteps).length||
     !Object.entries(jadeSteps).every(([id,operation])=>steps.some(n=>n.id===id&&n.data.operation===operation))||
     nodes.some(n=>n.type==='http'&&n.data.jadeConfigVersion!==1)||
     nodes.some(n=>n.type==='ai-generate'&&!n.data.knowledge))throw fail();
  const core=CoreSchema.safeParse(p.profiles);
  if(core.success){
    const {btv,ksys}=core.data;
-   if(btv.organizationId!==org||ksys.organizationId!==org||!btv.phoneField||!btv.documentField||
-     !btv.billingField||btv.documentOrigin!==p.documentOrigin||!env.JADE_TRUSTED_BINDINGS_JSON||
+   if(btv.organizationId!==org||ksys.organizationId!==org||!btv.documentField)throw fail();
+   if(btv.mode==='EXECUTE'&&(!btv.billingField||btv.documentOrigin!==p.documentOrigin||
      !env.JADE_DOCUMENT_KEY||Buffer.from(env.JADE_DOCUMENT_KEY,'base64').length!==32||
-     env.JADE_DOCUMENT_KEY===env.JADE_IDENTITY_KEY)throw fail();
+     env.JADE_DOCUMENT_KEY===env.JADE_IDENTITY_KEY))throw fail();
+   if(btv.mode==='EXECUTE'||ksys.writeEnabled){
+     const key=env.JADE_CORE_GRANT_KEY??'';
+     if(Buffer.from(key,'base64').length!==32||Buffer.from(key,'base64').toString('base64')!==key||
+        key===env.JADE_IDENTITY_KEY||key===env.JADE_DOCUMENT_KEY)throw fail();
+   }
  }
  const voice=loadJadeVoiceScope(env.JADE_VOICE_SCOPE_JSON??'');
  if(!voice||!matchesJadeVoiceScope(voice,p)||!voice.replyNodes.includes('answer')||

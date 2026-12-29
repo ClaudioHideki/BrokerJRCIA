@@ -34,6 +34,7 @@ export interface JadeIdentityOptions {
 }
 
 export function createJadeIdentityService({publicOrigin,secret,erp,store,now=()=>new Date()}:JadeIdentityOptions){
+  const company=erp.documentType==='CNPJ';
   const origin=new URL(publicOrigin);
   if(origin.protocol!=='https:'||origin.origin!==publicOrigin||secret.length<32)throw new Error('JADE_IDENTITY_CONFIGURATION_INVALID');
   const mac=(domain:string,...values:unknown[])=>createHmac('sha256',secret)
@@ -47,14 +48,14 @@ export function createJadeIdentityService({publicOrigin,secret,erp,store,now=()=
     const scope=parsed.data;
     const {sender,...binding}=scope;
     if(await store.resolveSender(binding)!==sender)return null;
-    const match=await erp.identify({...scope});
-    if(!authorized(scope,match))return null;
+    const match=company?null:await erp.identify({...scope});
+    if(!company&&!authorized(scope,match))return null;
     const nonce=randomBytes(32).toString('base64url');
     const token=[scope.organizationId,nonce,mac('link',scope.organizationId,nonce)].join('.');
     const expiresAt=new Date(now().getTime()+lifetimeMs);
     const tokenHash=mac('token',token);
     const row:JadeChallenge={binding,tokenHash,expiresAt,senderHash:senderHash(binding,sender,tokenHash,expiresAt),
-      customerHash:mac('customer',tokenHash,match.customerRef)};
+      customerHash:company?mac('cnpj-challenge',tokenHash):mac('customer',tokenHash,match!.customerRef)};
     if(!await store.save(row,sender))return null;
     // The fragment stays in the recipient browser, outside GET, proxies and referrers.
     return {url:publicOrigin+JADE_IDENTITY_PATH+'#'+token,expiresAt};
@@ -76,17 +77,20 @@ export function createJadeIdentityService({publicOrigin,secret,erp,store,now=()=
     const scope={...row.binding,sender};
     const document=normalizeDocument(parsed.data.document);
     let result:JadeIdentityResult={verified:false};
-    if(document){
+    if(document&&(!company||parseInputCapture('cnpj',document).valid)){
       const match=await erp.verify({...scope},document).catch(()=>null);
-      if(authorized(scope,match)&&normalizeDocument(match.document)===document
-        &&mac('customer',tokenHash,match.customerRef)===row.customerHash){
+      const challengeOk=!!match&&row.customerHash===(company?mac('cnpj-challenge',tokenHash):mac('customer',tokenHash,match.customerRef));
+      if(company&&challengeOk&&match?.companyOnly&&match.sender===sender&&match.organizationId===org
+        &&normalizeDocument(match.document)===document){
+        result={verified:false,companyIdentified:true,recognizedContact:match.recognizedContact===true};
+      }else if(challengeOk&&authorized(scope,match)&&!match.companyOnly&&normalizeDocument(match.document)===document){
         result={verified:true,customerRef:match.customerRef};
       }
     }
     if(row.expiresAt<=now())return false;
-    return await store.complete(row,result,sender)&&result.verified;
+    return await store.complete(row,result,sender)&&(result.verified||result.companyIdentified===true);
   }
-  return {publicOrigin,
+  return {publicOrigin,documentType:company?'CNPJ' as const:'CPF_CNPJ' as const,
     issue:(scope:JadeIdentityScope)=>issue(scope).catch(()=>null),
     submit:(input:{token:string;document:string})=>submit(input).catch(()=>false),
   };

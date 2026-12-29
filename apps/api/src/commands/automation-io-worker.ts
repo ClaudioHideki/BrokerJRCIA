@@ -1,3 +1,4 @@
+import {redisCoreGrants} from '../modules/jade-identity/core-directory.js';
 import {createRuntimeRedisClient} from '../modules/auth/rate-limit/redis-store.js';
 import {readJadeConfig} from '../modules/automations/jade-native-runtime.js';
 import {createJadeBridge,jadeDocumentsFor} from '../modules/automations/jade-native-bridge.js';
@@ -36,14 +37,15 @@ export async function runAutomationIoWorker(environment:NodeJS.ProcessEnv=proces
  const boundedAi=createAutomationAiEffectDispatcher({...budget,request:safeHttp,audit:async(item,detail)=>audit(item,detail.outcome,Date.now()-detail.durationMs,text(item.payload.credentialId),{model:detail.model,...(detail.usage?{usage:detail.usage}:{}),priceBasis:'TENANT_CONFIGURED_ESTIMATE'})});
  // A missing document store must block billing without preventing other tenants from running.
  const policy=readJadeConfig(environment);
- const documentsClient=policy?.profiles.driver==='CORE_V1'&&environment.REDIS_URL&&environment.JADE_DOCUMENT_KEY?
+ const documentsClient=policy?.profiles.driver==='CORE_V1'&&environment.REDIS_URL&&(environment.JADE_DOCUMENT_KEY||environment.JADE_CORE_GRANT_KEY)?
    createRuntimeRedisClient({url:environment.REDIS_URL,connectTimeoutMs:1500,reconnectMaxAttempts:1,reconnectDelayMs:250}):null;
  const documents=documentsClient&&jadeDocumentsFor(environment,documentsClient);
- if(documentsClient&&documents){
+ if(documentsClient){
    documentsClient.on('error',()=>{});
    await documentsClient.connect().catch(()=>undefined);
  }
  const jade=createJadeBridge(environment,{transact,resolveCredential:credentials.resolve,request:safeHttp,
+   ...(documentsClient?{readGrants:redisCoreGrants(documentsClient)}:{}),
    ...(documentsClient?.isReady&&documents?{saveDocument:documents.saveDocument}:{})});
  let nextJadeExpiry=0;
  const agentGuard=createN8nAgentGuard(environment.FLOW_N8N_AGENT_LAB_JSON,createAgentAuthorityCheck(transact));

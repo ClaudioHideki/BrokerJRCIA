@@ -3,17 +3,17 @@ import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {attendanceDatabase,seedAttendanceTenant} from './helpers/attendance.js';
 import {createAutomationService,createEventRouter,createOutboxDispatcher} from '../../src/modules/automations/service.js';
 import {initializeChatwootAttendanceMap} from '../../src/modules/integrations/chatwoot-attendance-store.js';
-import {signCoreBinding} from '../../src/modules/jade-identity/core-directory.js';
+import {signCoreGrant} from '../../src/modules/jade-identity/core-grants.js';
 import {createJadeBridge} from '../../src/modules/automations/jade-native-bridge.js';
 
 describe('Jade | execução vinculada ao formulário',()=>{
  let lab:Awaited<ReturnType<typeof attendanceDatabase>>;
  beforeAll(async()=>{lab=await attendanceDatabase()},180000);
  afterAll(async()=>{await lab?.dispose()});
- async function setup(purpose='SUPPORT',direct=false){
+ async function setup(purpose='SUPPORT',direct=false,access=true){
   const t=await seedAttendanceTenant(lab.database),pool=lab.database.pool;
   const options={transact:lab.transact,enabled:true};
-  const sender='5511'+'9'.repeat(9),customerRef=randomUUID(),document='123456789'+'09';
+  const sender='5511'+'9'.repeat(9),customerRef=randomUUID(),document=direct?'11222333'+'000181':'123456789'+'09';
   const profiles=Object.fromEntries(['IDENTIFY','VERIFY','BTV_FIND_CLIENT','BTV_GET_CLIENT_CONTEXT','BTV_SECOND_COPY',
    'KSYS_FIND_CLIENT','KSYS_CHECK_TICKET_DUPLICATE','KSYS_CREATE_TICKET'].map(key=>[key,
    {credentialId:randomUUID(),credentialRevision:1,url:'https://erp.example.test/'+key}]));
@@ -39,18 +39,20 @@ describe('Jade | execução vinculada ao formulário',()=>{
   const common={organizationId:t.org,credentialRevision:1,credentialId:randomUUID()};
   const origin='https://erp.example.test';
   const directProfiles={driver:'CORE_V1',btv:{...common,origin,documentOrigin:'https://redemption.example.test',mode:'EXECUTE',
-    phoneField:'celular',documentField:'cadastro',billingField:'permitido'},ksys:{...common,baseUrl:origin+'/php-helpdesk'}};
-  const binding=signCoreBinding({organizationId:t.org,sender,btv:'28',ksys:'17',verifiedAt:Date.now(),billingAuthorized:true},secret);
-  const bridge=createJadeBridge({JADE_IDENTITY_KEY:secret.toString('base64'),JADE_TRUSTED_BINDINGS_JSON:JSON.stringify([binding]),
+    documentField:'cadastro',billingField:'permitido'},ksys:{...common,baseUrl:origin+'/php-helpdesk'}};
+  const grantKey=randomBytes(32);
+  const binding=signCoreGrant({organizationId:t.org,channelId:t.channel,conversationId:t.conversation,executionId:id,
+   purpose:purpose==='SUPPORT'?'SUPPORT':'BILLING',btv:'28',ksys:'17',verifiedAt:Date.now(),billingAuthorized:true},grantKey);
+  const bridge=createJadeBridge({JADE_IDENTITY_KEY:secret.toString('base64'),...(access?{JADE_CORE_GRANT_KEY:grantKey.toString('base64')}:{}),
     JADE_NATIVE_CONFIG_JSON:JSON.stringify({...t.scope,automationId:draft.id,version:1,profiles:direct?directProfiles:profiles,
-      publicOrigin:'https://broker.example.test',documentOrigin:'https://redemption.example.test'})},{transact:lab.transact,
+      publicOrigin:'https://broker.example.test',documentOrigin:'https://redemption.example.test'})},{transact:lab.transact,readGrants:async()=>JSON.stringify([binding]),
     resolveCredential:async()=>({revision:1,type:'BEARER',secret:{token:randomBytes(16).toString('hex')},metadata:{allowedOrigins:['https://erp.example.test']}}),
     saveDocument:async(execution,url)=>execution===id&&url==='https://redemption.example.test/pedido/opaco'?'A'.repeat(43):null,
     async request(req){
      if(direct){
       const {pathname}=new URL(req.url);
       calls.push(req.method+' '+pathname);
-      const body=JSON.stringify(pathname==='/cliente'?[{codcliente:28,celular:sender,cadastro:document,permitido:true}]:
+      const body=JSON.stringify(pathname==='/cliente'?[{codcliente:28,cadastro:document,permitido:true}]:
        pathname==='/cobrancas'?[{codcliente:28,codcobranca:92,aberta:true}]:
         pathname==='/cobranca/segundaVia'?{codcliente:28,codcobranca:92,link_boleto:'https://redemption.example.test/pedido/opaco'}:null);
       return {body,status:200,outcome:'success',bytes:body.length,headers:{}};
@@ -117,6 +119,26 @@ describe('Jade | execução vinculada ao formulário',()=>{
    expect((await h.read()).input.output).toContain(support?'ticket':'https://redemption.example.test/opaque_code');
    expect(h.calls.filter(op=>op===(support?'KSYS_CREATE_TICKET':'BTV_SECOND_COPY'))).toHaveLength(1);
    expect((await h.pool.query('SELECT status FROM jade_operation_receipts WHERE organization_id=$1',[h.t.org])).rows).toEqual([{status:'CONFIRMED'}]);
+ });
+ it.each(['SUPPORT','BILLING'])('CNPJ é suficiente para identificar %s sem telefone ou autorização privada',async purpose=>{
+   const h=await setup(purpose,true,false);
+   await h.wait('issue_identity','ISSUE');
+   expect(h.calls).toEqual([]);
+   const post={token:new URL((await h.read()).input.output).hash.slice(1),document:h.document};
+   await h.wait('wait_identity','WAIT');
+   expect(await h.bridge.service.submit(post)).toBe(true);
+   expect(await h.bridge.service.submit(post)).toBe(false);
+   expect(await h.read()).toMatchObject({status:'QUEUED',input:{output:'COMPANY_IDENTIFIED'}});
+   expect(h.calls).toEqual(['GET /cliente']);
+   expect((await h.pool.query('SELECT customer_ref FROM jade_identity_results WHERE organization_id=$1',[h.t.org])).rowCount).toBe(0);
+ });
+ it('não envia CPF ao ERP em uma identificação de empresa',async()=>{
+   const h=await setup('BILLING',true);
+   await h.wait('issue_identity','ISSUE');
+   const token=new URL((await h.read()).input.output).hash.slice(1);
+   await h.wait('wait_identity','WAIT');
+   expect(await h.bridge.service.submit({token,document:'123456789'+'09'})).toBe(false);
+   expect(h.calls).toEqual([]);
  });
  it('usa o contrato direto BTV, separa titular e cobrança, emitindo somente um link de resgate local',async()=>{
    const h=await setup('BILLING',true);

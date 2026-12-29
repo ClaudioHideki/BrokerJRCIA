@@ -1,3 +1,4 @@
+import {redisCoreGrants} from './modules/jade-identity/core-directory.js';
 import {registerJadeDocumentRoutes} from './modules/jade-identity/documents.js';
 import {createJadeBridge,jadeDocumentsFor} from './modules/automations/jade-native-bridge.js';
 import {registerJadeIdentityRoutes} from './http/routes/jade-identity.js';
@@ -762,7 +763,7 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
     if(config.automationRuntimeV2Enabled&&!vaultKeys)throw new Error('CREDENTIAL_VAULT_KEYS_REQUIRED');
     if(vaultKeys){const credentialService=createCredentialService({transact:automationOptions.transact,vault:createCredentialVault(vaultKeys),tester:createCredentialTester(),testBudget:{store:rateLimitStore,secret:config.identityRateLimitHmacSecret}}),membership=createMessagingMembershipResolver(pools.authPool),authentication={jwtSecret:config.jwtSecret,authenticateApiKey:apiKeys.authenticateApiKey,resolveCurrentRole:membership};
       credentials={...authentication,service:credentialService};
-      const jade=createJadeBridge(process.env,{transact:automationOptions.transact,resolveCredential:credentialService.resolve});
+      const jade=createJadeBridge(process.env,{readGrants:redisCoreGrants(redisClient),transact:automationOptions.transact,resolveCredential:credentialService.resolve});
       if(jade){
         app.register(scope=>registerJadeIdentityRoutes(scope,{service:jade.service}));
         const resolver=jadeDocumentsFor(process.env,redisClient);

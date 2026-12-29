@@ -1,6 +1,6 @@
 import {BtvConfigSchema,prepareBtv,verifyBtvDocument} from './btv.js';
 import {KsysConfigSchema,prepareKsys} from './ksys.js';
-import {createCoreDirectory} from './core-directory.js';
+import {createCoreDirectory,type ReadCoreGrants} from './core-directory.js';
 import {randomUUID} from 'node:crypto';
 import {HttpAllowedOriginSchema} from '@jrc/contracts';
 import {z} from 'zod';
@@ -33,7 +33,8 @@ export interface ConfiguredJadeErpOptions extends JadeErpHttpOptions{
   secret:Buffer;
   transact:Parameters<typeof createJadeReceipts>[0];
   profiles:unknown;
-  directory?:string;
+  readGrants?:ReadCoreGrants;
+  grantKey?:Buffer;
   saveDocument?:(executionId:string,url:string)=>Promise<string|null>;
   authorize:JadeOperationOptions['authorize'];
 }
@@ -48,8 +49,9 @@ export function createConfiguredJadeErp(options:ConfiguredJadeErpOptions){
     const {btv,ksys}=core.data;
     const {organizationId,secret,saveDocument}=options;
     const transport={resolveCredential:options.resolveCredential,...(options.request?{request:options.request}:{})};
-    const enabled=organizationId===btv.organizationId&&organizationId===ksys.organizationId&&secret.length>=32&&!!options.directory;
-    const erp=createCoreDirectory({organizationId,secret,raw:enabled?options.directory!:'',
+    const enabled=organizationId===btv.organizationId&&organizationId===ksys.organizationId&&secret.length>=32&&!!btv.documentField;
+    const erp=createCoreDirectory({organizationId,secret:options.grantKey??Buffer.alloc(0),
+      ...(enabled&&options.readGrants?{readGrants:options.readGrants}:{}),
       check:(sender,document)=>verifyBtvDocument(btv,{organizationId,transport,sender},document)});
     const authorize:JadeOperationOptions['authorize']=async(scope,identity,op)=>
       enabled&&(await erp.identify(scope))?.customerRef===identity.customerRef&&options.authorize(scope,identity,op);

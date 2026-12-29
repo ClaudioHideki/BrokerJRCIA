@@ -5,15 +5,17 @@ import {JADE_IDENTITY_PATH} from '../../modules/jade-identity/contracts.js';
 import type {JadeIdentityService} from '../../modules/jade-identity/service.js';
 
 const form=z.strictObject({token:z.string().min(1).max(160),document:z.string().min(1).max(24)});
-export interface JadeIdentityRouteOptions {service:Pick<JadeIdentityService,'submit'|'publicOrigin'>}
+const companyDocument=/^(?:[A-Za-z0-9]{12}\d{2}|[A-Za-z0-9]{2}\.[A-Za-z0-9]{3}\.[A-Za-z0-9]{3}\/[A-Za-z0-9]{4}-\d{2})$/u;
+export interface JadeIdentityRouteOptions {service:Pick<JadeIdentityService,'submit'|'publicOrigin'|'documentType'>}
 
 export async function registerJadeIdentityRoutes(app:FastifyInstance,{service}:JadeIdentityRouteOptions){
+  const companyOnly=service.documentType==='CNPJ';
   app.get(JADE_IDENTITY_PATH,{logLevel:'silent'},async(_request,reply)=>{
     const nonce=randomBytes(18).toString('base64');
     reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer')
       .header('X-Frame-Options','DENY').header('X-Content-Type-Options','nosniff')
       .header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`);
-    return reply.type('text/html; charset=utf-8').send(verificationPage(nonce));
+    return reply.type('text/html; charset=utf-8').send(verificationPage(nonce,companyOnly));
   });
   app.post(JADE_IDENTITY_PATH,{bodyLimit:1024,logLevel:'silent'},async(request,reply)=>{
     reply.header('Cache-Control','no-store');
@@ -21,12 +23,15 @@ export async function registerJadeIdentityRoutes(app:FastifyInstance,{service}:J
     const parsed=form.safeParse(request.body);
     if(!parsed.success||!/^application\/json(?:;|$)/i.test(request.headers['content-type']??''))return reply.code(400).send({accepted:false});
     // Same public response for a stale, invalid, already used or verified identity.
-    await service.submit(parsed.data).catch(()=>false);
+    if(!companyOnly||companyDocument.test(parsed.data.document.trim()))await service.submit(parsed.data).catch(()=>false);
     return reply.code(202).send({accepted:true});
   });
 }
 
-function verificationPage(nonce:string){
+function verificationPage(nonce:string,companyOnly:boolean){
+  const label=companyOnly?'CNPJ da empresa':'CPF ou CNPJ';
+  const hint=companyOnly?'Use o formato 00.000.000/0000-00 ou digite 14 caracteres sem pontuação.':'Confira os dados antes de confirmar.';
+  const rules=companyOnly?'minlength="14" pattern="'+companyDocument.source+'" title="Informe o CNPJ com ou sem pontuação."':'';
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Confirmar cadastro | JRC</title>
@@ -38,11 +43,11 @@ input,button{font:inherit;width:100%;padding:.8rem;border-radius:.5rem;margin-to
 input{border:1px solid #70829a}button{background:#075ac5;color:white;border:none;margin-top:1rem;cursor:pointer}
 button:disabled{opacity:.65}p{color:#40556d}small{display:block;margin-top:.5rem}
 </style></head><body><main><strong>JRC · Atendimento</strong><h1>Confirmar cadastro</h1>
-<p id="status" role="status">Informe o documento cadastrado para continuar no WhatsApp. Este link vale por 10 minutos e aceita um único envio.</p>
+<p id="status" role="status">Informe o ${companyOnly?'CNPJ da empresa':'documento cadastrado'} para continuar no WhatsApp. Este link vale por 10 minutos e aceita um único envio.</p>
 <form hidden autocomplete="off" method="post">
-<label for="document">CPF ou CNPJ</label>
-<input id="document" maxlength="18" required autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="hint">
-<small id="hint">Confira os dados antes de confirmar. Evite enviar o documento pelo WhatsApp.</small>
+<label for="document">${label}</label>
+<input id="document" ${rules} maxlength="18" required autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="hint">
+<small id="hint">${hint} Evite enviar o documento pelo WhatsApp.</small>
 <button>Confirmar e continuar</button></form><noscript>Ative o JavaScript para confirmar o cadastro.</noscript></main>
 <script nonce="${nonce}">
 const token=location.hash.slice(1);
@@ -52,7 +57,7 @@ if(!token)statusText.textContent='Abra o link enviado pela JRC no WhatsApp.';
 else form.hidden=false;
 form.addEventListener('submit',async event=>{
   event.preventDefault();
-  if(form.hidden)return;
+  if(form.hidden||!field.reportValidity())return;
   form.hidden=true;
   const value=field.value.trim();
   field.value='';

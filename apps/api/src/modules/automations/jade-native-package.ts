@@ -73,7 +73,7 @@ export function createJadePackage():AutomationPackage{
  j.block('pick_billing','variable','Segunda via',{variable:'setor',value:'BILLING'},'identify',6,1);
  j.call('identify','identity','Validar cadastro','link_ok',7,0);
  j.condition('link_ok','linkSeguro','','invite','human',8,0);
- j.block('invite','message','Enviar link seguro',{text:'Para confirmar seus dados, use este link temporário. Não envie documentos por aqui. {{linkSeguro}}'},'wait_identity',9,0);
+ j.block('invite','message','Enviar link seguro',{text:'Para identificar a empresa, informe o CNPJ neste link temporário. Não envie o documento no chat. {{linkSeguro}}'},'wait_identity',9,0);
  j.task('wait_identity','WAIT','Aguardar validação segura','validacao','verified','human',10,0);
  j.condition('verified','validacao','VERIFIED','by_sector','human',11,0);
  j.condition('by_sector','setor','SUPPORT','support_flow','billing_flow',12,0);
@@ -97,7 +97,7 @@ export function createJadePackage():AutomationPackage{
  j.block('done','end','Fim',{},{},12,5);
 
  identity.start('issue_identity');
- identity.task('issue_identity','ISSUE','Conferir telefone no ERP','linkSeguro','identity_end','identity_denied',1,0);
+ identity.task('issue_identity','ISSUE','Iniciar identificação da empresa','linkSeguro','identity_end','identity_denied',1,0);
  identity.block('identity_denied','variable','Identificação indisponível',{variable:'linkSeguro',value:''},'identity_end',2,1);
  identity.block('identity_end','end','Retornar à Jade',{},{},3,0);
  for(const [flow,kind,label] of [[support,'support','Verificar cadastro e duplicidade no KSYS'],[billing,'billing','Consultar cobranças no Bem-te-vi']] as const){

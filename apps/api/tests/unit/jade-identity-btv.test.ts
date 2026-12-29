@@ -8,7 +8,7 @@ const organizationId=randomUUID(),credentialId=randomUUID();
 const origin='https://erp.example.test',documentOrigin='https://files.example.test';
 const cfg={organizationId,credentialId,credentialRevision:4,origin,documentOrigin,mode:'EXECUTE' as const,
   phoneField:'celular',documentField:'cadastro',billingField:'permiteFinanceiro'};
-const sender='5511'+'9'.repeat(9),document='123456789'+'09';
+const sender='5511'+'9'.repeat(9),document='11222333'+'000181';
 const customerRef='28',chargeRef='92',reference='A'.repeat(43);
 const client={codcliente:28,celular:'(11) 99999-9999',cadastro:document,permiteFinanceiro:true};
 const charge={cod_cliente:'28',codcobranca:92,aberta:true};
@@ -34,17 +34,32 @@ function mock(...results:unknown[]){
     saveDocument:vi.fn(async(_url:string):Promise<string|null>=>reference),idempotencyKey:randomBytes(32).toString('hex')};
 }
 
-it('BTV identifica pelo documento normalizado e compara o remetente sem adivinhar o telefone',async()=>{
+it('BTV identifica por CNPJ válido normalizado e reconhece telefone sem conceder acesso',async()=>{
   const ctx=mock({data:{clientes:[client]}},[{...client,permiteFinanceiro:'true'}]);
-  expect(await verifyBtvDocument(cfg,ctx,'123.456.789-09')).toEqual({organizationId,customerRef,sender,document,billingAuthorized:true});
+  expect(await verifyBtvDocument(cfg,ctx,'11.222.333/0001-81')).toEqual({organizationId,customerRef,sender,document,recognizedContact:true,billingAuthorized:true});
   expect(ctx.sent[0]).toMatchObject({method:'GET',url:origin+'/cliente?cpfcnpj='+document,retryAttempts:0,redirectLimit:0});
   expect(ctx.sent[0]?.body).toBeUndefined();
-  expect(await verifyBtvDocument(cfg,ctx,document)).toMatchObject({billingAuthorized:false});
+  expect(await verifyBtvDocument(cfg,ctx,document)).toMatchObject({recognizedContact:true,billingAuthorized:false});
 });
-it('BTV bloqueia identidade ambígua, trocada, sem vínculo, com erro ou chave de cliente inválida',async()=>{
-  for(const body of [[client,client],{data:[client],ok:false},{status:0,data:[client]},{...client,celular:'5599999999999'},
+it('BTV aceita empresa única sem telefone, sem permissão ou com um remetente internacional',async()=>{
+  for(const celular of ['5599999999999',[sender],null,undefined]){
+    const context=mock({codcliente:28,cadastro:'11.222.333/0001-81',celular});
+    expect(await verifyBtvDocument(cfg,context,document)).toMatchObject({customerRef,document,recognizedContact:false,billingAuthorized:false});
+  }
+  const minimal={...cfg,phoneField:undefined,billingField:undefined};
+  expect(await verifyBtvDocument(minimal,mock(client),document)).toMatchObject({customerRef,recognizedContact:false,billingAuthorized:false});
+  const foreign='14155550100';
+  expect(await verifyBtvDocument(cfg,{...mock(client),sender:foreign},document)).toMatchObject({customerRef,recognizedContact:false});
+  const ctx={...mock({...client,celular:'+1 (415) 555-0100',permiteFinanceiro:false}),sender:foreign};
+  expect(await verifyBtvDocument(cfg,ctx,document)).toMatchObject({customerRef,recognizedContact:true,billingAuthorized:false});
+  expect(await prepareBtv(minimal,ctx,{kind:'BTV_GET_CLIENT_CONTEXT'})).toBeNull();
+  expect(await prepareBtv(minimal,ctx,write)).toBeNull();
+  expect(ctx.sent).toHaveLength(1);
+});
+it('BTV bloqueia CNPJ ambíguo, divergente, com erro ou chave de cliente inválida',async()=>{
+  for(const body of [[client,client],{data:[client],ok:false},{status:0,data:[client]},{...client,cadastro:'12345678000195'},
     {...client,cadastro:'00000000000'},{...client,codcliente:sender},{...client,codcliente:document},
-    {...client,cod_cliente:12},{...client,codcliente:null},{...client,celular:[sender]},{...client,celular:null},
+    {...client,cod_cliente:12},{...client,codcliente:null},{...client,cadastro:null},{...client,codcliente:'12345678909'},
     {data:[client],clientes:[client]},{data:[client],error:'erro'},{data:[client],total:2},
     {data:[client],next_page:2},{data:[client],pagination:{has_more:true}},new Error('offline')]){
     expect(await verifyBtvDocument(cfg,mock(body),document)).toBeNull();
@@ -52,11 +67,14 @@ it('BTV bloqueia identidade ambígua, trocada, sem vínculo, com erro ou chave d
 });
 it('BTV valida escopo, mapeamento, origem, cofre e revisão antes de qualquer GET',async()=>{
   const ctx=mock(client);
-  for(const change of [{organizationId:randomUUID()},{phoneField:undefined},{phoneField:'constructor'},{documentField:undefined},
+  for(const change of [{organizationId:randomUUID()},{phoneField:'constructor'},{documentField:undefined},
     {credentialId:randomUUID()},{credentialRevision:2},{origin:'https://other.example.test'},{origin:origin+'/path'}]){
     expect(await verifyBtvDocument({...cfg,...change},ctx,document)).toBeNull();
   }
   expect(await verifyBtvDocument(cfg,ctx,'123')).toBeNull();
+  for(const invalid of ['12345678909','123.456.789-09','11.222.333/0001-80','00000000000000']){
+    expect(await verifyBtvDocument(cfg,ctx,invalid)).toBeNull();
+  }
   expect(await verifyBtvDocument(cfg,{...ctx,sender:'9'},document)).toBeNull();
   expect(ctx.sent).toHaveLength(0);
 });

@@ -54,6 +54,12 @@ describe('editor do Flow para Jade',()=>{
     expect(screen.queryByText('FAQ de suporte')).toBeNull();
     expect(change).not.toHaveBeenCalled();
   });
+  it('explica que o CNPJ identifica a empresa e o telefone apenas reconhece o contato',()=>{
+    render(<HttpQueryEditor node={node({jadeConfigVersion:1,operation:'ISSUE',target:'linkSeguro'})} editable
+      client={client as never} organizationId={org} rootAutomationId={root} onChange={vi.fn()}/>);
+    expect(screen.getByText(/Identificar empresa pelo CNPJ/iu)).toBeTruthy();
+    expect(screen.getByText(/telefone é opcional/iu)).toBeTruthy();
+  });
   it('shows a controlled ERP operation without loading HTTP credentials',()=>{
     const change=vi.fn();
     render(<HttpQueryEditor node={node({jadeConfigVersion:1,operation:'CHECK_TICKET',target:'situacao'})} editable

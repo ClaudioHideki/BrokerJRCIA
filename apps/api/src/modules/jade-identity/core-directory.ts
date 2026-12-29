@@ -1,54 +1,55 @@
-import {createHmac,timingSafeEqual} from 'node:crypto';
-import {z} from 'zod';
+import type {RedisEvalClient} from '../auth/rate-limit/redis-store.js';
+import {parseInputCapture} from '@jrc/contracts';
 import type {JadeIdentityErp,JadeIdentityScope,JadeErpMatch} from './contracts.js';
+import {resolveCoreGrant} from './core-grants.js';
 
-const code=z.string().regex(/^[1-9][0-9]{0,14}$/);
-const signature=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const fields=z.strictObject({organizationId:z.uuid(),btv:code,ksys:code.optional(),verifiedAt:z.number().int().positive(),
- billingAuthorized:z.boolean()});
-const source=fields.extend({sender:z.string().regex(/^[1-9][0-9]{7,14}$/)});
-const row=fields.extend({senderHash:signature,signature});
-const rows=z.array(row).min(1).max(100);
-const mac=(secret:Buffer,...values:unknown[])=>createHmac('sha256',secret).update(JSON.stringify(['jade.directory.v1',...values])).digest('base64url');
-const phoneKey=(secret:Buffer,organizationId:string,sender:string)=>mac(secret,'sender',organizationId,sender);
-const sign=(secret:Buffer,r:Omit<z.infer<typeof row>,'signature'>)=>mac(secret,'binding',r.organizationId,r.senderHash,
- r.btv,r.ksys??null,r.billingAuthorized,r.verifiedAt);
-
-// For a controlled pilot with a trusted, recent ERP snapshot. This function
-// must only be called by the authorized ERP exporter, never by a chat or Flow.
-export function signCoreBinding(input:z.infer<typeof source>,secret:Buffer){
- if(secret.length<32)throw Error('JADE_DIRECTORY_KEY_INVALID');
- const {sender,...values}=source.parse(input);
- const record={...values,senderHash:phoneKey(secret,values.organizationId,sender)};
- return {...record,signature:sign(secret,record)};
-}
-export function createCoreDirectory(options:{raw:string;organizationId:string;secret:Buffer;now?:()=>number;
+export type ReadCoreGrants=(scope:JadeIdentityScope)=>Promise<string>;
+export function createCoreDirectory(options:{organizationId:string;secret:Buffer;readGrants?:ReadCoreGrants;
  check:(sender:string,document:string)=>Promise<JadeErpMatch|null>}):JadeIdentityErp{
- const {organizationId,secret,check,now=Date.now}=options;
- function resolve(scope:JadeIdentityScope){
-   if(scope.organizationId!==organizationId||secret.length<32||options.raw.length>65536)return null;
-   try{
-     const key=phoneKey(secret,organizationId,scope.sender);
-     const candidates=rows.parse(JSON.parse(options.raw)).filter(r=>r.organizationId===organizationId&&r.senderHash===key);
-     const item=candidates[0];
-     if(!item||candidates.length!==1||!timingSafeEqual(Buffer.from(item.signature),Buffer.from(sign(secret,item))))return null;
-     const age=now()-item.verifiedAt;
-     if(age<0||age>=3600000||scope.purpose==='BILLING'&&!item.billingAuthorized)return null;
-     const customerRef=scope.purpose==='SUPPORT'?item.ksys:item.btv;
-     if(!customerRef)return null;
-     return {btv:item.btv,match:{organizationId,sender:scope.sender,customerRef,billingAuthorized:item.billingAuthorized}};
-   }catch{return null;}
+ const {organizationId,secret,check}=options;
+ async function grant(scope:JadeIdentityScope){
+   if(scope.organizationId!==organizationId||secret.length!==32||!options.readGrants)return null;
+   try{return resolveCoreGrant({scope,secret,raw:await options.readGrants(scope)});}catch{return null;}
  }
  return {
-  async identify(scope){return resolve(scope)?.match??null;},
-  async verify(scope,document){
-    const binding=resolve(scope);
-    if(!binding)return null;
-    const response=await check(scope.sender,document);
-    if(!response||response.sender!==scope.sender||response.organizationId!==organizationId||
-      response.customerRef!==binding.btv||response.document!==document||!resolve(scope)||
-      (scope.purpose==='BILLING'&&response.billingAuthorized!==true))return null;
-    return {...binding.match,document,billingAuthorized:response.billingAuthorized&&binding.match.billingAuthorized};
+  documentType:'CNPJ',
+  // Called again before protected operations. No lookup by telephone.
+  async identify(scope){
+    const access=await grant(scope);
+    if(!access)return null;
+    return {organizationId,sender:scope.sender,customerRef:access.customerRef,billingAuthorized:access.billingAuthorized};
   },
+  async verify(scope,input){
+    if(scope.organizationId!==organizationId)return null;
+    const parsed=parseInputCapture('cnpj',input);
+    if(!parsed.valid)return null;
+    const document=String(parsed.value);
+    const response=await check(scope.sender,document);
+    if(!response||response.sender!==scope.sender||response.organizationId!==organizationId||response.document!==document)return null;
+    const permission=await grant(scope);
+    if(!permission||response.customerRef!==permission.btv||
+       (scope.purpose==='BILLING'&&(!response.billingAuthorized||!permission.billingAuthorized))){
+      // Deliberately cannot create an actionable identity result.
+      return {...response,companyOnly:true,billingAuthorized:false};
+    }
+    return {...response,customerRef:permission.customerRef,billingAuthorized:response.billingAuthorized&&permission.billingAuthorized};
+  },
+ };
+}
+
+// Private read-only port. The issuer is a trusted, authenticated service,
+// never a Flow node or a value supplied by the WhatsApp contact.
+export function redisCoreGrants(redis:RedisEvalClient):ReadCoreGrants{
+ return async scope=>{
+   const key=['jrc','jade','grant','v1',scope.organizationId,scope.channelId,scope.conversationId,scope.executionId,scope.purpose].join(':');
+   let timer:ReturnType<typeof setTimeout>|undefined;
+   try{
+     const value=await Promise.race([
+       redis.eval("local ttl=redis.call('PTTL',KEYS[1]); if ttl<=0 or ttl>600000 or redis.call('STRLEN',KEYS[1])>65536 then return nil end; return redis.call('GET',KEYS[1])",
+          {keys:[key],arguments:[]}),
+       new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),800);}),
+     ]);
+     return typeof value==='string'&&value.length<=65536?value:'';
+   }catch{return '';}finally{clearTimeout(timer);}
  };
 }
