@@ -55,13 +55,13 @@ export function OpenAiCredentialForm({busy,submit}:{busy:boolean;submit:SubmitOp
     const apiKey=takeSecret(form);
     if(!apiKey){setError('Informe a chave secreta da OpenAI.');return;}
     setError('');
-    void submit({kind:'create',model,secret:{baseUrl,apiKey}});
+    void submit({kind:'create',model,secret:{baseUrl:endpoint,apiKey}});
   }
   return <section className="openai-credentials" aria-label="Conectar OpenAI">
     <h2>Conectar OpenAI</h2>
-    <p>Use a chave do projeto da empresa para conversar com a Jade e configurar os bots do Flow.</p>
+    <p>Cole a chave do projeto da empresa e escolha o modelo para o Flow.</p>
     <form onSubmit={create}>
-      <label>URL da OpenAI<input name="baseUrl" type="url" required disabled={busy} defaultValue={endpoint} autoComplete="off" spellCheck={false}/></label>
+      <label>URL da OpenAI<input name="baseUrl" type="url" required disabled={busy} defaultValue={endpoint+'/v1'} autoComplete="off" spellCheck={false}/></label>
       <SecretField label="Chave secreta da OpenAI" disabled={busy}/>
       <label>Modelo de conversa<select value={model} disabled={busy} onChange={event=>setModel(event.target.value)}>
         {models.map(name=><option key={name} value={name}>{name}</option>)}
