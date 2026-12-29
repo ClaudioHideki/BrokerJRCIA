@@ -29,6 +29,39 @@ function setup(now=new Date('2026-12-29T14:00:00Z')){
  return {prepared,published,turn};
 }
 describe('Jade nativa no Flow',()=>{
+ it('gives intent and info one previous public question without assistant, ERP or other session data',async()=>{
+   const {turn}=setup();
+   const original='Como acesso a plataforma de demonstração?';
+   await turn(original);
+   await turn('','JRC_CONVERSAS');
+   const wait=await turn('','Conteúdo privado de uma resposta anterior');
+   Object.assign(wait.state.variables,{pedido:'Dado interno da empresa',comprovante:'protocolo secreto',linkSeguro:'https://example.test/secret'});
+   const classifier=await turn('E no celular?');
+   const reply=await turn('','INFORMACAO');
+   for(const event of [classifier,reply]){
+     const job=event.effects.find(e=>e.kind==='IO_AI')!.payload;
+     expect(job.content).toContain(original);
+     expect(job.content).toContain('E no celular?');
+     expect(JSON.stringify(job)).not.toMatch(/privado de uma resposta|Dado interno|protocolo secreto|example\.test/);
+   }
+   await turn('','Resposta da segunda pergunta');
+   const third=await turn('E em um tablet?');
+   expect(third.effects[0]!.payload.content).toContain('E no celular?');
+   expect(third.effects[0]!.payload.content).not.toContain(original);
+   expect((await turn('','PESSOA_COMERCIAL')).state).not.toHaveProperty('jadeQuestions');
+   expect(JSON.stringify((await setup().turn('Outra sessão')).effects)).not.toContain(original);
+ });
+ it.each(['Meu CNPJ é 12.345.678/0001-00','Boleto da fatura XYZ','https://example.test/secret',
+   'CPF 123.456.789-00','Protocolo ABCDEF','Senha de acesso: fictícia','{{linkSeguro}}','Contato cliente@example.test'])(
+   'excludes protected or templated material from native follow-up context',async question=>{
+     const {turn}=setup();
+     await turn(question);
+     await turn('','INFORMACAO');
+     const wait=await turn('','Resposta de teste');
+     expect(wait.state).not.toHaveProperty('jadeQuestions');
+     const next=await turn('Pode explicar melhor?');
+     expect(next.effects[0]!.payload.content).not.toContain(question);
+   });
  it('imports editable, versioned subflows without a tenant, webhook or embedded credentials',()=>{
   const {prepared,published}=setup();
   expect(prepared.flows).toHaveLength(6);

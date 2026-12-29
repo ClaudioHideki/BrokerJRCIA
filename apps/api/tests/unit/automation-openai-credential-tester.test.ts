@@ -8,7 +8,17 @@ describe('OpenAI model access check',()=>{
  const secret={baseUrl:'https://api.openai.com/v1/',apiKey:'canary-test-only'};
  const metadata={openaiModel:'gpt-6.2-sol'};
  const check=()=>createCredentialTester().test('AI_PROVIDER',secret,metadata);
- beforeEach(()=>request.mockReset());
+ beforeEach(()=>{request.mockReset()});
+ it('lists only the reviewed models available for this project, skipping providers with shutdown dates',async()=>{
+  request.mockResolvedValue({status:200,outcome:'success',body:JSON.stringify({data:[
+   {id:'gpt-4.1'},{id:'gpt-5.4-mini',shutdown_date:null},{id:'gpt-5.2',shutdown_date:'2027-01-01'},
+   {id:'gpt-5.4-mini'},{id:'canary-test-only'},null,
+  ]})});
+  await expect(createCredentialTester().models!(secret,metadata)).resolves.toEqual(['gpt-5.4-mini']);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({method:'GET',url:'https://api.openai.com/v1/models',redirectLimit:0,retryAttempts:0}));
+  request.mockRejectedValue(Error('canary-test-only'));
+  await expect(createCredentialTester().models!(secret,metadata)).rejects.toThrow('CREDENTIAL_OPENAI_TEST_FAILED');
+ });
  it('makes one read-only request for the exact model without generation or redirects',async()=>{
   request.mockResolvedValue({outcome:'success',status:200,body:JSON.stringify({id:metadata.openaiModel,object:'model'})});
   await expect(check()).resolves.toBeUndefined();

@@ -1,7 +1,7 @@
 import type { FastifyInstance,FastifyReply,FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { IdempotencyHeadersSchema,AiCredentialPolicySchema,HttpCredentialPolicySchema } from '@jrc/contracts';
+import { IdempotencyHeadersSchema,AiCredentialPolicySchema,HttpCredentialPolicySchema,openAIConversationModels } from '@jrc/contracts';
 import type { Role } from '../plugins/authorization.js';
 import { authenticateRequest,type AuthenticationOptions } from '../plugins/authentication.js';
 import { CredentialError,CredentialTypeSchema,type CredentialService } from '../../modules/automation-integrations/credentials.js';
@@ -22,4 +22,6 @@ export async function registerCredentialRoutes(app:FastifyInstance,options:Crede
  api.put('/v1/credentials/:id/http-policy',{preHandler:write,schema:{params,querystring:empty,body:HttpCredentialPolicySchema.extend({revision:z.number().int().positive()})}},request=>options.service.updateHttpPolicy(org(request),request.params.id,request.body));
  api.delete('/v1/credentials/:id',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>options.service.revoke(org(request),request.params.id,request.body.revision));
  api.post('/v1/credentials/:id/test',{preHandler:write,schema:{params,querystring:empty,body:empty}},request=>options.service.test(org(request),request.params.id));
+ api.get('/v1/credentials/:id/openai-models',{preHandler:write,schema:{params,querystring:empty}},request=>options.service.listOpenAIModels(org(request),request.params.id));
+ api.post('/v1/credentials/:id/openai-model',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({revision:z.number().int().positive(),model:z.enum(openAIConversationModels)})}},request=>options.service.changeOpenAIModel(org(request),request.params.id,request.body));
 }

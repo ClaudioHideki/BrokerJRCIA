@@ -1,11 +1,11 @@
 import { useEffect,useRef,useState,type FormEvent } from 'react';
 import { useApiClient,useSession } from '../auth/SessionProvider.js';
 import { ApiClientError } from '../api/client.js';
-import {AiCredentialPolicySchema,type AiModelPolicy,HttpCredentialPolicySchema} from '@jrc/contracts';
+import {AiCredentialPolicySchema,type AiModelPolicy,HttpCredentialPolicySchema,openAIConversationModels} from '@jrc/contracts';
 import {ZodError} from 'zod';
 import {AiCredentialPolicyForm} from '../automations/AiCredentialPolicyForm.js';
 import {HttpCredentialPolicyForm} from '../automations/HttpCredentialPolicyForm.js';
-import {OpenAiActions,OpenAiCredentialForm,openAIMessage,type SubmitOpenAI} from './OpenAiCredentials.js';
+import {OpenAiActions,OpenAiCredentialForm,openAIMessage,type LoadOpenAIModels,type SubmitOpenAI} from './OpenAiCredentials.js';
 
 import {ServicePicker,availableName,matchesName,isCustomAuth,httpDestination,isHttpKind,legacyAuth,type Service} from './CredentialPresets.js';
 import {HttpAuthConnection,HttpAuthForm,type SubmitHttpAuth} from './CustomAuthCredentials.js';
@@ -38,6 +38,19 @@ function CredentialManager({editable}:{editable:boolean}){
  },[client]);
  async function create(event:FormEvent){event.preventDefault();if(!editable||busy)return;setNotice('');setBusy(true);setError('');try{const parsed=type==='BEARER'?{token}:type==='HTTP_HEADER'?{name:headerName,value:headerValue}:type==='BASIC'?{username,password}:type==='AI_PROVIDER'?{baseUrl:aiBaseUrl,apiKey:aiKey}:JSON.parse(secret) as Record<string,unknown>;const metadata=['BEARER','BASIC','HTTP_HEADER'].includes(type)?HttpCredentialPolicySchema.parse({allowedOrigins:origins.split(/\r?\n/u).map(value=>value.trim()).filter(Boolean)}):type==='AI_PROVIDER'?{aiPolicy:AiCredentialPolicySchema.parse(aiPolicy)}:{};await client.request('/v1/credentials',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({name,type,secret:parsed,metadata})});setName('');setAiBaseUrl('');setAiKey('');setAiPolicy(null);setSecret('');setToken('');setHeaderName('');setHeaderValue('');setUsername('');setPassword('');setOrigins('');setNotice('Credencial criada. O segredo foi removido do formulário.');await refresh();}catch(reason){setError(reason instanceof ZodError?'Informe de 1 a 20 destinos HTTPS públicos, um por linha e sem caminhos ou tokens.':reason instanceof SyntaxError?'Informe o segredo como objeto JSON válido.':message(reason));}finally{setBusy(false);}}
  async function action(path:string,init:RequestInit,success:string){if(!editable||busy)return;setNotice('');setBusy(true);setError('');try{await client.request(path,init);setNotice(success);await refresh();}catch(reason){setError(message(reason));}finally{setBusy(false);}}
+ const loadModels:LoadOpenAIModels=async({id,revision})=>{
+   if(!editable||busy)return null;
+   setBusy(true);setNotice('');setError('');
+   try{
+     const result=await client.request<{revision:number;models:string[]}>('/v1/credentials/'+id+'/openai-models');
+     if(!current.current)return null;
+     if(result?.revision!==revision){setError('A credencial mudou. Atualize a página antes de continuar.');return null;}
+     const available=openAIConversationModels.filter(name=>Array.isArray(result.models)&&result.models.includes(name));
+     if(!available.length){setError('Nenhum modelo de conversa ativo está disponível para esta chave. Confira as permissões na OpenAI.');return null;}
+     return available;
+   }catch(reason){setError(openAIMessage(reason,'list'));return null;}
+   finally{setBusy(false);}
+ };
  const submitOpenAI:SubmitOpenAI=async input=>{
    if(!editable||busy)return false;
    setBusy(true);setNotice('');setError('');
@@ -53,12 +66,16 @@ function CredentialManager({editable}:{editable:boolean}){
          body:JSON.stringify({name:availableName(items,base),type:'AI_PROVIDER',secret:input.secret,metadata:{openaiModel:model}})}):
        kind==='rotate'?
          await client.request<Credential>('/v1/credentials/'+input.id,{method:'PUT',body:JSON.stringify({revision:input.revision,secret:input.secret})}):
+       kind==='model'?
+         await client.request<Credential>('/v1/credentials/'+input.id+'/openai-model',{method:'POST',body:JSON.stringify({revision:input.revision,model})}):
          await client.request<Credential>('/v1/credentials/'+input.id+'/test',{method:'POST',body:'{}'});
      if(!current.current)return false;
      const confirmed=result?.type==='AI_PROVIDER'&&result.status==='ACTIVE'&&result.metadata?.openaiModel===model&&
-       (kind==='create'||result.id===input.id)&&(kind!=='test'||Boolean(result.lastTestedAt));
+       (kind==='create'||result.id===input.id)&&(kind!=='test'||Boolean(result.lastTestedAt))&&
+       (kind!=='model'||result.revision>input.revision);
      if(!confirmed)setError('O servidor não confirmou o modelo no modo simples. Confira a versão do Broker e a lista de credenciais antes de tentar novamente.');
      else setNotice(kind==='test'?'Chave aceita e modelo disponível. Para validar o saldo, teste uma mensagem no Flow.':
+       kind==='model'?'Modelo atualizado. Revise os blocos no Flow para usar a nova revisão da credencial.':
        kind==='rotate'?'Chave da OpenAI atualizada. Revise o vínculo dos blocos no Flow.':'Credencial da OpenAI salva. Verifique o acesso ao modelo antes de testar o Flow.');
      try{
        const rows=await refresh();
@@ -153,7 +170,7 @@ function CredentialManager({editable}:{editable:boolean}){
         </details>}
         {local&&!fixed&&item.status==='ACTIVE'&&<details><summary>Destinos permitidos</summary><HttpCredentialPolicyForm key={item.id+':'+item.revision} name={item.name} allowedOrigins={Array.isArray(item.metadata?.allowedOrigins)?item.metadata.allowedOrigins.filter((value):value is string=>typeof value==='string'):[]} disabled={!editable||busy} onSave={allowedOrigins=>void action(`/v1/credentials/${item.id}/http-policy`,{method:'PUT',body:JSON.stringify({revision:item.revision,allowedOrigins})},'Destinos atualizados. Selecione novamente esta credencial nos blocos de consulta antes de publicar.')}/></details>}
         {editable&&item.status==='ACTIVE'&&<div className="flows-actions">
-          {model?<OpenAiActions key={item.id+':'+item.revision} id={item.id} model={model} revision={item.revision} busy={busy} submit={submitOpenAI}/>:
+          {model?<OpenAiActions key={item.id+':'+item.revision} id={item.id} model={model} revision={item.revision} busy={busy} submit={submitOpenAI} loadModels={loadModels}/>:
           custom?<button disabled={busy} onClick={()=>void action('/v1/credentials/'+item.id+'/test',{method:'POST',body:'{}'},'Formato válido. Nenhuma chamada foi enviada ao fornecedor.')}>Verificar formato</button>:
           scoped?<button disabled={busy} onClick={()=>void action('/v1/credentials/'+item.id+'/test',{method:'POST',body:'{}'},
             'Validação local concluída, sem contato com o fornecedor.')}>Testar</button>:<>

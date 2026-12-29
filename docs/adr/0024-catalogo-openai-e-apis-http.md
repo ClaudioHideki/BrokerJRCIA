@@ -10,7 +10,9 @@ GET, POST, PUT e PATCH descrevem a operação. A prévia usa dados locais. Uma f
 
 ## Modelos
 
-Em 29/12/2026, revisamos o [catálogo](https://developers.openai.com/api/docs/models/all) e as [descontinuações](https://developers.openai.com/api/docs/deprecations). O contrato compartilhado lista modelos de conversa estáveis compatíveis com Chat Completions e saída estruturada, sem data de desligamento anunciada. O padrão de novas conexões é GPT-6 Luna. Voz e transcrição têm políticas separadas. Verificar acesso consulta o modelo do projeto sem gerar conteúdo. Essa verificação não comprova saldo, geração, voz nem acesso a todos os modelos do catálogo.
+Em 29/12/2026, revisamos o [catálogo](https://developers.openai.com/api/docs/models/all) e as [descontinuações](https://developers.openai.com/api/docs/deprecations). O contrato compartilhado lista modelos de conversa estáveis compatíveis com Chat Completions e saída estruturada, sem data de desligamento anunciada. A tela sugere GPT-5.4 mini em novas conexões. Voz e transcrição têm políticas separadas. Verificar acesso consulta o modelo do projeto sem gerar conteúdo. Essa verificação não comprova saldo, geração, voz nem acesso a todos os modelos do catálogo.
+
+Em uma conexão salva, Alterar modelo cruza os modelos da chave com o catálogo revisado. A gravação valida o modelo exato no provedor antes de atualizar a política por empresa, identificador e revisão. O segredo criptografado permanece intacto. A troca exige rever fluxos que usam a revisão anterior. O orçamento de testes é compartilhado com Verificar acesso. Não há substituição automática de modelo por erro de acesso.
 
 ## Compatibilidade e aceite
 

@@ -79,6 +79,7 @@ it('lists only active conversation models with the four current recommendations 
     'gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra',
   ]);
   const names=[...select.options].map(option=>option.value);
+  expect(names).toHaveLength(15);
   expect(new Set(names).size).toBe(names.length);
   expect(names).toEqual(expect.arrayContaining(['gpt-5.4-mini','gpt-5.6-luna','gpt-6.1-sol','gpt-6.2-astra']));
   expect(names.filter(name=>/^gpt-4|^gpt-5\.1$|^gpt-5\.4-nano$/u.test(name))).toEqual([]);
@@ -92,7 +93,7 @@ it.each(['gpt-6-luna','gpt-6.3-astra','gpt-5.4-mini'])('creates a simple credent
   setup([],{...row,metadata:{openaiModel:choice}});
   await startCreation();
   expect(screen.getByLabelText('URL da OpenAI')).toHaveValue(baseUrl+'/v1');
-  expect(screen.getByLabelText('Modelo de conversa')).toHaveValue(model);
+  expect(screen.getByLabelText('Modelo de conversa')).toHaveValue('gpt-5.4-mini');
   expect(screen.getByLabelText(keyLabel)).toHaveAttribute('type','password');
   expect(screen.getByText('Nova credencial').closest('details')?.open).toBe(false);
   expect(screen.queryByText(/micros|preço|consumo/i)).toBeNull();
@@ -126,7 +127,8 @@ it.each(['gpt-4.1-mini','gpt-4.1'])('keeps a saved %s accessible for migration a
   const old={...row,name:'OpenAI · '+legacy,metadata:{openaiModel:legacy}};
   setup([old],old);
   const dialog=await openCredential(old.name);
-  expect(dialog.getByText(/14\/01\/2027/)).toHaveTextContent(/nova credencial/i);
+  expect(dialog.getByText(/14\/01\/2027/)).toHaveTextContent(/alterar modelo/i);
+  expect(button('Alterar modelo')).toBeEnabled();
   expect(button('Verificar acesso')).toBeEnabled();
   fireEvent.click(button('Trocar chave'));
   enter('Nova chave da OpenAI','rotated');
@@ -134,6 +136,64 @@ it.each(['gpt-4.1-mini','gpt-4.1'])('keeps a saved %s accessible for migration a
   await screen.findByText(/Chave da OpenAI atualizada/);
   expect(client.request).toHaveBeenCalledWith(provider+'/synthetic',{method:'PUT',body:JSON.stringify({
     revision:4,secret:{baseUrl,apiKey:'rotated'}})});
+});
+
+it('offers only active models allowed for the saved key and changes the revision without sending a secret',async()=>{
+  const updated={...row,name:'OpenAI · gpt-5.4-mini',revision:5,metadata:{openaiModel:'gpt-5.4-mini'},lastTestedAt:null};
+  setup([row]);
+  const dialog=await openCredential(row.name);
+  expect(client.request).toHaveBeenCalledTimes(1);
+  client.request.mockResolvedValueOnce({revision:4,models:['gpt-5.4-mini','gpt-4.1','gpt-5.5','unknown','gpt-5.5']})
+    .mockResolvedValueOnce(updated).mockResolvedValueOnce({data:[updated]});
+  fireEvent.click(button('Alterar modelo'));
+  const dropdown=await dialog.findByLabelText('Modelo disponível');
+  expect(client.request.mock.calls[1]![0]).toBe(provider+'/synthetic/openai-models');
+  expect(client.request.mock.calls[1]![1]?.method??'GET').toBe('GET');
+  expect(within(dropdown).getAllByRole('option').map(opt=>opt.textContent).filter(v=>v?.startsWith('gpt-')).sort())
+    .toEqual(['gpt-5.4-mini','gpt-5.5']);
+  expect(dialog.getByText(/nova revisão/i)).toHaveTextContent(/Flow/);
+  expect(button('Salvar modelo')).toBeDisabled();
+  expect(dialog.queryByLabelText('Nova chave da OpenAI')).toBeNull();
+  enter('Modelo disponível','gpt-5.4-mini');
+  fireEvent.click(button('Salvar modelo'));
+  expect(await dialog.findByText(/Modelo atualizado/)).toHaveTextContent(/Flow/);
+  expect(client.request.mock.calls[2]).toEqual([provider+'/synthetic/openai-model',{method:'POST',
+    body:JSON.stringify({revision:4,model:'gpt-5.4-mini'})}]);
+  expect(await dialog.findByText('Modelo de conversa · gpt-5.4-mini')).toBeVisible();
+  expect(dialog.queryByText(/Acesso ao modelo verificado/)).toBeNull();
+});
+
+it.each([
+  [{revision:4,models:[]},/nenhum modelo/i],
+  [{revision:4,models:['gpt-4.1','unknown']},/nenhum modelo/i],
+  [{revision:5,models:['gpt-5.4-mini']},/mudou/i],
+  [new ApiClientError('private-message',502),/modelos/i],
+] as const)('refuses missing, stale and inaccessible model lists without echoing errors',async(reply,expected)=>{
+  setup([row]);
+  await openCredential(row.name);
+  if(reply instanceof Error)client.request.mockRejectedValueOnce(reply);
+  else client.request.mockResolvedValueOnce(reply);
+  fireEvent.click(button('Alterar modelo'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+  expect(document.body.textContent).not.toContain('private-message');
+  expect(screen.queryByRole('button',{name:'Salvar modelo'})).toBeNull();
+  expect(client.request).toHaveBeenCalledTimes(2);
+});
+
+it('does not save on cancel, unchanged selection or an option not returned for the key',async()=>{
+  setup([row]);
+  await openCredential(row.name);
+  client.request.mockResolvedValueOnce({revision:4,models:[model,'gpt-5.4-mini']});
+  fireEvent.click(button('Alterar modelo'));
+  const dropdown=await screen.findByLabelText('Modelo disponível') as HTMLSelectElement;
+  expect(dropdown).toHaveValue(model);
+  expect(button('Salvar modelo')).toBeDisabled();
+  dropdown.add(new Option('gpt-5.5','gpt-5.5'));
+  enter('Modelo disponível','gpt-5.5');
+  fireEvent.submit(dropdown.form!);
+  fireEvent.click(button('Cancelar'));
+  expect(button('Alterar modelo')).toBeEnabled();
+  expect(client.request).toHaveBeenCalledTimes(2);
 });
 
 it('explains provider deprecation without echoing the provider response or confirming access',async()=>{
@@ -263,6 +323,7 @@ it('creates a new revision name after revocation and refuses accidental duplicat
   const view=setup([{...row,status:'REVOKED'}],{...row,name:row.name+' (2)'});
   await screen.findByText('Revogada');
   await startCreation();
+  enter('Modelo de conversa',model);
   enter(keyLabel,'new-value');
   fireEvent.click(button('Salvar OpenAI'));
   await waitFor(()=>expect(client.request).toHaveBeenCalledTimes(3));
@@ -271,6 +332,7 @@ it('creates a new revision name after revocation and refuses accidental duplicat
   setup([row]);
   await screen.findByRole('button',{name:'Abrir '+row.name});
   await startCreation();
+  enter('Modelo de conversa',model);
   enter(keyLabel,'sensitive');
   fireEvent.click(button('Salvar OpenAI'));
   expect(await screen.findByRole('alert')).toHaveTextContent(/Trocar chave/);

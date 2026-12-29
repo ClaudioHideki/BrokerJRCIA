@@ -1,5 +1,5 @@
 import {projectHttpResponse} from './http-projection.js';
-import {jadeModelInput,redactJadeText} from './jade-privacy.js';
+import {captureJadeQuestion,jadeModelInput,redactJadeText} from './jade-privacy.js';
 import {ResponseFieldsSchema} from '@jrc/contracts';
 import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
@@ -91,9 +91,15 @@ export async function executeAutomation(
     nodeId:root.graph.nodes.find(node=>node.type==='start')!.id,variables,steps:0,stack:[]};
   if(voiceEntry?.audioInputVersion===1&&acceptsMessage)state.lastInputFormat=input.media?.kind==='audio'?'audio':'text';
   const freshStart=!previous||previous.steps===0&&!previous.waiting&&previous.stack.length===0&&previous.nodeId===root.graph.nodes.find(n=>n.type==='start')?.id;
+  const jadeConversation=nativeJade&&root.graph.nodes.some(node=>node.id==='jade_start'&&node.type==='start');
+  if(jadeConversation&&freshStart&&acceptsMessage)captureJadeQuestion(state,variables.message,false);
   if(freshStart&&!state.boxDirectory&&input.boxDirectory)state.boxDirectory=BoxDirectorySnapshotSchema.parse(runtimeJson(input.boxDirectory));
   assertRuntimeState(state);
-  const finish=(result:RuntimeResult):RuntimeResult=>{assertRuntimeState(result.state);return result;};
+  const finish=(result:RuntimeResult):RuntimeResult=>{
+    if(jadeConversation&&(result.status!=='WAITING'||result.state.automationId!==root.automationId||
+      !['intent','info','continue','clarify'].includes(result.state.waiting?.nodeId??'')))delete result.state.jadeQuestions;
+    assertRuntimeState(result.state);return result;
+  };
   // Ordinals are the emission order within this turn, including nested subflows.
   // Persistence adds the durable turn offset; node IDs are not sequence numbers.
   const effects:RuntimeResult['effects']=[],trace:RuntimeResult['trace']=[];
@@ -251,6 +257,8 @@ export async function executeAutomation(
           if(stateVersion!==2)throw new Error('AUTOMATION_INPUT_RUNTIME_VERSION_MISMATCH');
           const captured=config.inputConfigVersion===3?parseMediaInputCapture(config.inputType,input.media):parseInputCapture(config.inputType,input.text);
           if(captured.valid){
+            if(jadeConversation&&published===root&&['menu','continue','clarify'].includes(waiting.id))
+              captureJadeQuestion(state,captured.value,waiting.id!=='menu');
             variables[config.variable]=runtimeJson(captured.value);current=next(published.graph,waiting.id)??null;
             trace.push({nodeId:waiting.id,type:waiting.type,label:waiting.label,input:{},output:{valid:true,inputType:config.inputType,port:'next'}});
           }else{
@@ -513,7 +521,8 @@ export async function executeAutomation(
           throw Error('AUTOMATION_AI_KNOWLEDGE_SCOPE');
       }
       const kind=node.type==='http'?'IO_HTTP':node.type==='sql'?'IO_SQL':node.type==='code'?'IO_CODE':'IO_AI';
-      const values=nativeJade&&kind==='IO_AI'?jadeModelInput(node.data,variables):{...node.data,variables};
+      const prior=jadeConversation&&published===root&&(node.id==='intent'||node.id==='info')?state.jadeQuestions?.previous:undefined;
+      const values=nativeJade&&kind==='IO_AI'?jadeModelInput(node.data,variables,prior):{...node.data,variables};
       const payload={...values,nodeType:node.type,runtimeStateVersion:stateVersion};record.output={queued:true,kind};effects.push({nodeId:node.id,ordinal:effects.length,kind,payload});
       state.nodeId=node.id;state.waiting={kind:'IO',nodeId:node.id};return finish({status:'WAITING',state,effects,trace,wait:{kind:'IO',nodeId:node.id}});
     }

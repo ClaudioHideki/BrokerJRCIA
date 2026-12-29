@@ -194,6 +194,7 @@ const EXPECTED_OPERATIONS = [
   'POST /v1/automation-imports/preview',
   'GET /v1/credentials', 'POST /v1/credentials', 'GET /v1/credentials/{id}', 'PUT /v1/credentials/{id}',
   'DELETE /v1/credentials/{id}', 'POST /v1/credentials/{id}/test',
+  'GET /v1/credentials/{id}/openai-models', 'POST /v1/credentials/{id}/openai-model',
   'PUT /v1/credentials/{id}/http-policy',
   'GET /v1/webhooks', 'POST /v1/webhooks', 'DELETE /v1/webhooks/{id}', 'POST /hooks/{token}',
   'GET /v1/automations/status', 'GET /v1/automations', 'POST /v1/automations', 'GET /v1/automations/{id}',

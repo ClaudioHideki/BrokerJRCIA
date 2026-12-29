@@ -44,5 +44,23 @@ it('restricts all four HTTP authentication profiles to the tenant, revision and 
    expect(JSON.stringify([created,page,audit.mock.calls])).not.toContain('synthetic-sample');
   }
   expect(request).toHaveBeenCalledTimes(profiles.length);
+  const tester={models:vi.fn(async()=>['gpt-5.4-mini']),test:vi.fn(async()=>{})};
+  const managed=createCredentialService({transact:lab.transact,vault:createCredentialVault(JSON.stringify({1:randomBytes(32).toString('base64')})),tester});
+  const selected=await managed.create(org,{name:'OpenAI · gpt-6-luna',type:'AI_PROVIDER',metadata:{openaiModel:'gpt-6-luna'},secret:{apiKey:'synthetic-sample',baseUrl:'https://api.openai.com'}});
+  const id=selected.id,revision=1,model='gpt-5.4-mini';
+  const sealed=async()=> (await lab.database.pool.query('select encrypted_secret from automation_credentials where id=$1',[id])).rows[0].encrypted_secret;
+  const original=await sealed();
+  await expect(managed.listOpenAIModels(other.org,id)).rejects.toMatchObject({code:'CREDENTIAL_NOT_FOUND'});
+  expect(await managed.listOpenAIModels(org,id)).toEqual({models:[model],revision});
+  tester.test.mockRejectedValueOnce(Error('synthetic-sample'));
+  await expect(managed.changeOpenAIModel(org,id,{revision,model})).rejects.toThrow('CREDENTIAL_OPENAI_TEST_FAILED');
+  const changed=await managed.changeOpenAIModel(org,id,{revision,model});
+  expect(changed).toMatchObject({revision:2,name:'OpenAI · gpt-5.4-mini',metadata:{openaiModel:model}});
+  expect(changed.lastTestedAt).toBeTruthy();
+  expect(await sealed()).toBe(original);
+  expect(JSON.stringify(changed)).not.toContain('synthetic');
+  await expect(managed.changeOpenAIModel(org,id,{revision,model})).rejects.toMatchObject({code:'CREDENTIAL_CHANGED'});
+  expect(tester.test).toHaveBeenCalledTimes(2);
+  expect(tester.models).toHaveBeenCalledTimes(1);
  }finally{await lab.dispose()}
 },120000);

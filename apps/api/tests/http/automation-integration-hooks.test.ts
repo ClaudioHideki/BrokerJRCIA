@@ -6,6 +6,29 @@ import {createAutomationImporter,type AutomationImporter} from '../../src/module
 import type {CredentialService} from '../../src/modules/automation-integrations/credentials.js';
 import type {createWebhookService} from '../../src/modules/automation-integrations/webhooks.js';
 
+it('only current owners and admins can list project models or replace a managed model',async()=>{
+ const org='11111111-1111-4111-8111-111111111111',user='22222222-2222-4222-8222-222222222222',secret='qa-route-hook-test-32-characters-secret';
+ let role:'OWNER'|'VIEWER'='VIEWER';
+ const auth={jwtSecret:secret,authenticateApiKey:async()=>null,resolveCurrentRole:async()=>role};
+ const listOpenAIModels=vi.fn(async()=>({models:['gpt-5.4-mini'],revision:1})),changeOpenAIModel=vi.fn(async()=>({revision:2}));
+ const app=buildApp({nodeEnv:'test',credentials:{...auth,service:{listOpenAIModels,changeOpenAIModel} as unknown as CredentialService}});
+ const authorization='Bearer '+await issueAccessToken({userId:user,organizationId:org,role:'OWNER'},secret);
+ const url='/v1/credentials/'+user+'/openai-model';
+ const get=()=>app.inject({method:'GET',url:url+'s',headers:{authorization}});
+ const post=(model:string)=>app.inject({method:'POST',url,headers:{authorization},payload:{revision:1,model}});
+ try{
+  expect((await get()).statusCode).toBe(403);
+  expect((await post('gpt-5.4-mini')).statusCode).toBe(403);
+  role='OWNER';
+  expect((await get()).json()).toMatchObject({models:['gpt-5.4-mini'],revision:1});
+  expect((await post('gpt-4.1')).statusCode).toBe(400);
+  const response=await post('gpt-5.4-mini');
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['cache-control']).toBe('no-store');
+  expect(changeOpenAIModel).toHaveBeenCalledExactlyOnceWith(org,user,{revision:1,model:'gpt-5.4-mini'});
+ }finally{await app.close()}
+});
+
 it.each(['/v1/automation-imports','/v1/credentials','/v1/webhooks'])('completes no-store HTTP requests without hanging in onRequest: %s',async url=>{
  const org='11111111-1111-4111-8111-111111111111',user='22222222-2222-4222-8222-222222222222',secret='qa-route-hook-test-32-characters-secret';
  const auth={jwtSecret:secret,authenticateApiKey:async()=>null,resolveCurrentRole:async()=> 'OWNER' as const};
