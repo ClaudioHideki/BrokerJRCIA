@@ -1396,6 +1396,12 @@ export function createChatwootWorker(options: ChatwootOptions) {
         await options.assertIdentity?.(org,c.channel_id);
         await validateBrokerInbox();
         await verifyReviewedContact(client,accountId,inboxId,remote,{...prior,phone:contact.external_id});
+        // Recheck the observed event under the channel lock after reading the current JRC state.
+        const observed=await tx(org,async t=>(await t.query<{last_observation_id:string|null}>(`
+          SELECT last_observation_id FROM chatwoot_attendance_controls
+          WHERE organization_id=$1 AND channel_id=$2 AND integration_id=$3 AND remote_conversation_id=$4
+            AND account_id=$5 AND inbox_id=$6 AND destination_revision=$7`,
+          [org,c.channel_id,c.id,remote,accountId,inboxId,attendanceScope.destinationRevision])).rows[0]);
         const canonical=await client.attendanceConversation(accountId,remote);
         if(!canResumeVerifiedRoute(process.env.BRANEF_PERMANENT_REENTRY_SCOPE,attendanceScope,canonical,remote,person))
           throw new IntegrationError('CHATWOOT_CONTROL_INVALID',409);
@@ -1411,7 +1417,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
           const checked=await previousRoute(t,attendanceScope,message.conversation_id);
           if(!valid.rowCount || checked?.remote_conversation_id!==prior.remote_conversation_id ||
             checked.contact_id!==prior.contact_id || checked.source_id!==prior.source_id ||
-            !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id))
+            !await rotate(t,attendanceScope,message.conversation_id,remote,person,prior.source_id,false,observed?.last_observation_id??undefined))
             throw new IntegrationError('CHATWOOT_CONTEXT_CHANGED',409);
           await initializeChatwootAttendanceMap(t,attendanceScope,{conversationId:message.conversation_id,
             remoteConversationId:remote,canonical,rotated:true});
