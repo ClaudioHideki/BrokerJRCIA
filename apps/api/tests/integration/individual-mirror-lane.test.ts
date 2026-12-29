@@ -330,7 +330,15 @@ it('checks the expensive job proofs once under the connection lock on a pinned w
  const locks=statements.filter(q=>q.includes('FOR NO KEY UPDATE OF c SKIP LOCKED'));
  expect(locks).toHaveLength(1);
  expect(locks[0]).not.toContain('reviewedStatusLeader');
- expect(statements.filter(q=>q.includes('reviewedStatusLeader')&&q.includes('FOR UPDATE OF j'))).toHaveLength(1);
+ const claims=statements.filter(q=>q.includes('reviewedStatusLeader')&&q.includes('FOR UPDATE OF j'));
+ expect(claims).toHaveLength(1);
+ // The human exception must not rescan all inbox mappings for every pending contact.
+ const guardedStatus=/CASE WHEN EXISTS\(\s*SELECT 1 FROM messaging_messages candidate[\s\S]*?candidate\.id=j\.message_id[\s\S]*?candidate\.source='OPERATOR'[\s\S]*?THEN EXISTS\(\s*SELECT 1 FROM messaging_messages status_message/;
+ expect(claims[0]).toMatch(guardedStatus);
+ expect(claims[0]).toContain("human_observation.id=CASE WHEN pg_input_is_valid(j.payload->>'attendanceObservationId','uuid')");
+ expect(claims[0]).toContain("human_map.remote_conversation_id=CASE WHEN pg_input_is_valid(j.payload->>'conversationId','bigint')");
+ expect(claims[0]).toContain("human_map.remote_conversation_id::text=j.payload->>'conversationId'");
+ expect(claims[0]).toContain("human_observation.id::text=j.payload->>'attendanceObservationId'");
  statements.length=0;
  const lane=worker.individualMirrorLane(t.targets);
  expect(await lane()).toBe(0);
@@ -338,6 +346,7 @@ it('checks the expensive job proofs once under the connection lock on a pinned w
  const second=await t.queue(1);
  expect(await lane()).toBe(1);
  expect(t.bodies.map(b=>b.broker_message_id)).toEqual([live,second]);
+ expect(statements.some(q=>q.includes('FOR UPDATE OF j')&&guardedStatus.test(q))).toBe(true);
  expect(statements.filter(q=>q.includes('FOR NO KEY UPDATE OF c SKIP LOCKED')&&q.includes('reviewedStatusLeader'))).toEqual([]);
 },60000);
 

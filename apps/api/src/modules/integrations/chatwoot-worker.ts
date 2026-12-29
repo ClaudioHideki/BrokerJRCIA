@@ -227,6 +227,9 @@ export function createChatwootWorker(options: ChatwootOptions) {
       AND a.integration_id=blocked.integration_id AND a.message_id=blocked.message_id)
     AND NOT EXISTS(SELECT 1 FROM chatwoot_messages m WHERE m.organization_id=blocked.organization_id
       AND m.integration_id=blocked.integration_id AND m.message_id=blocked.message_id)`;
+  // Compare typed keys first so PostgreSQL can probe the observation and conversation
+  // indexes. Keep the canonical text checks: a legacy or malformed value must neither
+  // acquire a new meaning nor abort reservations for the remaining jobs.
   const independentHumanReply = `j.kind='CHATWOOT_REPLY' AND j.payload->>'attendanceKind'='HUMAN_PUBLIC' AND EXISTS(
     SELECT 1 FROM chatwoot_conversations human_map
     JOIN messaging_conversations human_conversation ON human_conversation.organization_id=human_map.organization_id
@@ -240,12 +243,16 @@ export function createChatwootWorker(options: ChatwootOptions) {
       AND human_observation.conversation_id=human_conversation.id AND human_observation.remote_conversation_id=human_map.remote_conversation_id
       AND human_observation.account_id=human_account.account_id AND human_observation.inbox_id=c.inbox_id
       AND human_observation.destination_revision=human_destination.revision AND human_observation.credential_revision=human_account.credential_version
+      AND human_observation.id=CASE WHEN pg_input_is_valid(j.payload->>'attendanceObservationId','uuid')
+        THEN (j.payload->>'attendanceObservationId')::uuid END
       AND human_observation.id::text=j.payload->>'attendanceObservationId' AND human_observation.disposition='APPLIED'
       AND human_observation.event->>'kind'='HUMAN_PUBLIC' AND human_observation.event->>'mayForwardReply'='true'
       AND human_observation.event->>'outboundIntentId'=j.payload->>'outboundIntentId'
       AND human_observation.event->>'remoteMessageId'=j.payload->>'messageId'
       AND human_observation.event->>'remoteConversationId'=j.payload->>'conversationId'
     WHERE human_map.organization_id=j.organization_id AND human_map.integration_id=j.integration_id
+      AND human_map.remote_conversation_id=CASE WHEN pg_input_is_valid(j.payload->>'conversationId','bigint')
+        THEN (j.payload->>'conversationId')::bigint END
       AND human_map.remote_conversation_id::text=j.payload->>'conversationId'
       AND human_destination.revision::text=j.payload->>'destinationRevision'
       AND j.payload->>'outboundIntentId' IS NOT NULL
@@ -285,8 +292,14 @@ export function createChatwootWorker(options: ChatwootOptions) {
   // Returning a provider receipt to the exact central message is an idempotent
   // PATCH, not another message POST. Require the successful durable human reply
   // and its current map so an uncertain inbound copy cannot hide delivery state.
+  // CASE keeps the expensive receipt joins out of the inbound-contact path even
+  // when the optimizer reorders predicates. Authorization still uses the full proof.
   const provenHumanStatus = `j.kind='MIRROR_MESSAGE' AND
-    (j.payload->>'operation' IS NULL OR j.payload->>'operation'='UPDATE_STATUS') AND EXISTS(
+    (j.payload->>'operation' IS NULL OR j.payload->>'operation'='UPDATE_STATUS') AND CASE WHEN EXISTS(
+      SELECT 1 FROM messaging_messages candidate WHERE candidate.organization_id=j.organization_id
+        AND candidate.id=j.message_id AND candidate.channel_id=c.channel_id
+        AND candidate.direction='OUTGOING' AND candidate.source='OPERATOR' AND NOT candidate.is_historical
+    ) THEN EXISTS(
       SELECT 1 FROM messaging_messages status_message
       JOIN chatwoot_messages status_map ON status_map.organization_id=status_message.organization_id
         AND status_map.message_id=status_message.id AND status_map.integration_id=j.integration_id
@@ -311,7 +324,7 @@ export function createChatwootWorker(options: ChatwootOptions) {
       WHERE status_message.organization_id=j.organization_id AND status_message.id=j.message_id
         AND status_message.channel_id=c.channel_id AND status_message.direction='OUTGOING' AND status_message.source='OPERATOR'
         AND status_message.is_historical=false AND (status_message.state='FAILED'
-          OR status_message.state IN ('SENT','DELIVERED','READ') AND status_message.upstream_message_id IS NOT NULL))`;
+          OR status_message.state IN ('SENT','DELIVERED','READ') AND status_message.upstream_message_id IS NOT NULL)) ELSE false END`;
   // This permits canonical reads for a newly admitted human intent. No
   // physical enqueue is possible without proving the contact under lock.
   const waitingHumanCycle = `j.kind='CHATWOOT_REPLY' AND j.payload->>'newCycleAdmission'='1'

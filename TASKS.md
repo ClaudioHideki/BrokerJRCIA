@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Reserva da fila de atendimento
+
+- [x] Reproduzir a espera com espelhos bloqueados e validar a seleção por chave das respostas humanas em PostgreSQL 16.
+- [x] Conferir a regressão de dois processos, isolamento de empresas, recibos, mapeamentos e estado de entrega. Ver [escopo da correção](docs/validation/flow-reserva-pg16.md).
+- [ ] Comparar o comportamento em carga real e a latência individual de cada etapa depois da validação de compatibilidade e da implantação seletiva.
+
 ## 28/12 · Segunda etapa do catálogo do Flow
 
 - [x] Cobrir os 35 blocos de chatbot, 47 conectores e 60 ações de voz com [matrizes por operação](docs/validation/flow-142-etapa2.md).
