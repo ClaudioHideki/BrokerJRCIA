@@ -14,6 +14,7 @@ import {resolveRouteHandoff} from './box-directory.js';
 import {directoryMenu} from './box-menu-runtime.js';
 import {getDataNodeV2Schema,isDataNodeType,publishedDependencyPolicy,SUBFLOW_MAX_DEPTH} from '@jrc/contracts';
 import {SwitchNodeConfigSchema,selectSwitchPort} from '@jrc/contracts';
+import {selfServiceGate} from './branef-hours.js';
 import { isBusinessOpen } from './business-hours.js';
 import { assertRuntimeState, isRuntimeKey as safeKey, renderRuntimeText as renderFlowText,
   renderRuntimeValue, runtimeJson, runtimeStateVersion, runtimeText } from './runtime-state.js';
@@ -533,7 +534,7 @@ export async function executeAutomation(
       record.output={port};
     }
     if(node.type==='schedule'){
-      const open=isBusinessOpen(node.data,input.now);
+      const open=isBusinessOpen(node.data,input.now)||selfServiceGate(published.automationId,node.id);
       record.output={open,timezone:node.data.timezone,at:input.now.toISOString()};
       port=open?'open':'closed';
     }

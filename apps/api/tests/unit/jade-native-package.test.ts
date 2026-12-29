@@ -19,10 +19,10 @@ function setup(now=new Date('2026-12-29T14:00:00Z')){
    published.set(flow.id,{automationId:flow.id,version:1,runtimeStateVersion:2,graph:flow.graph});
  }
  let state:RuntimeState|undefined;
- async function turn(text:string,output?:unknown){
+ async function turn(text:string,output?:unknown,outcome='success'){
    const result=await executeAutomation(published.get(prepared.rootId)!,{now,eventType:output===undefined?'MESSAGE':'RESUME',text,
     ...(state?.waiting?.waitId?{inputWait:{waitId:state.waiting.waitId,admittedAt:now.getTime()}}:{}),
-    ...(output===undefined?{}:{payload:{outcome:'success',output}})},async id=>published.get(id)!,state);
+    ...(output===undefined?{}:{payload:{outcome,output}})},async id=>published.get(id)!,state);
    state=result.state;
    return result;
  }
@@ -45,7 +45,7 @@ describe('Jade nativa no Flow',()=>{
   expect(handoff.status).toBe('HANDOFF');
   expect(handoff.effects.filter(e=>e.kind==='HANDOFF')).toHaveLength(1);
  });
- it('collects the issue after a numeric menu choice and respects a human request',async()=>{
+ it('keeps legacy shortcuts as input only and preserves the original issue',async()=>{
    const {turn}=setup();
    expect((await turn('1')).state.waiting?.nodeId).toBe('support_detail');
    const issue=await turn('sem sinal');
@@ -54,6 +54,75 @@ describe('Jade nativa no Flow',()=>{
    const other=setup();
    await other.turn('1');
    expect((await other.turn('SAIR')).status).toBe('COMPLETED');
+ });
+ it('uses conversational prompts, including recovery and classifier instructions',()=>{
+   const nodes=createJadePackage().flows.flatMap(flow=>flow.graph.nodes);
+   for(const node of nodes){
+     for(const text of [node.label,node.data.text,node.data.errorMessage,node.data.content]){
+       if(typeof text==='string')expect(text).not.toMatch(/\bmenu\b|\b(?:1|2|3)\s*(?:para|[.)-])|(?:digit\w+|opção)\s*\d/i);
+     }
+   }
+   expect(nodes.find(n=>n.id==='menu')?.data.text).toContain('Jade');
+   expect(nodes.find(n=>n.id==='intent')?.data.categories).toContain('SUPORTE_SEM_RELATO');
+ });
+ it('lets someone greet Jade, explain an issue in their own words and ask for a human',async()=>{
+   const {turn}=setup();
+   await turn('Boa tarde');
+   const greeting=await turn('','SAUDACAO');
+   expect(greeting.state.waiting?.nodeId).toBe('menu');
+   expect(greeting.effects[0]?.payload.text).toContain('Jade');
+   const first=await turn('Preciso de ajuda técnica');
+   expect(first.state.variables.pedido).toBe('Preciso de ajuda técnica');
+   expect((await turn('','SUPORTE_SEM_RELATO')).state.waiting?.nodeId).toBe('support_detail');
+   const human=await turn('Quero falar com um atendente, por favor');
+   expect(human.effects.map(e=>e.nodeId)).toEqual(['team_support']);
+ });
+ it.each(['error','timeout','unknown'])('keeps a direct path to the finance team after AI %s',async outcome=>{
+   const {turn}=setup();
+   await turn('Tenho uma dúvida');
+   const fallback=await turn('',null,outcome);
+   expect(fallback.state.waiting?.nodeId).toBe('clarify');
+   expect((await turn('Financeiro')).effects.map(e=>e.nodeId)).toEqual(['team_billing']);
+ });
+ it.each([
+   ['PESSOA_SUPORTE','team_support'],['PESSOA_FINANCEIRO','team_billing'],['PESSOA_COMERCIAL','team_sales'],
+ ] as const)('honours %s before starting an identity check or an ERP request',async(intent,team)=>{
+   const {turn}=setup();
+   await turn('Quero falar com a equipe');
+   const result=await turn('',intent);
+   expect(result.status).toBe('HANDOFF');
+   expect(result.effects.map(e=>e.nodeId)).toEqual([team]);
+ });
+ it('uses the same human fallback if the knowledge reply fails',async()=>{
+   const {turn}=setup();
+   await turn('Quero saber mais sobre a empresa');
+   expect((await turn('','INFORMACAO')).state.waiting?.nodeId).toBe('info');
+   expect((await turn('',null,'error')).state.waiting?.nodeId).toBe('clarify');
+   expect((await turn(' comercial ')).effects.map(e=>e.nodeId)).toEqual(['team_sales']);
+ });
+ it('collects sales context and does not request a document for a commercial enquiry',async()=>{
+   const {turn}=setup();
+   await turn('Gostaria de saber mais sobre os serviços');
+   expect((await turn('','COMERCIAL_SEM_DETALHE')).state.waiting?.nodeId).toBe('sales_detail');
+   const sales=await turn('Quero uma proposta para minha empresa');
+   expect(sales.state.variables.pedido).toBe('Quero uma proposta para minha empresa');
+   expect(sales.effects.map(e=>e.nodeId)).toEqual(['team_sales']);
+ });
+ it('ends an informational exchange when the customer declines more help',async()=>{
+   const {turn}=setup();
+   await turn('Qual o horário?');
+   await turn('','INFORMACAO');
+   expect((await turn('','Confira o horário de atendimento.')).state.waiting?.nodeId).toBe('continue');
+   expect((await turn('Não')).status).toBe('COMPLETED');
+ });
+ it('requires a separate financial confirmation even after understanding the request',async()=>{
+   const {turn}=setup();
+   await turn('Quero receber a segunda via');
+   await turn('','SEGUNDA_VIA');
+   await turn('','link seguro');
+   expect((await turn('','VERIFIED')).state.waiting?.nodeId).toBe('billing_lookup');
+   expect((await turn('','CLEAR')).state.waiting?.nodeId).toBe('billing_confirm');
+   expect((await turn('sim')).state.waiting?.nodeId).toBe('billing_write');
  });
  it('keeps self-service open on Friday night and announces human hours only on transfer',async()=>{
    const {turn}=setup(new Date('2026-12-18T23:00:00Z'));

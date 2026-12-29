@@ -9,6 +9,14 @@ const consoleHeaders = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
 };
+// Document permissions survive SPA navigation. Only a direct Playground load
+// may ask for microphone access, and recorded media stays on this origin.
+const playgroundEntry = /^\/automations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\/(?:edit|editor)\?area=teste$/u;
+const playgroundHeaders = {
+  ...consoleHeaders,
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+  'Content-Security-Policy': consoleHeaders['Content-Security-Policy'] + "; media-src 'self' blob:",
+};
 function resolveEmbedPolicy(upstream, id) {
   return new Promise((resolvePolicy, reject) => {
     // Fixed upstream/path only, no caller headers, no redirect, bounded body and total time.
@@ -111,9 +119,11 @@ export function createWebServer({ root = resolve('public'), apiOrigin = 'http://
       try { data = await readFile(resolve(root, 'index.html')); extension = '.html'; }
       catch { res.writeHead(503); res.end(); return; }
     }
+    const playground = extension === '.html' && playgroundEntry.test(req.url ?? '') &&
+      (req.headers['sec-fetch-dest'] ?? 'document') === 'document';
     res.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream',
       'Cache-Control': extension === '.html' ? 'no-store' : 'public, max-age=3600',
-      ...consoleHeaders });
+      ...(playground ? playgroundHeaders : consoleHeaders) });
     res.end(req.method === 'HEAD' ? undefined : data);
   });
 }

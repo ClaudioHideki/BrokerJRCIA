@@ -420,3 +420,6 @@ TrialPanel usa grouped-preview com revisão e escopo de empresa. O motor suporta
 - [ ] Revisar, publicar e verificar login, revalidação e gravações conforme [procedimento](docs/meta-review/PUBLICACAO.md).
 
 - [x] Restaurar a operação multicanal para todas as empresas com filtro explícito da Meta. Ver docs/operations/meta-multiempresa.md e Channels.test.tsx.
+
+- [x] Adicionar conversa e voz ao laboratório isolado da Jade. Ver [decisão 0022](docs/adr/0022-jade-laboratorio.md).
+- [ ] Validar voz com uma chave da empresa e verificar os contratos dos fornecedores em leitura antes de ativar a operação.

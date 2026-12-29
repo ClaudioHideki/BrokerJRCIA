@@ -25,6 +25,34 @@ it('serves SPA routes, blocks traversal and proxies only API without forged forw
   expect(await (await fetch(origin+'/ready')).json()).toEqual({ok:true});
 });
 
+it('permits microphone and blob playback only on the direct, top-level Flow test document', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jrc-playground-')); cleanups.push(() => rm(root, { recursive: true }));
+  await writeFile(join(root, 'index.html'), '<title>Flow</title>');
+  const origin = await listen(createWebServer({ root }));
+  const prefix = '/automations/00000000-0000-4000-8000-000000000001/';
+  const baseline = await fetch(origin + '/automations');
+  const defaultCsp = baseline.headers.get('content-security-policy');
+  expect(defaultCsp).not.toContain('blob:');
+  for (const path of ['edit', 'editor']) {
+    const response = await fetch(origin + prefix + path + '?area=teste');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('permissions-policy')).toBe('camera=(), microphone=(self), geolocation=()');
+    expect(response.headers.get('content-security-policy')).toBe(defaultCsp + "; media-src 'self' blob:");
+    expect(response.headers.get('x-frame-options')).toBe('DENY');
+  }
+  for (const path of [prefix+'edit',prefix+'editor?area=editor',prefix+'edit?area=teste&area=outra',
+    prefix+'edit?setup=example&area=teste',prefix+'edit/?area=teste',prefix+'versions?area=teste',
+    '/automations/new/edit?area=teste','/dashboard?area=teste','/index.html?area=teste']) {
+    const response = await fetch(origin+path);
+    expect(response.headers.get('permissions-policy')).toBe('camera=(), microphone=(), geolocation=()');
+    expect(response.headers.get('content-security-policy')).toBe(defaultCsp);
+  }
+  const frame = await fetch(origin+prefix+'edit?area=teste', { headers: { 'sec-fetch-dest': 'iframe' } });
+  expect(frame.headers.get('permissions-policy')).toBe('camera=(), microphone=(), geolocation=()');
+  expect(frame.headers.get('content-security-policy')).toBe(defaultCsp);
+});
+
 it('serves only the restricted entry with an uncached per-app policy from the fixed API', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jrc-embed-')); cleanups.push(() => rm(root, { recursive: true }));
   await writeFile(join(root, 'index.html'), '<title>Console</title>');
@@ -42,6 +70,8 @@ it('serves only the restricted entry with an uncached per-app policy from the fi
     const response = await fetch(`${origin}/embed/chatwoot/${id}`, { headers: { cookie: 'must-not-relay=fixture', authorization: 'Bearer fixture' } });
     expect(response.status).toBe(200); expect(await response.text()).toBe('<title>Embed</title>');
     expect(response.headers.get('content-security-policy')).toContain(`frame-ancestors https://${parent}.example.com`);
+    expect(response.headers.get('content-security-policy')).not.toContain('blob:');
+    expect(response.headers.get('permissions-policy')).toBe('camera=(), microphone=(), geolocation=()');
     expect(response.headers.has('x-frame-options')).toBe(false); expect(response.headers.get('cache-control')).toBe('no-store');
   }
   expect(seen.map(r => r.url)).toEqual([`/v1/embed/apps/${a}/policy`, `/v1/embed/apps/${b}/policy`]);

@@ -17,7 +17,7 @@ import { renderAuditMarkdown } from '../scripts/security/render-markdown.mjs';
 const ROOT = resolve(import.meta.dirname, '..');
 const EPOCH = CURRENT_AUDIT_PROFILE.sourceDateEpoch;
 const FINGERPRINT_SECRET = 'reproducible-audit-fingerprint-test-key';
-const AUDIT_GENERATION_TIMEOUT_MS = 240_000;
+const AUDIT_GENERATION_TIMEOUT_MS = 360_000;
 const temporaryDirectories = [];
 
 async function removeOwnedDirectories(directories) {
@@ -100,9 +100,8 @@ describe('artefatos reproduzíveis da auditoria de segurança', () => {
 
     // The same real repository/history, scans and PDF pipeline run twice.
     // Sharing their immutable results removes two duplicate full scans from
-    // the layout/canary checks. On hosted runners, two generations exceeded
-    // 300s in runs 52548114536 and 52549529448. Use the same bounded time
-    // per generation as the standalone raster verification test.
+    // the layout/canary checks. Generation with raster verification took
+    // 109 seconds on the hosted runner. Allow a finite budget for each pass.
     beforeAll(async () => {
       const first = await outputDirectory(sharedDirectories);
       const second = await outputDirectory(sharedDirectories);

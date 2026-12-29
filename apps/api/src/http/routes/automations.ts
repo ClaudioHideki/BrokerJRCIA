@@ -8,6 +8,7 @@ import { MediaError, SUPPORTED_UPLOAD_MIME_TYPES } from '@jrc/providers';
 import {tenantOperationalProblem} from '../../modules/tenancy/operational-limits.js';
 import { z } from 'zod';
 import {GroupedInputSchema} from '../../modules/automations/grouped-flow.js';
+import {JadeLabInput,type createJadeLab} from '../../modules/automations/jade-lab.js';
 import { SimulationInputSchema } from '../../modules/automations/simulation.js';
 import type { Role } from '../plugins/authorization.js';
 import { authenticateRequest, type AuthenticationOptions } from '../plugins/authentication.js';
@@ -20,6 +21,7 @@ import {withoutKnowledge} from '../../modules/automations/knowledge-view.js';
 
 export interface AutomationRouteOptions extends AuthenticationOptions {
   authors?:FlowAuthors;
+  jadeLab?:ReturnType<typeof createJadeLab>;
   service:AutomationService;executions:ReturnType<typeof createExecutionService>;migration?:LegacyFlowMigrationService;
   resolveCurrentRole(userId:string,organizationId:string):Promise<Role|null>;
 }
@@ -145,6 +147,11 @@ export async function registerAutomationRoutes(app:FastifyInstance,options:Autom
   api.put('/v1/automations/:id',{preHandler:editing,schema:{params,querystring:empty,body:draft.extend({revision:z.number().int().positive()})}},request=>authoring(request).save(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/validate',{preHandler:read,schema:{params,querystring:empty,body:empty}},request=>options.service.validate(org(request),request.params.id));
   api.post('/v1/automations/:id/grouped-preview',{preHandler:read,bodyLimit:65536,schema:{params,querystring:empty,body:GroupedInputSchema}},request=>options.service.previewGrouped(org(request),request.params.id,request.body));
+  api.post('/v1/automations/:id/jade-lab',{preHandler:write,bodyLimit:3*1024*1024,
+    schema:{params,querystring:empty,body:JadeLabInput}},async request=>{
+    if(!options.jadeLab)throw new AutomationError('JADE_LAB_UNAVAILABLE',503);
+    return options.jadeLab({org:org(request),actor:request.authentication!.actorId!,id:request.params.id},request.body);
+  });
   api.post('/v1/automations/:id/simulate',{preHandler:editing,schema:{params,querystring:empty,body:SimulationInputSchema}},request=>authoring(request).simulate(org(request),request.params.id,request.body));
   api.post('/v1/automations/:id/publish',{preHandler:publishing,schema:{params,headers:IdempotencyHeadersSchema,querystring:empty,body:z.strictObject({revision:z.number().int().positive()})}},request=>authoring(request).publish(org(request),request.params.id,request.body.revision));
   api.post('/v1/automations/:id/archive',{preHandler:write,schema:{params,querystring:empty,body:z.strictObject({archived:z.boolean()})}},request=>options.service.setArchived(org(request),request.params.id,request.body.archived,request.authentication!.actorId!));

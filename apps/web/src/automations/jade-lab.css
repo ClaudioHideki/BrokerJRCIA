@@ -1,0 +1,102 @@
+.jade-playground {
+  width: min(100%, 52rem);
+  margin: 1rem auto;
+  display: grid;
+  gap: .8rem;
+  grid-template-columns: minmax(0, 1fr);
+  color: #183455;
+}
+
+.jade-lab, .jade-simulation {
+  background: #fff;
+  border: 1px solid #dbe5f2;
+  border-radius: 14px;
+  padding: clamp(.7rem, 2vw, 1.3rem);
+  overflow-wrap: anywhere;
+}
+
+.jade-lab .jade-row, .jade-lab .jade-compose, .jade-lab .jade-capture {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+}
+
+.jade-lab .jade-row {
+  justify-content: space-between;
+  margin-block: .25rem .65rem;
+}
+
+.jade-lab .jade-row h2, .jade-lab p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.jade-lab > p, .jade-lab .jade-help, .jade-lab .jade-capture, .jade-lab .jade-row label, .jade-lab .jade-row span {
+  color: #45607c;
+  font-size: .88rem;
+}
+
+.jade-lab > p + .jade-row, .jade-lab .jade-help, .jade-lab .jade-capture, .jade-lab .jade-compose {
+  margin-top: .8rem;
+}
+
+.jade-playground summary { cursor: pointer; font-weight: 600; }
+.jade-playground summary + * { margin-top: .7rem; }
+.jade-lab .jade-row label, .jade-lab select { min-width: 0; max-width: 100%; }
+.jade-lab .jade-row label { display: grid; gap: .2rem; }
+.jade-lab .jade-compose > :first-child { flex: 1 1 14rem; min-width: 0; }
+.jade-lab .jade-compose input, .jade-lab .jade-row select {
+  border: 1px solid #adbed2;
+  border-radius: 8px;
+  padding: .6rem;
+  background: white;
+  color: inherit;
+}
+
+.jade-lab .jade-log {
+  min-height: 9rem;
+  max-height: min(47vh, 30rem);
+  overflow-y: auto;
+  padding: .8rem;
+  border-radius: 12px;
+  border: 1px solid #e0e8f1;
+  background: #f4f8fc;
+  overscroll-behavior: contain;
+}
+
+.jade-log > p { text-align: center; color: #4a627e; padding: 1.3rem .5rem; }
+.jade-log .jade-question, .jade-log .jade-answer {
+  width: fit-content;
+  max-width: 85%;
+  background: white;
+  border: 1px solid #d8e3ef;
+  border-radius: 12px 12px 12px 3px;
+  padding: .6rem .85rem;
+  margin-block: .6rem;
+  white-space: pre-wrap;
+}
+
+.jade-log .jade-question {
+  margin-left: auto;
+  background: #e1edfe;
+  border-color: #c7ddfa;
+  border-radius: 12px 12px 3px;
+}
+
+.jade-log audio { display: block; max-width: 100%; margin-top: .6rem; }
+.jade-log strong { font-size: .82rem; color: #104e98; }
+.jade-lab .jade-file {
+  position: relative;
+  cursor: pointer;
+  font-weight: 600;
+  color: #104e98;
+  padding: .55rem;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.jade-lab .jade-file input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: inherit; }
+.jade-lab .jade-file:focus-within { outline: 2px solid #1665bb; outline-offset: 1px; }
+.jade-lab .jade-file:has(input:disabled) { cursor: not-allowed; opacity: .58; }
+.jade-lab [role="alert"] { color: #a1212e; margin-top: .6rem; }

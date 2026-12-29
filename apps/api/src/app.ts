@@ -24,6 +24,7 @@ import { createSupportService, withSupportPlatformTransaction } from './modules/
 import { createLifecycleService, withLifecyclePlatformTransaction } from './modules/lifecycle/service.js';
 import { registerFlowRoutes, type FlowRouteOptions } from './http/routes/flows.js';
 import { createFlowService } from './modules/flows/service.js';
+import {createJadeLab} from './modules/automations/jade-lab.js';
 import { registerAutomationRoutes, type AutomationRouteOptions } from './http/routes/automations.js';
 import { registerAttendanceResumeRoutes,type AttendanceResumeRouteOptions } from './http/routes/attendance-resume.js';
 import { registerAttendanceLocalRoutes, type AttendanceLocalRouteOptions } from './http/routes/attendance-local.js';
@@ -763,6 +764,8 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
     if(config.automationRuntimeV2Enabled&&!vaultKeys)throw new Error('CREDENTIAL_VAULT_KEYS_REQUIRED');
     if(vaultKeys){const credentialService=createCredentialService({transact:automationOptions.transact,vault:createCredentialVault(vaultKeys),tester:createCredentialTester(),testBudget:{store:rateLimitStore,secret:config.identityRateLimitHmacSecret}}),membership=createMessagingMembershipResolver(pools.authPool),authentication={jwtSecret:config.jwtSecret,authenticateApiKey:apiKeys.authenticateApiKey,resolveCurrentRole:membership};
       credentials={...authentication,service:credentialService};
+      if(config.automationRuntimeV2Enabled)automations.jadeLab=createJadeLab({transact:automationOptions.transact,
+        resolve:credentialService.resolve,contextSecret:config.identityRateLimitHmacSecret});
       const jade=createJadeBridge(process.env,{readGrants:redisCoreGrants(redisClient),transact:automationOptions.transact,resolveCredential:credentialService.resolve});
       if(jade){
         app.register(scope=>registerJadeIdentityRoutes(scope,{service:jade.service}));
