@@ -1,5 +1,6 @@
 import {Link} from 'react-router';
 import {BlockDraftEditor} from '../automations/BlockDraftEditor.js';
+import {ChatbotDraftTools} from '../automations/ChatbotDraftTools.js';
 import {ConnectorPanel} from '../automations/ConnectorPanel.js';
 import {ReviewRuleEditor} from '../automations/ReviewRuleEditor.js';
 import {VoiceDraftEditor} from '../automations/VoiceDraftEditor.js';
@@ -355,6 +356,8 @@ export function FlowCanvas({studio,preferredChannel,graph:stored,onChange:store,
    {library&&node&&<StudioOptions key={'more-'+node.id} node={node} graph={graph} names={names()} editable={editable} onChange={data=>patch({data})}/>}
    {node?<fieldset disabled={!editable}>
    {config==='draft'&&<BlockDraftEditor key={node.id} node={node} nodes={graph.nodes} editable={editable} names={names()} onChange={editDraft}/>}
+   {config==='draft'&&<ChatbotDraftTools key={'chatbot-'+node.id} node={node} graph={graph} catalog={catalog}
+    editable={editable} save={next=>{setConnecting(null);emitGraph(next)}}/>}
    {config==='draft'&&<ConnectorPanel key={'connector-'+node.id} node={node} graph={graph} catalog={catalog}
     editable={editable} save={next=>{setConnecting(null);emitGraph(next)}}/>}
    {config==='voice'&&<VoiceDraftEditor key={node.id} node={node} nodes={graph.nodes} edges={graph.edges} editable={editable} names={names()} onChange={editDraft}/>}

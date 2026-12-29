@@ -1,5 +1,5 @@
 import {DataFieldPathSchema,DataJsonSchema,DataVariableKeySchema} from '@jrc/contracts';
-import {blankBlockDraft,getDraftDefinition,readBlockDraft,type DraftConfig} from './block-draft.js';
+import {blankBlockDraft,getDraftDefinition,readBlockDraft,type DraftConfig,type DraftOptions} from './block-draft.js';
 
 type Mode='read'|'write'|'local'|'deferred';
 export type ConnectorPlan={
@@ -110,12 +110,14 @@ function safeText(text:string){
 const numeric=new Set(['quantity','item','page','size','depth','timeout']);
 function isNumberField(id:string,key:string){return numeric.has(key)&&!(id==='JRC-023'&&key==='page')}
 
-function collectOptions(config:DraftConfig,errors:string[]){
+function collectOptions(config:DraftConfig,errors:string[],singleUrlPreview:boolean){
  const {groups}=config;
  const kind=config.id==='JRC-003'?'intents':config.id==='JRC-005'?'cards':config.id==='JRC-008'?'buttons':null;
  if(!kind)return;
  const rows=groups[kind]??[];
- if(rows.length<2)errors.push('Adicione pelo menos duas opções.');
+ if(kind==='buttons'&&singleUrlPreview){
+  if(rows.length!==1)errors.push('Configure um botão de URL.');
+ }else if(rows.length<2)errors.push('Adicione pelo menos duas opções.');
  const seen=new Set<string>(),buttonValues=new Set<string>();
  const options=rows.map(({values},i)=>{
   const name=(kind==='cards'?values.title:values.name)?.trim()??'';
@@ -130,18 +132,38 @@ function collectOptions(config:DraftConfig,errors:string[]){
  if(buttonValues.size&&buttonValues.size!==rows.length)errors.push('Defina um valor único para cada botão ou deixe todos em branco.');
  return kind==='intents'?options:undefined;
 }
+// Only these draft options have an adapter representation. Never silently
+// omit presentation fields that need a menu, a message or a separate route.
+const vtexOptions:Record<string,string[]>={
+ 'JRC-036':['product'],'JRC-037':['product'],'JRC-040':['product'],
+ 'JRC-041':['details'],'JRC-042':['checkout','total'],'JRC-043':['details'],
+};
 export function planConnector(data:Record<string,unknown>):ConnectorPlan|null {
+ return buildPlan(data,false);
+}
+
+// Single-URL cards have no text-menu equivalent. Only the local preview may
+// accept one option. Never return a request body from this validation path.
+export function validateLocalTrial(data:Record<string,unknown>,singleUrl:boolean){
+ const plan=buildPlan(data,singleUrl);
+ return plan?{errors:plan.errors,target:plan.target}:null;
+}
+
+function buildPlan(data:Record<string,unknown>,singleUrlPreview:boolean):ConnectorPlan|null {
  // Check shape before reading values or constructing dynamic keys.
- if(!data||!DataJsonSchema.safeParse(data).success||Object.keys(data).length!==3)return null;
+ if(!data||!DataJsonSchema.safeParse(data).success||Object.keys(data).some(k=>
+  !['sourceType','trial','blockDraftV1','draftOptionsV1'].includes(k)))return null;
  const config=readBlockDraft(data);
  if(!config||typeof data.trial!=='object'||!data.trial||Object.keys(data.trial).length!==1)return null;
  const {id,values,groups}=config;
+ const settings=(data.draftOptionsV1 as DraftOptions|undefined)?.values;
+ if(settings&&(!Object.keys(settings).length||Object.keys(settings).some(k=>!vtexOptions[id]?.includes(k))))return null;
  const spec=getDraftDefinition(id);
  if(!spec||!Object.hasOwn(actions,id))return null;
  const {operation,mode,required,oneOf}=id==='JRC-017'&&values.operation==='Indexar'?indexFile:actions[id]!;
  const family=operation.split('.')[0]!;
  const errors:string[]=[];
- const inputs:Record<string,string|number>={};
+ const inputs:Record<string,string|number|boolean>={};
  const target=values.variable??'';
  const mappings:ConnectorPlan['mappings']=[];
  const fields=new Set(spec.fields.map(f=>f.key.toLowerCase()));
@@ -159,6 +181,17 @@ export function planConnector(data:Record<string,unknown>):ConnectorPlan|null {
    else inputs[k]=Number(v);
   }else inputs[k]=v;
  }
+ if(settings?.product!==undefined){
+  const product=settings.product.trim();
+  if(!product||!safeText(product))errors.push('Informe um identificador de produto ou uma referência válida.');
+  fields.add('product');
+  inputs.product=product;
+ }
+ if(settings?.details!==undefined){
+  if(!['Sim','Não'].includes(settings.details))errors.push('Escolha se deseja incluir os detalhes do produto.');
+  fields.add('details');
+  inputs.details=settings.details==='Sim';
+ }
  const extra:Record<string,string>={};
  for(const {values:{key='',value=''}} of groups.inputs??[]){
   const norm=key.toLowerCase();
@@ -168,12 +201,18 @@ export function planConnector(data:Record<string,unknown>):ConnectorPlan|null {
   }else{fields.add(norm);extra[key]=value.trim()}
  }
  const targets=new Set([target]),paths=new Set<string>();
- for(const {values:{path='',target:name=''}} of groups.outputs??[]){
+ const outputs=(groups.outputs??[]).map(row=>row.values);
+ for(const key of ['checkout','total']){
+  const name=settings?.[key];
+  if(name!==undefined)outputs.push({path:'data.'+key,target:name});
+ }
+ if(outputs.length>20)errors.push('Use até 20 mapeamentos, incluindo as variáveis de checkout e total.');
+ for(const {path='',target:name=''} of outputs){
   if(!DataFieldPathSchema.safeParse(path).success||!safeName(path)||paths.has(path)||!safeTarget(name)||targets.has(name)){
    errors.push('Use caminhos da resposta e variáveis de saída válidos e distintos.');
   }else{paths.add(path);targets.add(name);mappings.push({path,target:name})}
  }
- const options=collectOptions(config,errors);
+ const options=collectOptions(config,errors,singleUrlPreview);
  const body={schemaVersion:1,blockId:id,operation,inputs,...(Object.keys(extra).length?{extra}:{}),...(options?{options}:{})};
  if(new TextEncoder().encode(JSON.stringify(body)).byteLength>32768)errors.push('Reduza os campos para até 32 KiB em UTF-8.');
  return {id,operation,family,mode,errors:[...new Set(errors)],target,mappings,body:!errors.length&&(mode==='read'||mode==='write')?body:{}};

@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Mapear e exercitar as [142 opções configuráveis](docs/validation/flow-142-etapa2.md) com dados sintéticos e distinguir ensaio local de execução por fornecedor.
+
 - [x] Integrar localmente as revisões do editor e dos eventos da central para [autoria e respostas configuráveis](docs/adr/0018-flow-autoria-e-respostas.md).
 - [ ] Validar permissões em clientes de teste, chamadas, sincronização documental e conectores com recibos antes da ativação por empresa.
 

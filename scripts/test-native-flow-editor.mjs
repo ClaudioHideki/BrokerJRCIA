@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { AUTOMATION_NODE_CATALOG_V1 } from '../packages/contracts/dist/index.js';
 
-const directory = path.resolve(process.argv[2] ?? '.sessions/native-flow-editor');
+const directory = path.resolve(process.argv.slice(2).find(arg => arg !== '--catalog') ?? '.sessions/native-flow-editor');
 assert.ok(!/[\t ]+$/m.test(await readFile(path.join(directory, 'editor.js'), 'utf8')),
   'Native editor release JavaScript must pass the host Git whitespace check without changing string values');
 const org = '11111111-2222-4333-8444-555555555555', id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -52,9 +52,14 @@ let browser;
 try {
   const launch = process.env.JRC_TEST_BROWSER_CHANNEL ? { channel: process.env.JRC_TEST_BROWSER_CHANNEL } : {};
   browser = await chromium.launch({ headless: true, ...launch });
-  const page = await browser.newPage(), errors = [], external = [];
+  const page = await browser.newPage({ viewport: { width: 1600, height: 955 } }), errors = [], external = [];
   page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(15000);
-  page.on('request', request => { if (new URL(request.url()).hostname !== '127.0.0.1') external.push(request.url()); });
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === `http://127.0.0.1:${server.address().port}`) return route.continue();
+    external.push(url.origin);
+    return route.abort();
+  });
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.getByRole('link', { name: 'Abrir editor' }).click();
@@ -81,6 +86,7 @@ try {
   await page.getByLabel('Nome da saída 1').fill('Comercial');
   await page.getByLabel('Destino Comercial').selectOption({label:'Fim'});
   assert.equal(await page.getByLabel('Destino Comercial').inputValue(), 'end');
+  if (process.argv.includes('--catalog')) await checkFlowCatalog(page);
   const calls = await page.evaluate(() => window.nativeFlowCalls);
   assert.ok(calls.some(call => call.path.endsWith('/resource-channels')));
   assert.ok(calls.every(call => call.method === 'get' && call.path.startsWith(`/api/v1/accounts/3/jrc_flow_delegation/sessions/${handle}/flows`)));
@@ -91,4 +97,48 @@ try {
   console.log(JSON.stringify({ nativeBundle: 'PASS', scenarios: ['shared-editor', 'named-box', 'private-note-draft', 'internal-block-manual', 'typed-switch', 'publish-scope', 'shadow-css', 'session-close'], externalRequests: external.length }));
 } finally {
   await browser?.close(); await new Promise(resolve => server.close(resolve));
+}
+
+// Exercise the compiled, embedded editor in a disposable host. The routes in
+// this test have no user session or provider credentials and reject writes.
+async function checkFlowCatalog(page) {
+  const matrix = JSON.parse(await readFile(new URL('../docs/ligo/matriz.json', import.meta.url), 'utf8'));
+  const rows = matrix.filter(row => ['Chatbot', 'URA'].includes(row.module));
+  assert.equal(rows.length, 142);
+  assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
+  const search = page.getByRole('searchbox', { name: 'Buscar bloco' });
+  const heading = page.locator('button.flow-node-heading');
+  const initial = await heading.count();
+  const nameField = page.getByLabel('Nome do bloco', { exact: true });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const totals = { Chatbot: 0, URA: 0 };
+  for (const channel of Object.keys(totals)) {
+    await button(channel).press('Enter');
+    for (const { id, name } of rows.filter(row => row.module === channel)) {
+      assert.match(id, /^JRC-\d{3}$/);
+      await search.fill(id);
+      const item = page.locator('button[data-block-id="' + id + '"]');
+      assert.equal(await item.locator('span').first().innerText(), name, id);
+      assert.equal(await item.isEnabled(), true, id);
+      await item.press('Enter');
+      await heading.nth(initial).waitFor({ state: 'attached' });
+      assert.equal(await nameField.inputValue(), name, id);
+      const label = 'Teste ' + id;
+      await nameField.fill(label);
+      await button('Configurar ' + label).waitFor({ state: 'attached' });
+      await button('Desfazer').press('Enter');
+      assert.equal(await heading.nth(initial).getAttribute('title'), name, id);
+      await button('Refazer').press('Enter');
+      assert.equal(await heading.nth(initial).getAttribute('title'), label, id);
+      await button('Desfazer').press('Enter');
+      await button('Desfazer').press('Enter');
+      await heading.nth(initial).waitFor({ state: 'detached' });
+      assert.equal(await heading.count(), initial, id);
+      assert.equal(await button('Publicar').isDisabled(), true, id);
+      totals[channel]++;
+    }
+    await search.fill('');
+  }
+  assert.deepEqual(totals, { Chatbot: 82, URA: 60 });
+  console.log(JSON.stringify({ catalog: totals, actions: ['insert', 'rename', 'undo', 'redo', 'remove'] }));
 }

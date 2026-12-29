@@ -33,6 +33,13 @@
  background:#f6fbff;color:#213d5e;font-size:14px;
 }
 .jrc-voice-trial .voice-step { background:white;padding:10px;border-radius:8px }
+.jrc-voice-trial .voice-step label {display:grid;gap:5px;min-width:0;font-weight:600}
+.jrc-voice-trial .voice-step input {
+ width:100%;min-width:0;box-sizing:border-box;font:inherit;padding:8px;
+ border:1px solid #a0b9d0;border-radius:6px;background:white;color:inherit;
+}
+.jrc-voice-trial .voice-step [role=alert] {color:#943c23}
+.jrc-voice-trial .voice-step small {line-height:1.45}
 .jrc-voice-trial .voice-keypad {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 .flows-inspector .jrc-voice-trial .voice-keypad button {
  min-height:36px;margin:0;padding:5px;border:1px solid #b6d0e9;border-radius:8px;

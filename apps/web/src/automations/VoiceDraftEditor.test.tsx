@@ -147,6 +147,23 @@ it('retains unknown legacy values and warns without silently losing a selection'
  fill('Caminho relativo','/consulta/{{pedido}}');
  expect(body(view.current()).values.path).toBe('/consulta/{{pedido}}');
 });
+it('retains the original cost-center continuation and makes rejection independently routable',()=>{
+ expect(voicePorts(voice('JRC-096').data)).toEqual(['next','error']);
+});
+it('configures a single safe response path and waiting prompt without storing a sample response',()=>{
+ const view=mount(voice('JRC-100'));
+ fill('Campo da resposta JSON','constructor.name');
+ expect(view.change).not.toHaveBeenCalled();
+ fill('Campo da resposta JSON','pedido.status');
+ fill('Mensagem de espera','Só um instante');
+ expect(body(view.current()).values).toEqual({responsePath:'pedido.status',waitSpeech:'Só um instante'});
+});
+it('allows separate redial references within a queue without changing a legacy draft until edited',()=>{
+ const view=mount(voice('JRC-098',{queue:'teste',seconds:'4',attempts:'2'}));
+ expect(view.change).not.toHaveBeenCalled();
+ fill('Identificador ou variável','chave');
+ expect(body(view.current()).values).toEqual({queue:'teste',seconds:'4',attempts:'2',reference:'chave'});
+});
 it('refuses invalid numbers, unsafe output names, and credential-like content without changing the draft',()=>{
  const view=mount(voice('JRC-110'));
  for(const value of ['-1','0','1.5'])fill('Tempo em segundos',value);

@@ -9,7 +9,7 @@ import { inspectSchemaStatus } from '../../src/db/schema-status.js';
 import { withGlobalRoleLock } from './helpers/global-role-lock.js';
 import { createIsolatedPostgresDatabase, requireTestDatabaseAdminUrl } from './helpers/postgres.js';
 
-it.each(['R05', 'R05-lab', 'QR', 'diverged'] as const)('consolidates the exact %s ledger without replaying either 0099', async origin => {
+it.each(['R05', 'R05-lab', 'QR', '0104', 'diverged'] as const)('consolidates the exact %s ledger without replaying either 0099', async origin => {
   const admin = requireTestDatabaseAdminUrl();
   const db = await createIsolatedPostgresDatabase(admin);
   const folder = await mkdtemp(join(tmpdir(), 'broker-r05-'));
@@ -18,10 +18,12 @@ it.each(['R05', 'R05-lab', 'QR', 'diverged'] as const)('consolidates the exact %
     const journal = JSON.parse(await readFile(join(source, 'meta/_journal.json'), 'utf8')) as {
       entries: Array<{idx: number; tag: string; when: number}>;
     };
-    journal.entries = journal.entries.filter(entry => origin === 'QR'
+    journal.entries = journal.entries.filter(entry => origin === '0104'
+      ? entry.when <= 1797948000000
+      : origin === 'QR'
       ? entry.when <= 1796126400000
       : entry.when <= 1797250004000 && entry.tag !== '0099_qr_media_20_mib');
-    expect(journal.entries).toHaveLength(origin === 'QR' ? 99 : 103);
+    expect(journal.entries).toHaveLength(origin === '0104' ? 105 : origin === 'QR' ? 99 : 103);
     await mkdir(join(folder, 'meta'));
     await writeFile(join(folder, 'meta/_journal.json'), JSON.stringify(journal));
     for (const entry of journal.entries) {
@@ -61,12 +63,34 @@ it.each(['R05', 'R05-lab', 'QR', 'diverged'] as const)('consolidates the exact %
           if (i === 3) await expect(runMigrations(db.connectionString,{reconcileR05:true})).rejects.toThrow('MIGRATION_LEDGER_DIVERGED');
         }
       }
-      if (origin !== 'QR') {
+      if (origin === '0104') {
+        const pending = { state: 'PENDING', appliedCount: 105, pending: ['0105_flow_authors'] };
+        expect(await inspectSchemaStatus(db.connectionString)).toMatchObject(pending);
+        // Contention must leave the table, trigger, purge catalogue and journal unchanged.
+        const writer = await db.pool.connect();
+        try {
+          await writer.query('BEGIN; LOCK TABLE public.memberships IN ROW EXCLUSIVE MODE');
+          await expect(runMigrations(db.connectionString)).rejects.toMatchObject({cause: {code: '55P03'}});
+        } finally {
+          await writer.query('ROLLBACK');
+          writer.release();
+        }
+        expect(await inspectSchemaStatus(db.connectionString)).toMatchObject(pending);
+        expect((await db.pool.query(
+          "SELECT to_regclass('public.flow_author_grants') AS tbl, " +
+          "to_regprocedure('public.clear_flow_author_grant()') AS fn, " +
+          "EXISTS(SELECT 1 FROM lifecycle_purge_catalogue WHERE table_name='flow_author_grants') AS listed"
+        )).rows).toEqual([{tbl:null, fn:null, listed:false}]);
+      } else if (origin !== 'QR') {
         await expect(runMigrations(db.connectionString)).rejects.toThrow('R05_RECONCILIATION_REQUIRED');
       }
-      await runMigrations(db.connectionString,{ reconcileR05:origin !== 'QR' });
+      await runMigrations(db.connectionString,{ reconcileR05:origin !== 'QR' && origin !== '0104' });
       await runMigrations(db.connectionString);
       expect(await inspectSchemaStatus(db.connectionString)).toMatchObject({state:'CURRENT',compatible:true,appliedCount:106,appliedVersion:'0105_flow_authors'});
+      if (origin === '0104') {
+        expect((await db.pool.query('SELECT count(*)::int AS n FROM flow_author_grants')).rows).toEqual([{n:0}]);
+        expect((await db.pool.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgname='clear_flow_author_grant' AND tgrelid='public.memberships'::regclass AND tgenabled='O'")).rows).toEqual([{n:1}]);
+      }
       if (origin === 'R05-lab') expect(await readHashes()).toEqual([
         ...original,
         'e4a6d48ed2a7b323193f1a8b609fcb98a16e3e0b811aa12b65405c2a4b8a7d42', // 0104

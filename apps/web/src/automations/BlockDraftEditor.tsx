@@ -42,6 +42,26 @@ const groupHelp:Record<string,string>={
  inputs:'Use um nome único por parâmetro. Preencha o valor diretamente ou insira uma variável.',
  outputs:'Use um caminho como dados.status e uma variável diferente para cada valor extraído.'
 };
+const optionHelp:Record<string,string>={
+ 'JRC-003':'O teste procura frases de exemplo. Na escala local de 0 a 1, uma confiança abaixo do limite pede esclarecimento. Para converter em IA, deixe a taxa em branco.',
+ 'JRC-005':'O menu de texto aceita botões com destino em Bloco. A escolha grava a posição do cartão. Para simular links use https://portal.example.invalid/.',
+ 'JRC-006':'Para a pesquisa local, use um limite fixo de 1 a 100 tentativas. Na escala de 0 a 10, cada tentativa precisa de espaço para validar a nota no diagrama.',
+ 'JRC-008':'O menu de texto exige captura de resposta e aceita botões com destino em Bloco. Para simular links use https://portal.example.invalid/.',
+ 'JRC-009':'Escolha uma origem. No teste, use https://midia.example.invalid/ ou o nome da variável Base64. O teste confere o tipo declarado sem baixar nem abrir o arquivo.',
+ 'JRC-015':'O teste compara intenções fictícias. Para gerar texto com IA no Flow, deixe as opções de direcionamento em branco.',
+ 'JRC-020':'Use dados fictícios. O teste mostra o HTML como texto e confere os endereços antes de simular o recibo.',
+ 'JRC-022':'A retomada simulada exige o mesmo contato, identificador e empresa.',
+ 'JRC-023':'No teste, use uma variável com uma página em https://portal.example.invalid/. A página não será carregada.',
+ 'JRC-032':'Se autorizar a exportação, adicione um campo por variável com valor no formato {{nome}}. O teste confere a lista de variáveis permitidas, inclusive no resumo.',
+ 'JRC-036':'O ID do produto complementa o SKU na simulação do carrinho.',
+ 'JRC-037':'O ID do produto permite conferir a variação. A posição identifica a linha na simulação.',
+ 'JRC-038':'Confira os textos do menu na prévia. A consulta HTTP exige retirar as opções de navegação.',
+ 'JRC-040':'O ID do produto é um filtro da consulta ao adaptador.',
+ 'JRC-041':'A consulta aceita a escolha de detalhes. A mensagem do catálogo fica em prévia e impede a conversão.',
+ 'JRC-042':'Confira as variáveis de checkout e total no recibo simulado. A prévia não gera um link de compra.',
+ 'JRC-043':'A consulta aceita a escolha de detalhes. Os textos de busca e navegação ficam em prévia e impedem a conversão.',
+ 'JRC-062':'A coleta local aceita de 1 a 100 tentativas e uma mensagem de erro. O Flow guarda a resposta sem criar um lead.',
+};
 export function BlockDraftEditor({node,nodes,editable,onChange,names}:Props){
  const [error,warn]=useState('');
  const [active,focus]=useState('');
@@ -221,7 +241,7 @@ export function BlockDraftEditor({node,nodes,editable,onChange,names}:Props){
   {main}
   {(extras.length>0||draft.id==='JRC-005')&&<section aria-label="Opções do rascunho">
    <h4>Opções do rascunho</h4>
-   <p>O desenho guarda estas opções{['JRC-005','JRC-008'].includes(draft.id)?' e os destinos dos botões':''}. A conversão fica bloqueada enquanto estes campos estiverem preenchidos.</p>
+   <p>{optionHelp[draft.id]??'O desenho guarda estas opções. A conversão fica bloqueada enquanto estes campos estiverem preenchidos.'}</p>
    {optional}
   </section>}
   {groups}

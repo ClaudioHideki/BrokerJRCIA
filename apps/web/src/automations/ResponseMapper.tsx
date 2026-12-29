@@ -45,18 +45,25 @@ type Props={
  editable:boolean;
  intent?:boolean;
  scalarOnly?:boolean;
+ initialExample?:string;
+ validateExample?:(body:RecordBody)=>string;
  add:(mapping:Mapping)=>string;
  preview?:(body:RecordBody)=>ReactNode;
 };
 
 // The raw sample lives only in this component. Consumers can persist the selected
 // field and variable, never a captured value, a header or an example payload.
-export function ResponseMapper({mappings,output,editable,intent,add,preview,scalarOnly}:Props){
- const [raw,setRaw]=useState('');
+export function ResponseMapper({mappings,output,editable,intent,add,preview,scalarOnly,initialExample='',validateExample}:Props){
+ const [raw,setRaw]=useState(initialExample);
  const [path,select]=useState('');
  const [name,rename]=useState('');
  const [issue,warn]=useState('');
- const example=useMemo(()=>raw?readExample(raw):null,[raw]);
+ const example=useMemo(()=>{
+  if(!raw)return null;
+  const result=readExample(raw);
+  const error='body' in result?validateExample?.(result.body):'';
+  return error?{error}:result;
+ },[raw,validateExample]);
  const choices=useMemo(()=>example&&'body' in example?fields(example.body).filter(f=>!scalarOnly||!['objeto','lista'].includes(f.kind)):[],[example,scalarOnly]);
  const targetIssue=name&&(draftIssue({kind:'variable',label:'Variável',key:'variable'},name)||
   (sensitive.test(name)||/^(message|contact|destino)$/i.test(name)?'Escolha outro nome de variável.':'')||

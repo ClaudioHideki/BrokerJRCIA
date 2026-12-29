@@ -1,10 +1,12 @@
 import {
-  AutomationGraphV1Schema,DataJsonSchema,HttpQueryNodeConfigSchema,
+  AutomationGraphV1Schema,DataJsonSchema,HttpQueryNodeConfigSchema,ResponseFieldsSchema,
   getDataNodeV2Schema,type FlowGraph,type FlowNode,
 } from '@jrc/contracts';
 import {planConnector,type ConnectorPlan} from './connector-contract.js';
+import {supplierRule} from './connector-supplier.js';
 
 type Result={next:FlowGraph|null;warnings:string[]};
+type Selection={responseMode:'selected';timeoutMs:number};
 const reject=(message:string):Result=>({next:null,warnings:[message]});
 const unavailable='A configuração mudou ou está incompleta. Revise os campos antes de converter.';
 const layoutLimit='O diagrama não comporta a consulta e os blocos de resposta. Libere espaço ou divida o fluxo.';
@@ -45,7 +47,7 @@ function openPosition(nodes:FlowNode[],origin:FlowNode['position']){
 /** Builds one undoable, unpublished edit. No URL, credential, request or retry.
  * A POST receipt protects one outbox item, not a second business operation.
  * Until the adapter has durable per-tenant idempotency, refuse all writes. */
-export function prepareConnectorHttp(graph:FlowGraph,nodeId:string,plan:ConnectorPlan):Result{
+export function prepareConnectorHttp(graph:FlowGraph,nodeId:string,plan:ConnectorPlan,selection?:Selection):Result{
  const original=graph.nodes.find(n=>n.id===nodeId);
  if(original?.type!=='unsupported')return reject(unavailable);
  const current=planConnector(original.data);
@@ -57,16 +59,23 @@ export function prepareConnectorHttp(graph:FlowGraph,nodeId:string,plan:Connecto
  if(ids.size!==graph.nodes.length||new Set(graph.edges.map(e=>e.id)).size!==graph.edges.length||
     graph.edges.some(e=>!ids.has(e.source)||!ids.has(e.target)))return reject('Confira os identificadores e os destinos do diagrama.');
  const {target,mappings}=current;
- const extraNodes=4+mappings.length;
- if(graph.nodes.length+extraNodes>150||graph.edges.length+2*extraNodes-1>300)return reject(layoutLimit);
+ const extraNodes=selection?1:4+mappings.length;
+ if(graph.nodes.length+extraNodes>150||graph.edges.length+(selection?3:2*extraNodes-1)>300)return reject(layoutLimit);
+ if(selection){
+  if(selection.responseMode!=='selected'||!supplierRule(current))return reject(unavailable);
+  if(!ResponseFieldsSchema.safeParse(mappings).success||!ResponseFieldsSchema.safeParse([{path:'status',target}]).success)
+   return reject('Escolha de 1 a 16 campos simples e variáveis sem função reservada. A variável principal recebe o código HTTP.');
+  if(!Number.isInteger(selection.timeoutMs)||selection.timeoutMs<100||selection.timeoutMs>30000)
+   return reject('Informe um tempo limite inteiro entre 100 e 30.000 ms.');
+ }
 
  // Keep raw output (including transport details on failure) separate from
  // public result variables. Paths are relative to the parsed success body.
  const prefix='consulta_'+crypto.randomUUID().replaceAll('-','')+'_';
  const data={
   httpConfigVersion:2,method:'POST',url:'',credentialId:'',headers:{},queryParameters:{},
-  responseMode:'body',target:prefix+'corpo',bodyJson:JSON.stringify(current.body),
-  timeoutMs:15000,maxResponseBytes:32768,retryAttempts:0,
+  ...(selection?{responseMode:'selected',responseFields:mappings,target}:{responseMode:'body',target:prefix+'corpo'}),
+  bodyJson:JSON.stringify(current.body),timeoutMs:selection?.timeoutMs??15000,maxResponseBytes:32768,retryAttempts:0,
  };
  // Check the actual write contract, allowing only the fields the operator must set.
  const checked=HttpQueryNodeConfigSchema.safeParse(data);
@@ -87,6 +96,24 @@ export function prepareConnectorHttp(graph:FlowGraph,nodeId:string,plan:Connecto
  const stop=add('end','Interromper consulta sem confirmação',{});
  if(!stop)return reject(layoutLimit);
  link(nodeId,'unknown',stop);
+ const outgoing=graph.edges.filter(e=>e.source===nodeId);
+ if(selection){
+  // Never infer a retry or a public message for an unconfirmed POST. Only
+  // conclusive client errors use the author's existing failure branch.
+  if(outgoing.length!==2||!outgoing.some(e=>e.port==='success')||!outgoing.some(e=>e.port==='error')
+   ||!outgoing.every(e=>safeContinuation(graph,nodeId,e.target)))
+   return reject('Ligue Sucesso e Falha a destinos válidos. Remova saídas antigas, repetidas ou que voltem à consulta.');
+  link(nodeId,'server_error',stop);
+  link(nodeId,'timeout',stop);
+  const revised=graph.edges.map(e=>e.source===nodeId&&e.port==='error'?{...e,port:'client_error'}:e);
+  const next={nodes,edges:[...revised,...edges]};
+  if(!AutomationGraphV1Schema.safeParse(next).success)return reject(layoutLimit);
+  return {next,warnings:[
+   'Selecione a credencial e o endereço HTTPS de um adaptador autorizado para consultas desta empresa.',
+   'Sucesso mantém o destino escolhido. Falha recebe erros 4xx confirmados, exceto 408.',
+   'HTTP 202, 408, 5xx ou retorno incompleto exigem conferência. As demais saídas de falha vão para Encerrar, sem nova tentativa.',
+  ]};
+ }
  let tail=nodeId;
  const append=(type:'json-parse'|'expression'|'data-pick'|'data-rename'|'data-set'|'data-merge',label:string,values:FlowNode['data'])=>{
   const config={configVersion:2,errorVariable:prefix+'erro',...values};
@@ -117,7 +144,6 @@ export function prepareConnectorHttp(graph:FlowGraph,nodeId:string,plan:Connecto
      !append('data-merge','Conferir e guardar resposta',{sources:[data.target,parsed],target}))return reject(layoutLimit);
  }
 
- const outgoing=graph.edges.filter(e=>e.source===nodeId);
  const successes=outgoing.filter(e=>e.port==='success');
  const safe=successes.length===1&&safeContinuation(graph,nodeId,successes[0]!.target);
  const reserved=new Set(outgoing.map(e=>e.port)),kept=new Set<string>();

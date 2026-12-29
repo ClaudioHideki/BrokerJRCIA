@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## 28/12 · Segunda etapa do catálogo do Flow
+
+- [x] Cobrir os 35 blocos de chatbot, 47 conectores e 60 ações de voz com [matrizes por operação](docs/validation/flow-142-etapa2.md).
+- [x] Exercitar a migração de 0104 para 0105 com escrita concorrente em vínculos e sem concessões automáticas.
+- [ ] Confirmar recebimento e retornos dos fornecedores em contas autorizadas antes de liberar cada ação.
+
 ## 28/12 · Flow para múltiplas empresas
 
 - [x] Desenvolver biblioteca compacta, permissões de autoria, escolha de campos HTTP, conhecimento por bot, modelos de texto com botões e entrada opcional de áudio. [Validação local](docs/validation/flow-multiempresa-142.md).

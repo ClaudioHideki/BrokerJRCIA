@@ -14,6 +14,11 @@ function draft(id:string,values:DraftConfig['values'],groups:DraftConfig['groups
  };
 }
 const survey=(scale:string)=>draft('JRC-006',{survey:'Qualidade',question:'Avalie o serviço',scale});
+function withOptions(g:FlowGraph,values:Record<string,string>,groups:Record<string,Record<string,string>[]>={}){
+ const data=g.nodes[1]!.data;
+ data.draftOptionsV1={id:(data.blockDraftV1 as DraftConfig).id,values,groups};
+ return g;
+}
 const plan=(g:FlowGraph)=>planLocalDraft(g,'a')!;
 function ready(g:FlowGraph){
  const before=structuredClone(g);
@@ -99,13 +104,13 @@ it('converts cards explicitly to a numbered text menu without carrying image ref
 });
 it('preserves configured button values separately from their labels and allows explicit targets without a generic success',async()=>{
  const g=draft('JRC-008',{title:'Escolha',description:'Uma opção'},{buttons:[
-   row('x',{name:'Acompanhar',value:'pedido'}),row('y',{name:'Assinar',value:'vendas'}),
+   row('x',{name:'Acompanhar',value:' pedido '}),row('y',{name:'Assinar',value:'vendas'}),
  ]});
  g.edges=g.edges.filter(e=>e.port!=='success');
  g.edges.push(edge('a','end','draft-x'),edge('a','ok','draft-y'));
  const n=ready(g);
  const first=await play(n,'1'),last=await play(n,'2');
- expect(first.state.variables.resposta).toBe('pedido');
+ expect(first.state.variables.resposta).toBe(' pedido ');
  expect(first.effects).toHaveLength(0);
  expect(last.state.variables.resposta).toBe('vendas');
  expect(last.effects.at(-1)?.payload.text).toBe('OK');
@@ -136,4 +141,68 @@ it('keeps unrelated drafts blocked and cannot introduce a new graph error',()=>{
  const next=plan(g).next!;
  expect(next.nodes.find(n=>n.id==='pending')).toEqual(g.nodes.at(-1));
  expect(validateAutomationGraph(next).every(issue=>issue.nodeId==='pending')).toBe(true);
+});
+
+it.each(['0 a 10','1 a 5','Sim ou não','Texto livre'])('honours the configured number of attempts for %s',async scale=>{
+ const g=ready(withOptions(survey(scale),{attempts:'2'}));
+ const answer=scale==='0 a 10'?'0':'1';
+ const invalid=scale==='Texto livre'?'':'11';
+ const retried=await play(g,invalid,answer);
+ expect(retried.effects.at(-1)?.payload.text).toBe('OK');
+ expect(retried.state.variables.resposta).toBe(scale==='Sim ou não'?'Sim':answer);
+ const failed=await play(g,invalid,'');
+ expect(failed.effects.at(-1)?.payload.text).toBe('Erro');
+ expect(failed.state.variables.resposta).toBeUndefined();
+});
+it('counts all invalid scores together and saves a valid upper bound only once',async()=>{
+ const graph=ready(withOptions(survey('0 a 10'),{attempts:'3'}));
+ const retried=await play(graph,'-1','11','10');
+ expect(retried.state.variables.resposta).toBe('10');
+ expect(retried.effects).toMatchObject([{payload:{text:'OK'}}]);
+ const failed=await play(graph,'01','11','x');
+ expect(failed.state.variables.resposta).toBeUndefined();
+ expect(failed.effects).toMatchObject([{payload:{text:'Erro'}}]);
+ for(const attempts of ['0','01','-1','{{tentativas}}','101','2.5']){
+  expect(plan(withOptions(survey('1 a 5'),{attempts})).next).toBeNull();
+ }
+ expect(plan(withOptions(survey('0 a 10'),{attempts:'100'})).next).toBeNull();
+});
+it('follows explicit card destinations by row ID after a reorder, storing each configured value',async()=>{
+ const g=withOptions(draft('JRC-008',{title:'Escolha'},{buttons:[
+   row('y',{name:'Assinar',value:'vendas'}),row('x',{name:'Acompanhar',value:'pedido'}),
+ ]}),{layout:'Até três botões',capture:'Sim'},{x:[{type:'Bloco',block:'ok'}],y:[{type:'Bloco',block:'end'}]});
+ g.edges=g.edges.filter(e=>e.port!=='success');
+ const next=ready(g);
+ expect((await play(next,'1')).state.variables.resposta).toBe('vendas');
+ const second=await play(next,'2');
+ expect(second.effects.at(-1)?.payload.text).toBe('OK');
+ expect(second.state.variables.resposta).toBe('pedido');
+ const conflict=structuredClone(g);
+ conflict.edges.push(edge('a','end','draft-x'));
+ expect(plan(conflict).next).toBeNull();
+ for(const action of [{type:'Bloco',block:'missing'},{type:'Bloco'},{type:'URL',url:'https://example.invalid'}]){
+  expect(plan(withOptions(g,{}, {x:[action],y:[{type:'Bloco',block:'end'}]})).next).toBeNull();
+ }
+});
+it('keeps every configured block action in a textual carousel and saves the card position',async()=>{
+ const g=withOptions(draft('JRC-005',{header:'Escolha'},{cards:[
+  row('first',{title:'Planos',action:'Consultar'}),row('second',{title:'Suporte',action:'Ajuda'}),
+ ]}),{},{first:[{type:'Bloco',block:'ok'},{type:'Bloco',block:'end',text:'Sair'}]});
+ const next=ready(g);
+ expect((await play(next)).effects[0].payload.text).toContain('2 - Planos · Sair');
+ const second=await play(next,'2');
+ expect(second.effects).toHaveLength(0);
+ expect(second.state.variables.resposta).toBe('1');
+ const third=await play(next,'3');
+ expect(third.effects[0].payload.text).toBe('OK');
+ expect(third.state.variables.resposta).toBe('2');
+});
+it('does not discard unknown fields, extra parameters, incompatible capture or duplicate button values',()=>{
+ const g=survey('Texto livre');
+ (g.nodes[1]!.data.blockDraftV1 as DraftConfig).groups.inputs=[row('field',{key:'id',value:'lab'})];
+ expect(plan(g).next).toBeNull();
+ const simple=draft('JRC-008',{title:'Escolha'},{buttons:[row('x',{name:'A'}),row('y',{name:'B'})]});
+ expect(plan(withOptions(simple,{capture:'Não'})).next).toBeNull();
+ expect(plan(withOptions(simple,{unknown:'Sim'})).next).toBeNull();
+ expect(plan(draft('JRC-008',{title:'Escolha'},{buttons:[row('x',{name:'A',value:'repetido'}),row('y',{name:'B',value:'repetido'})]})).next).toBeNull();
 });

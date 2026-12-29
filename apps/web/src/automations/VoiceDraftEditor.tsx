@@ -11,21 +11,21 @@ import {references} from './ligo-palette.js';
 
 // Voice designs share the graph editor, never an executable chatbot endpoint.
 const profiles:Record<string,string>={
- '083':'audio','084':'speech voice language','085':'variable value','086':'field compare value',
+ '083':'audio','084':'speech voice language fallback','085':'variable value','086':'field compare value',
  '087':'field compare other','088':'timezone days start end','089':'description','090':'reason',
  '091':'group inputs variable','092':'description value','093':'description','094':'line destination seconds variable',
- '095':'source operation value variable','096':'center','097':'seconds','098':'queue attempts seconds',
- '099':'queue reference variable','100':'service method path payload variable seconds',
+ '095':'source operation value variable','096':'center','097':'seconds','098':'queue reference attempts seconds',
+ '099':'queue reference variable','100':'service method path payload responsePath variable waitSpeech seconds',
  '101':'service path payload seconds','102':'service destination speech variable',
  '103':'service destination template language payload variable','104':'service template language payload variable',
- '105':'service model prompt source variable','106':'service queue template language payload variable',
- '107':'service queue speech variable','108':'service model prompt source variable',
+ '105':'service model prompt source variable seconds','106':'service queue template language payload variable',
+ '107':'service queue speech variable','108':'service model prompt source variable seconds',
  '109':'audio seconds attempts variable','110':'speech voice language seconds attempts variable',
  '111':'audio digits terminator seconds attempts variable','112':'speech voice language digits terminator seconds attempts variable',
- '113':'audio language seconds variable','114':'speech voice language seconds variable',
- '119':'service assistant source variable','120':'service assistant source variable',
+ '113':'audio language seconds attempts variable','114':'speech voice language seconds attempts variable',
+ '119':'service assistant source reference variable','120':'service assistant source reference variable',
  '123':'service assistant prompt source variable','124':'reference source variable','125':'reference prompt variable',
- '126':'service assistant model prompt source variable','127':'reference source variable','128':'reference prompt variable',
+ '126':'service assistant model prompt source budget variable','127':'reference source variable','128':'reference prompt variable',
  '129':'queue priority seconds payload variable','130':'queue service priority seconds payload variable',
  '131':'queue service variable','132':'service queue priority payload seconds variable',
  '133':'service reference variable','134':'line destination seconds variable','135':'group inputs variable',
@@ -45,6 +45,9 @@ const titles:Record<string,string>={
  method:'Método',path:'Caminho relativo',payload:'Dados da operação',model:'Modelo',prompt:'Instruções',
  template:'Modelo de mensagem',digits:'Quantidade de dígitos',terminator:'Tecla de término',assistant:'Agente',
  priority:'Prioridade',ticket:'Identificador do chamado',requester:'Solicitante',subject:'Assunto',
+ responsePath:'Campo da resposta JSON',waitSpeech:'Mensagem de espera',
+ budget:'Limite em créditos fictícios',
+ fallback:'Orientação alternativa',
 };
 const choices:Record<string,string[]>={method:['GET','POST','PUT','PATCH'],compare:['Igual','Diferente','Maior','Menor','Contém'],
  operation:['Adicionar','Remover','Buscar','Contar'],terminator:['#','*']};
@@ -73,8 +76,8 @@ export function voicePorts(data:FlowNode['data']){
  if([90,93].includes(code))return [];
  if([86,87].includes(code))return ['yes','no'];
  if(code===88)return ['open','closed'];
- if([85,89,92,96,97].includes(code))return ['next'];
- return [83,84].includes(code)?['next','error']:['success','error','timeout'];
+ if([85,89,92,97].includes(code))return ['next'];
+ return [83,84,96].includes(code)?['next','error']:['success','error','timeout'];
 }
 export function voiceName(data:FlowNode['data']){
  const id=read(data)?.id;
@@ -232,7 +235,7 @@ export function VoiceDraftEditor({node,editable,onChange,names,nodes=[],edges}:P
    const input={
     ...attrs,maxLength:longField(k)?2000:160,autoComplete:'off',
     onFocus:(e:React.FocusEvent<Input>)=>{
-     if(countField(k)||timeField(k)||k==='days'||k==='timezone')reset();
+     if(countField(k)||timeField(k)||k==='days'||k==='timezone'||k==='responsePath')reset();
      else{target.current=e.currentTarget;focus(k)}
     },
    };
