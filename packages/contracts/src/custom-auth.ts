@@ -1,8 +1,8 @@
 import {HttpAllowedOriginSchema} from './automation-http-query.js';
 
 const ksysOrigin='https://api.ksys.net.br';
-const bearer=/^Bearer ([A-Za-z0-9._~+/-]+=*)$/u;
-const authName=/^(?:authorization|authorization-bemtevi|(?:x-)?(?:[a-z0-9]+[-_])*(?:auth|authorization|token|key|apikey|secret|signature|credential|password|access[-_]?key|client[-_]?id|tenant[-_]?id|company[-_]?id|app[-_]?id|account[-_]?id|organization[-_]?id|user[-_]?id|subscription[-_]?key)(?:[-_]\d+)?)$/u;
+const bearer=/^Bearer ([A-Za-z0-9._~+/-]+=*)$/iu;
+const authName=/^(?:authorization-bemtevi|(?:[a-z0-9]+[-_])*(?:auth|authorization|(?:api|app|client|access|session|subscription)?(?:token|key|secret)|signature|credential|password|(?:client|tenant|company|app|account|organization|user)[-_]?id)(?:[-_]\d+)?)$/u;
 const reserved=/^(?:(?:x-)?(?:forwarded|real-|original-|rewrite-|proxy-|http-|content-|request-|trace-|correlation-|idempotency-|internal-|amzn-|envoy-|remote-|ssl-|method-|host-|client-ip)|sec-|access-control-)/u;
 function fail():never{throw new Error('CUSTOM_AUTH_INVALID');}
 function object(value:unknown):value is Record<string,unknown>{
@@ -34,6 +34,8 @@ export function parseCustomAuthHeaders(secret:unknown,origins:readonly string[])
   const api=bearer.exec(headers.authorization??'')?.[1];
   const company=bearer.exec(headers['authorization-bemtevi']??'')?.[1];
   if(entries.length!==2||!api||!company||api===company||api.length>4096||company.length>4096)fail();
+  headers.authorization='Bearer '+api;
+  headers['authorization-bemtevi']='Bearer '+company;
  }else if(Object.hasOwn(headers,'authorization-bemtevi'))fail();
  return headers;
 }

@@ -94,6 +94,18 @@ describe('custom JSON auth from the company vault',()=>{
   expect(options.request).toHaveBeenCalledWith(expect.objectContaining({headers:{authorization:'Bearer synthetic-erp-only','x-api-key':'synthetic-alt-key'}}));
   expect(result).toMatchObject({kind:'SENT',resumePayload:{output:{fields:{situacao:'ok'}}}});
  });
+ it('does not treat a single digit tenant selector inside a date as a reflected secret',async()=>{
+  const options=fixture();
+  options.resolveCredential.mockResolvedValue({...custom,metadata:{...credential.metadata,customAuth:true},
+   secret:{headers:{'X-API-Key':'synthetic-alt-key','X-Tenant-ID':'1'}}});
+  options.request.mockResolvedValue({status:200,headers:{'content-length':'21'},body:'{"date":"2026-01-11"}',bytes:21,outcome:'success'});
+  const d=createAutomationHttpEffectDispatcher(options);
+  expect((await d.dispatch(item(config))).kind).toBe('SENT');
+  options.request.mockResolvedValue({status:200,headers:{'x-tenant-id':'1'},body:'{}',bytes:2,outcome:'success'});
+  expect((await d.dispatch(item(config))).kind).toBe('FAILED');
+  options.request.mockResolvedValue({status:200,headers:{},body:'{"x-tenant-id":"1"}',bytes:19,outcome:'success'});
+  expect((await d.dispatch(item(config))).kind).toBe('FAILED');
+ });
  it.each([
   {method:'GET',url:query.url,credentialId:id},
   {...query,credentialRevision:1},

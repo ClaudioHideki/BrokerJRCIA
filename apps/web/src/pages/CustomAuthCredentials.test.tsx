@@ -58,7 +58,7 @@ it.each(['Tokens','Colar JSON'])('saves the KSYS pair atomically via %s and neve
   expect(init.method).toBe('POST');
   expect(init.headers['Idempotency-Key']).toBeTruthy();
   expect(JSON.parse(init.body)).toEqual({name:saved.name,type:'HTTP_HEADER',metadata:saved.metadata,secret:{headers}});
-  expect(screen.getByRole('dialog')).toHaveTextContent(/acesso.*não foi testado/i);
+  expect(await screen.findByRole('dialog',{name:saved.name})).toHaveTextContent(/acesso.*não foi testado/i);
   click('Fechar');
   click('Abrir '+saved.name);
   expect(document.body.innerHTML).not.toContain('api-synthetic');

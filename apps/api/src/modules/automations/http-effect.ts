@@ -15,7 +15,11 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 // Response bodies and headers can become Flow state. Reject credential echoes before
 // projection, logging or resuming, including JSON escapes and stripped Bearer values.
 function rejectAuthEcho(auth:Record<string,string>,response:AutomationHttpResponse){
-  const secrets=Object.values(auth).map(value=>value.replace(/^(?:Bearer|Basic)\s+/iu,''));
+  // A numeric routing ID is not an access token. It often appears inside dates
+  // and content lengths. Reject a reflected header by name, not a substring.
+  const secrets=Object.entries(auth)
+    .filter(([name,value])=>!/(?:tenant|company|app|account|organization|user|client)[-_]?id$/u.test(name)||!/^\d+$/u.test(value))
+    .map(([,value])=>value.replace(/^(?:Bearer|Basic)\s+/iu,''));
   const check=(value:string)=>{
     if(secrets.some(secret=>value.includes(secret)))throw new AutomationHttpError('AUTOMATION_HTTP_RESPONSE_INVALID',true);
   };
@@ -25,9 +29,10 @@ function rejectAuthEcho(auth:Record<string,string>,response:AutomationHttpRespon
     check(value);
   }
   check(response.body);
-  if(response.body.includes('\\')){
+  if(response.body.includes('\\')||secrets.length!==Object.keys(auth).length){
     try{
       JSON.parse(response.body,(key,value:unknown)=>{
+        if(Object.hasOwn(auth,key.toLowerCase()))throw new AutomationHttpError('AUTOMATION_HTTP_RESPONSE_INVALID',true);
         check(key);
         if(typeof value==='string')check(value);
         return value;

@@ -15,6 +15,12 @@ describe('custom HTTP authentication',()=>{
   expect(parseCustomAuthJson(JSON.stringify({headers}),other))
    .toEqual({'x-api-key':'abc:123==','app-token':'key" : yes','x-tenant-id':'123',token:'abc'});
  });
+ it('accepts common API aliases and normalizes only the scheme of KSYS Bearers',()=>{
+  expect(parseCustomAuthHeaders({headers:{ApiToken:'one',AppKey:'two',ClientSecret:'three',TenantId:'123'}},other))
+   .toEqual({apitoken:'one',appkey:'two',clientsecret:'three',tenantid:'123'});
+  expect(parseCustomAuthHeaders({headers:{Authorization:'bearer A.a','Authorization-Bemtevi':'BEARER B.b'}},ksys))
+   .toEqual({authorization:'Bearer A.a','authorization-bemtevi':'Bearer B.b'});
+ });
  it('rejects duplicate JSON keys including escaped keys and case variants without quoting secrets',()=>{
   for(const raw of ['{"headers":{"token":"one","token":"two"}}','{"headers":{"token":"one","to\\u006ben":"two"}}',
    '{"headers":{"token":"one","TOKEN":"two"}}','{"headers":{},"headers":{"token":"one"}}','{"headers":{"token":"private"']) {
