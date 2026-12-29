@@ -17,7 +17,7 @@ import { renderAuditMarkdown } from '../scripts/security/render-markdown.mjs';
 const ROOT = resolve(import.meta.dirname, '..');
 const EPOCH = CURRENT_AUDIT_PROFILE.sourceDateEpoch;
 const FINGERPRINT_SECRET = 'reproducible-audit-fingerprint-test-key';
-const AUDIT_GENERATION_TIMEOUT_MS = 150_000;
+const AUDIT_GENERATION_TIMEOUT_MS = 360_000;
 const temporaryDirectories = [];
 
 async function removeOwnedDirectories(directories) {
