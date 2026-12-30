@@ -49,6 +49,31 @@ describe('Jade | conversa no laboratório',()=>{
   const a=await interpretJadeTurn(initial(),'Não sei o nome da empresa',ask(jade,help));
   expect(a.state.proposal).toBe('HANDOFF');
  });
+ it('confirma a empresa mesmo quando Help repete uma evidência de outro turno',async()=>{
+  const tests={outro_ramal:{result:'recebe',evidence:'o ramal ao lado recebe'}};
+  const old=jadeConversation.parse({intent:'SUPORTE',issue:'Não recebe ligações',company:'Exemplo',awaitingNameConfirmation:true,tests});
+  const send=ask(jade,{...help,facts:{...facts,tests:[{name:'outro_ramal',result:'não recebe',evidence:'o ramal ao lado recebe'}]}});
+  const next=await interpretJadeTurn(old,'Sim',send);
+  expect(next.state).toMatchObject({demoConfirmed:true,proposal:'ASK',issue:old.issue,tests});
+  expect(next.state.questions).toHaveLength(1);
+  expect(next.reply).not.toMatch(/empresa|voltou a funcionar/iu);
+  expect(send).toHaveBeenCalledTimes(2);
+ });
+ it('descarta paráfrase sem perder a evidência literal do mesmo turno ou aceitar ação sugerida',async()=>{
+  const ok={name:'ramal_vizinho',result:'recebe',evidence:'o ramal ao lado recebe'};
+  const wrong={name:'outro_aparelho',result:'sem áudio',evidence:'teste imaginário'};
+  const send=ask(jade,{...help,summary:'teste imaginário',diagnosis_status:'UNRESOLVED',proposed_action:'CREATE_TICKET',
+   customer_wants_ticket:true,next_question:'O teste imaginário falhou?',facts:{...facts,tests:[ok,wrong]}});
+  const next=await interpretJadeTurn(confirmed(),'Apenas o meu não toca, o ramal ao lado recebe.',send);
+  expect(next.state.proposal).toBe('ASK');
+  expect(next.state.tests).toEqual({ramal_vizinho:{result:ok.result,evidence:ok.evidence}});
+  expect(JSON.stringify(next)).not.toContain('imaginário');
+  expect(send).toHaveBeenCalledTimes(2);
+ });
+ it('continua recusando estrutura estranha mesmo se a evidência for inválida',async()=>{
+  const bad={name:'teste',result:'ok',evidence:'teste imaginário',unexpected:true};
+  await expect(interpretJadeTurn(confirmed(),'Sim',ask(jade,{...help,facts:{...facts,tests:[bad]}}))).rejects.toThrow('JADE_AGENT_INVALID_REPLY');
+ });
  it('não usa uma alegação do modelo como confirmação, cobrança ou execução',async()=>{
   const router={...jade,intent:'FINANCEIRO',proposed_action:'ROUTE_FINANCEIRO'};
   const r=await interpretJadeTurn(initial(),'Quero segunda via',ask(router,billing));

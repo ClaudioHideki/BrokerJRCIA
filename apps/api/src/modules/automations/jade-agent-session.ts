@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {parseJadeAgentReply,type JadeAgent} from './jade-agent-contracts.js';
+import {parseJadeAgentReply,parseLabHelp,type JadeAgent} from './jade-agent-contracts.js';
 import {redactJadeText} from './jade-privacy.js';
 
 // Lab-only conversational facts. No ERP customer id, permission, address,
@@ -118,10 +118,10 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
   }
   if(/\b(?:so|somente|apenas) (?:no |o )?(?:meu ramal|meu telefone|comigo|um ramal)\b/u.test(text))state.scope='individual';
   if(/\b(?:todos os ramais|todos os telefones|varios ramais|toda a equipe)\b/u.test(text))state.scope='coletivo';
-  const support=parseJadeAgentReply('help',await ask('help',payload()),message);
+  const support=parseLabHelp(await ask('help',payload()),message);
   rememberCompany(state,support.facts.company_name,message);
   if(!state.issue)state.issue=compact(message,360);
-  state.summary=compact(support.summary,480);
+  if(support.summary)state.summary=compact(support.summary,480);
   const all=/^(?:todas?|todos?)$/u.test(text);
   if(!all&&!yes)for(const [name,item] of Object.entries(support.facts.tests)){
     if(Object.keys(state.tests).length<8||Object.hasOwn(state.tests,name))
@@ -144,7 +144,8 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
     !!state.scope&&/seu ramal|outros ramais|varios ramais|mais alguem|outras pessoas/u.test(normalize(s));
   if(!question.endsWith('?')||repeated(question)||physical.test(normalize(question))||
     /empresa|cadastro|identifica|senha|protocolo|confirm|atendente|cnpj|cpf|chamado|credencial|documento|telefone de contato/iu.test(question)){
-    question=['O que acontece quando você tenta usar o serviço?','A falha afeta só você ou outras pessoas também?',
+    question=[...(/ramal|pabx|ligaç/iu.test(state.issue)?['Qual aparelho ou aplicativo você usa para fazer as ligações?']:[]),
+      'O que acontece quando você tenta usar o serviço?','A falha afeta só você ou outras pessoas também?',
       'O que você já tentou e qual foi o resultado?','Que mensagem aparece na tela do aparelho?'].find(q=>!repeated(q))!;
   }
   state.questions.push(question);

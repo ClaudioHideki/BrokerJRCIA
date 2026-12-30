@@ -91,7 +91,7 @@ const roles: Record<JadeAgent, string[]> = {
     'Use suporte.triage_history e suporte.tests, considerando a última pergunta. Não tome o problema por resolvido só por um “sim”.',
     'Após confirmação da empresa, faça no máximo três rodadas técnicas, uma pergunta objetiva por vez. Identifique a tecnologia antes de orientar. Não peça mudanças físicas no PABX.',
     '“Todos” não prova que testes específicos foram feitos. Peça um teste objetivo e seu resultado. Não invente verificações.',
-    'Em facts.tests liste apenas testes novos desta mensagem. Cada item tem name em snake_case sem acentos, result com o resultado relatado e evidence com trecho literal da mensagem atual. Sem evidência, use [].',
+    'Em facts.tests liste apenas testes novos de mensagem. Cada item tem name em snake_case sem acentos, result com o resultado relatado e evidence com trecho literal da mensagem atual. Copie o trecho exatamente, sem alterar maiúsculas, pontuação ou palavras. Não recopie testes do histórico. Se a fala só confirma a empresa, se não há evidência ou se a fala é “sim” ou “todos”, use [].',
     'Se resolveu, proponha END com RESOLVED. Persistindo a falha com contexto suficiente ou ao fim das três rodadas, use UNRESOLVED e proponha CREATE_TICKET.',
     'Se pedir uma pessoa ou perguntar como falar com um atendente, sinalize customer_wants_human e proponha HANDOFF de imediato, sem pedir novos testes ou intervenções físicas. Preserve o problema e os testes para abertura e transferência quando identificado.',
     'Não execute BTV nem KSYS. Não abra chamado nem informe protocolo. Somente o sistema pode devolver protocolo após verificação.',
@@ -117,17 +117,35 @@ export function jadeAgentResponseFormat(agent: JadeAgent) {
 }
 
 function invalid(): never { throw new Error('JADE_AGENT_INVALID_REPLY'); }
+function literalEvidence(source: string | undefined, evidence: string) {
+  return source?.includes(evidence) && !/^(?:todos?|todas?|sim)[\s.!?,]*$/iu.test(evidence);
+}
 function parseHelp(value: unknown, sourceText?: string) {
   const parsed = help.safeParse(value);
   if (!parsed.success) return invalid();
   const { facts, ...reply } = parsed.data;
   const tests: Record<string, { result: string; evidence: string }> = {};
   for (const { name, result, evidence } of facts.tests) {
-    if (Object.hasOwn(tests, name) || !sourceText?.includes(evidence) ||
-      /^(?:todos?|todas?|sim)[\s.!?,]*$/iu.test(evidence)) return invalid();
+    if (Object.hasOwn(tests, name) || !literalEvidence(sourceText, evidence)) return invalid();
     tests[name] = { result, evidence };
   }
   return { ...prioritizeHuman(reply), facts: { ...facts, tests } };
+}
+
+// The lab can continue a conversation when an otherwise well-formed response
+// quotes an older turn or paraphrases a test. Never use the resulting diagnosis,
+// summary, question or suggested action to advance the conversation.
+export function parseLabHelp(value: unknown, source: string) {
+  const parsed = help.safeParse(value);
+  if (!parsed.success) return invalid();
+  const { facts } = parsed.data;
+  if (new Set(facts.tests.map(t => t.name)).size !== facts.tests.length) return invalid();
+  const tests = facts.tests.filter(t => literalEvidence(source, t.evidence));
+  if (tests.length === facts.tests.length) return parseHelp(parsed.data, source);
+  return parseHelp({
+    ...parsed.data, facts: { ...facts, tests }, summary: '', next_question: '',
+    diagnosis_status: 'NEEDS_INFO', proposed_action: 'ASK', customer_wants_ticket: false,
+  }, source);
 }
 function prioritizeHuman<T extends { customer_wants_human: boolean; proposed_action: string; next_question: string }>(reply: T) {
   return reply.customer_wants_human ? { ...reply, proposed_action: 'HANDOFF' as const, next_question: '' } : reply;
