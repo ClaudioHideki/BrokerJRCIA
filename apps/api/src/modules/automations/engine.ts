@@ -1,5 +1,6 @@
 import {projectHttpResponse} from './http-projection.js';
 import {captureJadeQuestion,jadeModelInput,redactJadeText} from './jade-privacy.js';
+import {declinesOrAsksForInformation,handoffRequest,normalizeJadeText} from './jade-team-request.js';
 import {ResponseFieldsSchema} from '@jrc/contracts';
 import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
@@ -61,6 +62,26 @@ function compareAnswer(operator:string, actual:string, expected:string) {
   return actual===expected;
 }
 
+// Do not infer a destination in edited copies with different team routes.
+function hasNativeJadeTeams(graph:AutomationGraphV1){
+  const categories=graph.nodes.find(n=>n.id==='intent'&&n.type==='ai-classify'&&n.data.target==='intencao')?.data.categories;
+  return Array.isArray(categories)&&next(graph,'intent','success')==='route'&&
+    next(graph,'clarify')==='fallback_support'&&next(graph,'sales_detail')==='sales_exit'&&
+    next(graph,'sales_exit','no')==='commercial'&&([
+      ['PESSOA_SUPORTE','fallback_support','tech_team'],
+      ['PESSOA_FINANCEIRO','fallback_billing','finance_team'],
+      ['PESSOA_COMERCIAL','fallback_sales','commercial'],
+    ] as const).every(([intent,fallback,team])=>categories.includes(intent)&&
+      next(graph,'route','case-v'+intent)===team&&next(graph,fallback,'yes')===team&&next(graph,team)==='human');
+}
+
+// A bare department is an answer only when Jade explicitly asks for a team.
+function jadeTeamAnswer(value:string){
+  const text=normalizeJadeText(value);
+  if(text==='suporte'||text==='financeiro'||text==='comercial')return text.toUpperCase();
+  return handoffRequest(text).intent;
+}
+
 export async function executeAutomation(
   root:PublishedAutomation,input:RuntimeInput,resolve:(automationId:string,version:number)=>Promise<PublishedAutomation>,previous?:RuntimeState,
 ):Promise<RuntimeResult>{
@@ -92,6 +113,9 @@ export async function executeAutomation(
   if(voiceEntry?.audioInputVersion===1&&acceptsMessage)state.lastInputFormat=input.media?.kind==='audio'?'audio':'text';
   const freshStart=!previous||previous.steps===0&&!previous.waiting&&previous.stack.length===0&&previous.nodeId===root.graph.nodes.find(n=>n.type==='start')?.id;
   const jadeConversation=nativeJade&&root.graph.nodes.some(node=>node.id==='jade_start'&&node.type==='start');
+  const jadeTeams=jadeConversation&&stateVersion===2&&voiceEntry?.audioInputVersion===1&&hasNativeJadeTeams(root.graph);
+  // Scoped to this admitted turn. Never reuse an answer from a previous wait.
+  let clarificationTeam:string|undefined,changedSalesTeam:'SUPPORT'|'BILLING'|undefined;
   if(jadeConversation&&freshStart&&acceptsMessage)captureJadeQuestion(state,variables.message,false);
   if(freshStart&&!state.boxDirectory&&input.boxDirectory)state.boxDirectory=BoxDirectorySnapshotSchema.parse(runtimeJson(input.boxDirectory));
   assertRuntimeState(state);
@@ -259,6 +283,14 @@ export async function executeAutomation(
           if(captured.valid){
             if(jadeConversation&&published===root&&['menu','continue','clarify'].includes(waiting.id))
               captureJadeQuestion(state,captured.value,waiting.id!=='menu');
+            if(jadeTeams&&published===root&&config.inputConfigVersion===2&&config.inputType==='text'&&
+               config.variable==='pedido'&&typeof captured.value==='string'){
+              if(waiting.id==='clarify')clarificationTeam=jadeTeamAnswer(captured.value);
+              if(waiting.id==='sales_detail'){
+                const team=jadeTeamAnswer(captured.value);
+                if(team==='SUPORTE'||team==='FINANCEIRO')changedSalesTeam=team==='SUPORTE'?'SUPPORT':'BILLING';
+              }
+            }
             variables[config.variable]=runtimeJson(captured.value);current=next(published.graph,waiting.id)??null;
             trace.push({nodeId:waiting.id,type:waiting.type,label:waiting.label,input:{},output:{valid:true,inputType:config.inputType,port:'next'}});
           }else{
@@ -539,7 +571,21 @@ export async function executeAutomation(
     }
     let port='next';
     if(node.type==='switch'){
-      port=selectSwitchPort(SwitchNodeConfigSchema.parse(node.data),variables);
+      const config=SwitchNodeConfigSchema.parse(node.data);
+      if(jadeTeams&&published===root&&node.id==='route'&&config.variable==='intencao'&&
+          variables.intencao==='COMERCIAL_SEM_DETALHE'){
+        const team=handoffRequest(normalizeJadeText(string(variables.pedido))).intent;
+        if(team&&config.cases.some(c=>c.value==='PESSOA_'+team))variables.intencao='PESSOA_'+team;
+      }
+      // Follow the published sales and human subflows, including business hours.
+      // Only an existing explicit branch may replace the sales default.
+      if(jadeTeams&&changedSalesTeam&&activeFrame?.automationId===root.automationId&&
+          activeFrame.child?.nodeId==='human'&&node.id==='sector'&&config.variable==='setor'&&variables.setor==='SALES'){
+        const selected=selectSwitchPort(config,{setor:changedSalesTeam});
+        if(selected!=='default'&&next(published.graph,node.id,selected)===(changedSalesTeam==='SUPPORT'?'team_support':'team_billing'))
+          variables.setor=changedSalesTeam;
+      }
+      port=selectSwitchPort(config,variables);
       record.output={port};
     }
     if(node.type==='schedule'){
@@ -551,6 +597,16 @@ export async function executeAutomation(
       const normalize=(value:string)=>node.data.comparisonMode==='JRC_NORMALIZED'?value.toLowerCase().trim():value;
       const actual=normalize(runtimeText(variables[string(node.data.field)])),expected=normalize(renderFlowText(node.data.value,variables)),operator=string(node.data.operator);
       port=compareAnswer(operator,actual,expected)?'yes':'no';
+      if(jadeTeams&&published===root&&node.data.comparisonMode==='JRC_NORMALIZED'){
+        if(clarificationTeam&&node.data.field==='pedido'&&operator==='equals'&&
+            ['fallback_support','fallback_billing','fallback_sales'].includes(node.id)&&expected===clarificationTeam.toLowerCase())
+          port='yes';
+        if(port==='yes'&&operator==='contains'&&(expected==='atendente'||expected==='humano')&&
+            ['detail_human','detail_person','billing_person','billing_human','help_human','help_person'].includes(node.id)){
+          const text=normalizeJadeText(actual);
+          if(declinesOrAsksForInformation(text)&&!handoffRequest(text).human)port='no';
+        }
+      }
     }
     current=next(published.graph,node.id,port)??null;state.nodeId=current;
   }

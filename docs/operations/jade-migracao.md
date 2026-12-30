@@ -4,6 +4,14 @@
 
 ## Homologação sem gravação nos fornecedores
 
+### Encaminhamento por equipe
+
+No laboratório, testar um orçamento de cinco ramais e um pedido explícito de contato com o Comercial. Um pedido com detalhes deve avançar sem repetir a pergunta. Para um interesse vago, informar o serviço na segunda mensagem. Verificar também recusa de transferência e pedido de horário. O laboratório indica a equipe e termina a simulação sem executar um handoff físico.
+
+No executor nativo, conferir os testes de `jade-native-package.test.ts` com o grafo vigente. Eles cobrem a resposta com nome do time após indisponibilidade da IA, a troca de equipe durante o detalhamento comercial e o respeito ao expediente. Conferir a política da integração e os IDs da conta, caixa e equipes no ambiente de destino. Manter o agente individual vazio nas três filas. Um retorno incerto após aceitação exige conciliação antes de qualquer nova tentativa.
+
+### Integrações externas
+
 Em `CORE_V1`, validar cada setor separadamente. Com o Bem-te-vi em `READ_ONLY` e o KSYS com `writeEnabled` desligado, o resultado de uma consulta que normalmente levaria a uma emissão ou abertura segue para revisão da equipe. A Jade não solicita confirmação de uma ação indisponível. Ao mudar o perfil com uma confirmação em andamento, verificar que o pedido pendente também fica bloqueado. Nenhum teste deve gravar nos fornecedores.
 
 Para a retomada, os dois perfis em leitura podem operar sem origem de documentos. Conferir a mesma empresa, o campo de identificação, as três equipes, o modelo de Utilidade aprovado, o consentimento e o aceite do agente. A emissão exige a origem de documentos configurada e coincidente. Conferir que uma repetição do aceite não cria um segundo envio.

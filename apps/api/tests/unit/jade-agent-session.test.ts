@@ -12,6 +12,68 @@ const ask=(...answers:unknown[])=>vi.fn(async(_agent:string,_payload:unknown)=>a
 const initial=()=>jadeConversation.parse({});
 const confirmed=()=>jadeConversation.parse({intent:'SUPORTE',company:'Exemplo',demoConfirmed:true});
 describe('Jade | conversa no laboratório',()=>{
+ it('reconhece os cinco ramais já informados e não repete a pergunta ao pedir a equipe comercial',async()=>{
+  const first=await interpretJadeTurn(initial(),'Quero um orçamento para ampliar meu PABX e colocar cinco novos ramais.',ask({
+    ...commercial,summary:'Cinco novos ramais para o PABX',
+  }));
+  expect(first.state.proposal).toBe('HANDOFF');
+  expect(first.reply).not.toContain('?');
+  const send=ask({...jade,intent:'OUTRO',proposed_action:'ASK',summary:'',next_question:'O que você gostaria de incluir?'});
+  const next=await interpretJadeTurn(first.state,'Só os cinco ramais que mencionei. Quero falar com a equipe comercial, por favor.',send);
+  expect(next.state).toMatchObject({intent:'COMERCIAL',proposal:'HANDOFF',summary:'Cinco novos ramais para o PABX'});
+  expect(next.reply).toContain('equipe comercial');
+  expect(next.reply).not.toMatch(/\?|transferi você|encaminhei/iu);
+ });
+ it('pede o serviço só uma vez para uma proposta sem detalhes',async()=>{
+  const vague={...commercial,summary:'Pedido de orçamento',product:'',next_question:'O que quer incluir na proposta?'};
+  const first=await interpretJadeTurn(initial(),'Preciso de uma proposta',ask(vague));
+  expect(first.state.proposal).toBe('ASK');
+  const next=await interpretJadeTurn(first.state,'Quero incluir cinco ramais',ask(vague));
+  expect(next.state).toMatchObject({intent:'COMERCIAL',proposal:'HANDOFF'});
+  expect(next.reply).not.toContain('?');
+ });
+ it('preserva a proposta se o classificador não reconhecer a resposta breve',async()=>{
+  const before=jadeConversation.parse({intent:'COMERCIAL',proposal:'ASK',summary:'Pedido de proposta'});
+  const next=await interpretJadeTurn(before,'Cinco ramais.',ask({...commercial,product:'',intent:'OUTRO',proposed_action:'ASK'}));
+  expect(next.state).toMatchObject({intent:'COMERCIAL',proposal:'HANDOFF'});
+ });
+ it.each(['O que você gostaria de incluir?', ''])('não entra em ciclo se a IA insistir no ASK comercial "%s"',async next_question=>{
+   const vague={...commercial,summary:'Pedido de proposta',product:'',proposed_action:'ASK',next_question};
+   const a=await interpretJadeTurn(initial(),'Quero uma proposta',ask(vague));
+   const b=await interpretJadeTurn(a.state,'Preciso de ajuda para escolher',ask(vague));
+   expect(a.state.proposal).toBe('ASK');
+   expect(b.state).toMatchObject({intent:'COMERCIAL',proposal:'HANDOFF'});
+   expect(b.reply).toContain('equipe comercial');
+   expect(b.reply).not.toContain('?');
+ });
+ it('respeita a saída da conversa na coleta de detalhes da proposta',async()=>{
+   const before=jadeConversation.parse({intent:'COMERCIAL',proposal:'ASK'});
+   const r=await interpretJadeTurn(before,'Sair',ask(commercial));
+   expect(r.state.proposal).toBe('END');
+ });
+ it.each([
+   ['Quero falar com a equipe comercial, por favor.','COMERCIAL','equipe comercial'],
+   ['Pode me transferir para o suporte?','SUPORTE','equipe de suporte'],
+   ['Gostaria de conversar com o time do financeiro.','FINANCEIRO','equipe do financeiro'],
+   ['Não quero falar com o suporte, me passa pro comercial.','COMERCIAL','equipe comercial'],
+ ])('prioriza o destino solicitado em "%s" sem novo diagnóstico',async(msg,intent,destination)=>{
+   const send=ask(jade,help);
+   const r=await interpretJadeTurn(confirmed(),msg,send);
+   expect(r.state).toMatchObject({intent,proposal:'HANDOFF'});
+   expect(r.reply).toContain(destination);
+   expect(r.reply).not.toContain('?');
+   expect(send).toHaveBeenCalledOnce();
+ });
+ it.each(['Não quero falar com a equipe comercial.','Qual o horário para falar com o comercial?',
+    'Não.','Sem atendente, por favor.','Não quero atendente.','Prefiro não falar com o comercial.',
+    'Posso conhecer o PABX antes de falar com a equipe comercial?','Não tenho interesse em falar com o comercial.',
+    'Eu queria saber se existe uma equipe comercial.','Vocês oferecem PABX?',
+    'Como funciona a equipe comercial?','Não me transfira para o comercial.','Quero saber o horário para falar com um atendente comercial.',
+ ])('evita transferir por recusa ou consulta em "%s"',async message=>{
+   const before=jadeConversation.parse({intent:'COMERCIAL',proposal:'ASK'});
+   const r=await interpretJadeTurn(before,message,ask(commercial));
+   expect(r.state.proposal).toBe('ASK');
+ });
  it.each(['Qual aparelho ou aplicativo você usa?', 'Qual é a tecnologia do seu telefone?', 'O aparelho aparece registrado?', ''])('não pede de novo o telefone IP nem o registro ao receber "%s"',async next_question=>{
    const before=jadeConversation.parse({...confirmed(),issue:'Meu ramal não recebe ligação',scope:'individual',
      questions:['Qual é a tecnologia usada aí, como PABX ou outra?']});

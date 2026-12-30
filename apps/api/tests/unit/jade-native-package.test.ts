@@ -324,6 +324,82 @@ describe('Jade nativa no Flow',()=>{
    expect((await turn('Financeiro')).effects.map(e=>e.nodeId)).toEqual(['team_billing']);
  });
  it.each([
+   ['Comercial.', 'team_sales'],['Quero falar com a equipe comercial, por favor!', 'team_sales'],
+   ['Suporte!', 'team_support'],['Pode me passar para o financeiro?', 'team_billing'],
+ ])('usa o destino declarado após indisponibilidade da IA para %s',async(text,team)=>{
+   const {turn}=setup();
+   await turn('Olá');
+   expect((await turn('',null,'timeout')).state.waiting?.nodeId).toBe('clarify');
+   const result=await turn(text);
+   expect(result.effects.map(e=>e.nodeId)).toEqual([team]);
+   expect(result.state.variables.pedido).toBe(text);
+ });
+ it('prefere o pedido explícito ao classificador comercial vago sem perguntar novamente',async()=>{
+   const {turn}=setup();
+   await turn('Quero falar com a equipe comercial sobre cinco ramais.');
+   const result=await turn('','COMERCIAL_SEM_DETALHE');
+   expect(result.effects.map(e=>e.nodeId)).toEqual(['team_sales']);
+   expect(result.state.variables.intencao).toBe('PESSOA_COMERCIAL');
+ });
+ it.each([
+   ['Quero falar com o suporte, por favor.', 'SUPPORT','team_support'],
+   ['Pode me encaminhar para a equipe do financeiro?', 'BILLING','team_billing'],
+   ['Comercial.', 'SALES','team_sales'],
+ ])('considera a equipe solicitada em sales_detail e mantém a verificação do expediente para %s',async(text,sector,team)=>{
+   const {turn}=setup(new Date('2026-12-18T23:00:00Z'));
+   await turn('Tenho interesse');
+   expect((await turn('','COMERCIAL_SEM_DETALHE')).state.waiting?.nodeId).toBe('sales_detail');
+   const result=await turn(text);
+   expect(result.status).toBe('HANDOFF');
+   expect(result.effects.map(e=>e.nodeId)).toEqual(['closed',team]);
+   expect(result.state.variables).toMatchObject({setor:sector,pedido:text});
+ });
+ it.each([
+   ['Meu ramal está mudo. Não quero atendente.', 'SUPORTE'],
+   ['Segunda via sem atendente.', 'SEGUNDA_VIA'],
+   ['Não quero atendimento humano. O ramal não recebe.', 'SUPORTE'],
+ ])('uma recusa não aciona a transferência por palavra isolada em %s',async(text,intent)=>{
+   const {turn}=setup();
+   await turn(text);
+   const result=await turn('',intent);
+   expect(result.state.waiting?.nodeId).toBe('issue_identity');
+   expect(result.effects.some(e=>e.kind==='HANDOFF')).toBe(false);
+ });
+ it('não interpreta uma pergunta informativa como transferência no fallback',async()=>{
+   const {turn}=setup();
+   await turn('Oi');
+   await turn('',null,'timeout');
+   const result=await turn('Qual o horário para falar com a equipe comercial?');
+   expect(result.state.waiting?.nodeId).toBe('intent');
+   expect(result.effects.some(e=>e.kind==='HANDOFF')).toBe(false);
+ });
+ it('não aplica as regras da Jade a um grafo com IDs semelhantes sem o contrato nativo',async()=>{
+   const {prepared,published,turn}=setup();
+   const graph=published.get(prepared.rootId)!.graph;
+   for(const node of graph.nodes)delete node.data.jadeConfigVersion;
+   await turn('Oi');
+   await turn('',null,'timeout');
+   expect((await turn('Comercial.')).state.waiting?.nodeId).toBe('intent');
+ });
+ it('mantém o comportamento de uma cópia com destino de fallback alterado',async()=>{
+   const {prepared,published,turn}=setup();
+   const graph=published.get(prepared.rootId)!.graph;
+   graph.edges.find(edge=>edge.source==='fallback_sales'&&edge.port==='yes')!.target='tech_team';
+   await turn('Oi');
+   await turn('',null,'timeout');
+   const result=await turn('Quero falar com o comercial.');
+   expect(result.effects.some(e=>e.kind==='HANDOFF')).toBe(false);
+   expect(result.state.waiting?.nodeId).toBe('intent');
+ });
+ it('respeita o encerramento durante sales_detail',async()=>{
+   const {turn}=setup();
+   await turn('Tenho interesse');
+   await turn('','COMERCIAL_SEM_DETALHE');
+   const result=await turn('SAIR');
+   expect(result.status).toBe('COMPLETED');
+   expect(result.effects.some(e=>e.kind==='HANDOFF')).toBe(false);
+ });
+ it.each([
    ['PESSOA_SUPORTE','team_support'],['PESSOA_FINANCEIRO','team_billing'],['PESSOA_COMERCIAL','team_sales'],
  ] as const)('honours %s before starting an identity check or an ERP request',async(intent,team)=>{
    const {turn}=setup();

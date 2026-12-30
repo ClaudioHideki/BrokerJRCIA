@@ -3,6 +3,9 @@
 
 ## Jade nativa e caixa de API
 
+- [x] Limitar a coleta comercial a uma pergunta e respeitar pedidos explícitos de transferência nos [testes da Jade](docs/operations/jade-migracao.md#encaminhamento-por-equipe).
+- [ ] Confirmar a entrega em conversa real e a ausência de resposta simultânea do provedor anterior na janela de mudança da Operadora.
+
 - [x] Adicionar [entrada isolada do segundo app](docs/adr/0025-webhook-meta-parceiro.md) e deduplicar o identificador antes do cadastro de mídia. Testes em `meta-partner.test.ts` e `history-import-chatwoot.test.ts`.
 - [ ] Confirmar autorização do aplicativo de origem, credencial de saída, mídia real, recibos e handoff antes da mudança de tráfego.
 

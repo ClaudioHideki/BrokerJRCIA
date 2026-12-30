@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {parseJadeAgentReply,parseLabHelp,type JadeAgent} from './jade-agent-contracts.js';
 import {redactJadeText} from './jade-privacy.js';
+import {declinesOrAsksForInformation,handoffRequest,normalizeJadeText as normalize} from './jade-team-request.js';
 
 // Lab-only conversational facts. No ERP customer id, permission, address,
 // action arguments, active ticket or real identity assertion can live here.
@@ -24,8 +25,6 @@ export const jadeConversation=z.strictObject({
 });
 export type JadeConversation=z.infer<typeof jadeConversation>;
 type Ask=(agent:JadeAgent,payload:unknown)=>Promise<unknown>;
-const normalize=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase().replace(/[!?,.]+$/gu,'');
-const asksHuman=/(?:\b(?:falar|conversar|passar|passa|chamar|chama|transferir|transfere|quero|preciso|atendido|atendida|tem como|acionar)\b.{0,60}\b(?:pessoa|atendente|humano|humana|alguem|analista)\b|^(?:pessoa|atendente|humano|humana|atendimento humano)$)/u;
 const noId=/\b(?:nao (?:sei|tenho|lembro|consigo (?:passar|informar))|sem acesso)\b.{0,40}(?:empresa|protegido|cadastro|razao social|identificacao)/u;
 const physical=/\b(?:cabos?|energia|tomada|reinici\w*|deslig\w*|desconect\w*|reconect\w*|reset\w*|troqu\w*|retir\w*|plugue|fisic\w*)\b/u;
 const resolved=/\b(?:voltou a funcionar|esta funcionando agora|funcionou|resolvido|resolveu|normalizou|deu certo)\b/u;
@@ -91,19 +90,29 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
   };
   const human=()=>done('HANDOFF','Entendi. O próximo passo é falar com a equipe '+team[state.intent]+'. Neste teste, a conversa fica aqui.');
   const route=parseJadeAgentReply('jade',await ask('jade',payload()),message);
+  const request=handoffRequest(text);
+  const intent=request.intent??route.intent;
   // Keep the specialist for a short answer, including "sim" and "todos".
-  if(route.intent!=='OUTRO'&&route.intent!==state.intent){
-    state.intent=route.intent;
+  if(intent!=='OUTRO'&&intent!==state.intent){
+    state.intent=intent;
     state.summary='';
     state.awaitingNameConfirmation=false;
   }
   rememberCompany(state,route.facts.company_name,message);
   if(state.intent==='SUPORTE'&&!state.issue)state.issue=compact(message,360);
-  const humanRequested=asksHuman.test(text)&&!/\bnao (?:quero|preciso|precisa|desejo)\b.{0,35}(?:atendente|humano|pessoa)/u.test(text);
   if(route.summary)state.summary=compact(route.summary,480);
-  if(humanRequested)return human();
+  if(request.human)return human();
   if(state.intent!=='SUPORTE'&&state.intent!=='FINANCEIRO'){
-    if(state.intent==='COMERCIAL')return done('ASK',route.next_question||'Posso ajudar com a proposta. O que você gostaria de incluir?');
+    if(state.intent==='COMERCIAL'){
+      // Mirror the native Flow: collect a missing sales detail once, then simulate team_sales.
+      if(text==='sair')return done('END','Tudo bem. Se precisar de mais alguma coisa, estou por aqui.');
+      const product=normalize(route.product);
+      const detailed=(product.length>1&&product!=='outro'&&text.includes(product))||/\b(?:ramal|ramais|pabx)\b/u.test(text);
+      const answered=previous.intent==='COMERCIAL'&&previous.proposal==='ASK';
+      if(declinesOrAsksForInformation(text))return done('ASK','Podemos continuar por aqui. Que informação você precisa?');
+      if(detailed||answered)return human();
+      return done('ASK',route.next_question||'Posso ajudar com a proposta. O que você gostaria de incluir?');
+    }
     return done('ASK',route.next_question||({
       JRC_CONVERSAS:'O JRC Conversas reúne os atendimentos da equipe. Qual recurso você quer conhecer?',
       TRABALHE_CONOSCO:'Em que área você gostaria de trabalhar?',
