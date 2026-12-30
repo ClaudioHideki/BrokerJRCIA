@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {parseJadeAgentReply,parseLabHelp,type JadeAgent} from './jade-agent-contracts.js';
 import {redactJadeText} from './jade-privacy.js';
-import {declinesOrAsksForInformation,handoffRequest,normalizeJadeText as normalize} from './jade-team-request.js';
+import {declinesHandoff,declinesOrAsksForInformation,handoffRequest,hasSalesDetail,normalizeJadeText as normalize} from './jade-team-request.js';
 
 // Lab-only conversational facts. No ERP customer id, permission, address,
 // action arguments, active ticket or real identity assertion can live here.
@@ -22,6 +22,7 @@ export const jadeConversation=z.strictObject({
     result:z.string().max(180),evidence:z.string().max(240),
   })).refine(t=>Object.keys(t).length<=8).default({}),
   financialRequest:z.string().max(40).default(''),
+  salesDeclined:z.boolean().default(false),
 });
 export type JadeConversation=z.infer<typeof jadeConversation>;
 type Ask=(agent:JadeAgent,payload:unknown)=>Promise<unknown>;
@@ -101,16 +102,21 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
   rememberCompany(state,route.facts.company_name,message);
   if(state.intent==='SUPORTE'&&!state.issue)state.issue=compact(message,360);
   if(route.summary)state.summary=compact(route.summary,480);
+  if(request.human||state.intent!=='COMERCIAL'||previous.proposal==='END'||previous.company!==state.company)state.salesDeclined=false;
   if(request.human)return human();
+  const blocked=declinesOrAsksForInformation(text);
   if(state.intent!=='SUPORTE'&&state.intent!=='FINANCEIRO'){
     if(state.intent==='COMERCIAL'){
       // Mirror the native Flow: collect a missing sales detail once, then simulate team_sales.
       if(text==='sair')return done('END','Tudo bem. Se precisar de mais alguma coisa, estou por aqui.');
-      const product=normalize(route.product);
-      const detailed=(product.length>1&&product!=='outro'&&text.includes(product))||/\b(?:ramal|ramais|pabx)\b/u.test(text);
       const answered=previous.intent==='COMERCIAL'&&previous.proposal==='ASK';
-      if(declinesOrAsksForInformation(text))return done('ASK','Podemos continuar por aqui. Que informação você precisa?');
-      if(detailed||answered)return human();
+      if(state.salesDeclined)return done('ASK',declinesHandoff(text)?
+        'Tudo bem, podemos seguir nesta conversa.':'Se quiser falar com a equipe comercial mais tarde, é só pedir.');
+      if(blocked){
+        state.salesDeclined=declinesHandoff(text);
+        return done('ASK','Podemos continuar por aqui. Que informação você precisa?');
+      }
+      if(hasSalesDetail(text,route.product)||answered)return human();
       return done('ASK',route.next_question||'Posso ajudar com a proposta. O que você gostaria de incluir?');
     }
     return done('ASK',route.next_question||({
@@ -141,7 +147,8 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
     rememberCompany(state,fin.facts.company_name,message);
     state.summary=compact(fin.summary,480);
     if(fin.subintent!=='OTHER')state.financialRequest=fin.subintent;
-    if(fin.customer_wants_human||fin.proposed_action==='HANDOFF'||['NEGOTIATION','CANCELLATION','CONTESTATION'].includes(fin.subintent))return human();
+    if(fin.customer_wants_human||fin.proposed_action==='HANDOFF'||['NEGOTIATION','CANCELLATION','CONTESTATION'].includes(fin.subintent))
+      return blocked?done('ASK','Podemos continuar por aqui. Como posso ajudar com o financeiro?'):human();
     const prompt=identify();
     if(prompt)return prompt;
     if(fin.proposed_action==='END')return done('END','Tudo bem. Se precisar de mais alguma coisa, estou por aqui.');
@@ -163,7 +170,7 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
       state.tests[name]={result:compact(item.result,180),evidence:compact(item.evidence,240)};
   }
   if(support.customer_wants_human||support.proposed_action==='HANDOFF'&&
-    (state.demoConfirmed||noId.test(text)))return human();
+    (state.demoConfirmed||noId.test(text)))return blocked?done('ASK','Podemos continuar por aqui. Como posso ajudar com o suporte?'):human();
   if(support.diagnosis_status==='RESOLVED'&&support.proposed_action==='END'&&
     (resolved.test(text)&&!/\b(?:nao|nunca|ainda|mas)\b/u.test(text)||
     yes&&previous.intent==='SUPORTE'&&previous.proposal==='ASK'&&!previous.awaitingNameConfirmation&&

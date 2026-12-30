@@ -342,6 +342,51 @@ describe('Jade nativa no Flow',()=>{
    expect(result.state.variables.intencao).toBe('PESSOA_COMERCIAL');
  });
  it.each([
+   ['Quero falar com o suporte','COMERCIAL','PESSOA_SUPORTE','team_support'],
+   ['Quero falar com o financeiro','PESSOA_COMERCIAL','PESSOA_FINANCEIRO','team_billing'],
+   ['Quero falar com o comercial','PESSOA_FINANCEIRO','PESSOA_COMERCIAL','team_sales'],
+   ['Quero falar com o financeiro','PESSOA_SUPORTE','PESSOA_FINANCEIRO','team_billing'],
+   ['Quero uma proposta para cinco ramais','COMERCIAL_SEM_DETALHE','COMERCIAL','team_sales'],
+ ])('respeita o pedido já informado em %s quando o modelo responde %s',async(text,intent,target,team)=>{
+   const {turn}=setup();
+   await turn(text);
+   const result=await turn('',intent);
+   expect(result.state.variables).toMatchObject({pedido:text,intencao:target});
+   expect(result.effects.map(e=>e.nodeId)).toEqual([team]);
+ });
+ it.each([
+   'Não quero falar com um atendente',
+   'Qual horário para falar com a equipe de suporte?',
+   'não posso falar com o suporte',
+ ])('continua a conversa sem transferir ou repetir a pergunta após %s em sales_detail',async text=>{
+   const {turn}=setup();
+   await turn('Tenho interesse');
+   expect((await turn('','COMERCIAL_SEM_DETALHE')).state.waiting?.nodeId).toBe('sales_detail');
+   const result=await turn(text);
+   expect(result.state.waiting?.nodeId).toBe('info');
+   expect(result.state.variables).toMatchObject({pedido:text,intencao:'INFORMACAO'});
+   expect(result.effects.map(e=>e.nodeId)).toEqual(['info']);
+   expect(result.effects[0]?.payload.content).toContain(text);
+   const reply=await turn('','Podemos continuar por aqui.');
+   expect(reply.effects.map(e=>e.nodeId)).toEqual(['answer','continue']);
+   expect((await turn('Não')).status).toBe('COMPLETED');
+ });
+ it('uma pergunta de horário não vira venda mesmo se o modelo disser COMERCIAL',async()=>{
+   const {turn}=setup();
+   await turn('Qual o horário para conversar com o comercial?');
+   const result=await turn('','COMERCIAL');
+   expect(result.effects.map(e=>e.nodeId)).toEqual(['info']);
+ });
+ it('na falha da resposta informativa após recusa, mantém a equipe desativada',async()=>{
+   const {turn}=setup();
+   await turn('Tenho interesse');
+   await turn('','COMERCIAL_SEM_DETALHE');
+   await turn('Não quero falar com um atendente');
+   const fallback=await turn('',null,'timeout');
+   expect(fallback.effects.map(e=>e.nodeId)).toEqual(['clarify']);
+   expect((await turn('Financeiro!')).effects.map(e=>e.nodeId)).toEqual(['team_billing']);
+ });
+ it.each([
    ['Quero falar com o suporte, por favor.', 'SUPPORT','team_support'],
    ['Pode me encaminhar para a equipe do financeiro?', 'BILLING','team_billing'],
    ['Comercial.', 'SALES','team_sales'],

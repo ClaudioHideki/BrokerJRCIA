@@ -10,6 +10,8 @@ No laboratório, testar um orçamento de cinco ramais e um pedido explícito de 
 
 No executor nativo, conferir os testes de `jade-native-package.test.ts` com o grafo vigente. Eles cobrem a resposta com nome do time após indisponibilidade da IA, a troca de equipe durante o detalhamento comercial e o respeito ao expediente. Conferir a política da integração e os IDs da conta, caixa e equipes no ambiente de destino. Manter o agente individual vazio nas três filas. Um retorno incerto após aceitação exige conciliação antes de qualquer nova tentativa.
 
+Repetir a simulação com uma classificação de equipe propositalmente errada. Quando houver pedido explícito, a equipe solicitada tem prioridade. Um pedido de horário ou uma recusa durante a coleta de detalhes deve seguir o caminho de informação, sem atribuição automática. Se a resposta de informação falhar, a Jade pode pedir esclarecimento.
+
 ### Integrações externas
 
 Em `CORE_V1`, validar cada setor separadamente. Com o Bem-te-vi em `READ_ONLY` e o KSYS com `writeEnabled` desligado, o resultado de uma consulta que normalmente levaria a uma emissão ou abertura segue para revisão da equipe. A Jade não solicita confirmação de uma ação indisponível. Ao mudar o perfil com uma confirmação em andamento, verificar que o pedido pendente também fica bloqueado. Nenhum teste deve gravar nos fornecedores.

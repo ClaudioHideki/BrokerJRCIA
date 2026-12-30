@@ -1,5 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import {jadeConversation,interpretJadeTurn} from '../../src/modules/automations/jade-agent-session.js';
+import {handoffRequest,hasSalesDetail,normalizeJadeText} from '../../src/modules/automations/jade-team-request.js';
 const facts={cnpj:'',codcliente:null,company_name:'',contact_name:''};
 const common={summary:'Ramal mudo',next_question:'',missing_critical:[],confidence:0.9};
 const jade={...common,intent:'SUPORTE',facts,proposed_action:'ROUTE_HELP',product:'PABX',subintent:'ramal'};
@@ -12,6 +13,48 @@ const ask=(...answers:unknown[])=>vi.fn(async(_agent:string,_payload:unknown)=>a
 const initial=()=>jadeConversation.parse({});
 const confirmed=()=>jadeConversation.parse({intent:'SUPORTE',company:'Exemplo',demoConfirmed:true});
 describe('Jade | conversa no laboratório',()=>{
+ it.each([
+   ['Cinco ramais.','',true],['Quero um orçamento para telefonia móvel','Telefonia Móvel',true],
+   ['Quero uma proposta','PABX',false],['Não quero novos ramais','PABX',false],['Como funciona o PABX?','',false],
+ ] as const)('confere o detalhe comercial literal em "%s"',(text,product,expected)=>{
+   expect(hasSalesDetail(text,product)).toBe(expected);
+ });
+ it.each([
+   ['Suporte, por favor.','SUPORTE'],
+   ['Por gentileza, financeiro!','FINANCEIRO'],
+   ['Comercial por favor','COMERCIAL'],
+ ])('prioriza o pedido curto "%s" sobre a coleta de detalhes comerciais',async(message,intent)=>{
+   const before=jadeConversation.parse({intent:'COMERCIAL',proposal:'ASK'});
+   const r=await interpretJadeTurn(before,message,ask(commercial));
+   expect(r.state).toMatchObject({intent,proposal:'HANDOFF'});
+ });
+ it.each(['Não posso falar com o suporte.', 'Qual horário para falar com a equipe de suporte?',
+   'Não quero falar com um atendente.', 'Suporte, por favor, qual o horário de funcionamento?',
+ ])('não deixa o Help forçar uma transferência negada ou uma pergunta em "%s"',async message=>{
+   expect(handoffRequest(normalizeJadeText(message)).human).toBe(false);
+   const r=await interpretJadeTurn(confirmed(),message,ask(jade,{...help,customer_wants_human:true,proposed_action:'HANDOFF'}));
+   expect(r.state.proposal).toBe('ASK');
+ });
+ it('mantém a recusa comercial até um pedido positivo e não repete a pergunta',async()=>{
+   const first=await interpretJadeTurn(initial(),'Quero uma proposta',ask(commercial));
+   const declined=await interpretJadeTurn(first.state,'Não posso falar com a equipe comercial agora',ask(commercial));
+   expect(declined.state.proposal).toBe('ASK');
+   const detail=await interpretJadeTurn(declined.state,'Só quero incluir cinco ramais.',ask(commercial));
+   expect(detail.state.proposal).toBe('ASK');
+   expect(detail.reply).not.toBe(declined.reply);
+   expect(detail.reply).not.toBe(first.reply);
+   const next=await interpretJadeTurn(detail.state,'Agora pode me transferir para o Comercial',ask(commercial));
+   expect(next.state).toMatchObject({intent:'COMERCIAL',proposal:'HANDOFF',salesDeclined:false});
+   const refused=await interpretJadeTurn(detail.state,'Não, obrigado.',ask(commercial));
+   expect(refused.state).toMatchObject({proposal:'ASK',salesDeclined:true});
+   expect(refused.reply).not.toBe(detail.reply);
+ });
+ it('não encaminha uma consulta de horário ao Financeiro mesmo com sugestão do modelo',async()=>{
+   const route={...jade,intent:'FINANCEIRO',proposed_action:'ROUTE_FINANCEIRO'};
+   const result=await interpretJadeTurn(initial(),'Qual horário para falar com o financeiro?',
+     ask(route,{...billing,customer_wants_human:true,proposed_action:'HANDOFF'}));
+   expect(result.state.proposal).toBe('ASK');
+ });
  it('reconhece os cinco ramais já informados e não repete a pergunta ao pedir a equipe comercial',async()=>{
   const first=await interpretJadeTurn(initial(),'Quero um orçamento para ampliar meu PABX e colocar cinco novos ramais.',ask({
     ...commercial,summary:'Cinco novos ramais para o PABX',

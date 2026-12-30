@@ -1,6 +1,6 @@
 import {projectHttpResponse} from './http-projection.js';
 import {captureJadeQuestion,jadeModelInput,redactJadeText} from './jade-privacy.js';
-import {declinesOrAsksForInformation,handoffRequest,normalizeJadeText} from './jade-team-request.js';
+import {declinesOrAsksForInformation,handoffRequest,hasSalesDetail,normalizeJadeText} from './jade-team-request.js';
 import {ResponseFieldsSchema} from '@jrc/contracts';
 import {FlowScriptSchema,runFlowScript,WhatsAppFlowConfig,readFlowReply} from '@jrc/contracts';
 import { randomUUID } from 'node:crypto';
@@ -65,14 +65,22 @@ function compareAnswer(operator:string, actual:string, expected:string) {
 // Do not infer a destination in edited copies with different team routes.
 function hasNativeJadeTeams(graph:AutomationGraphV1){
   const categories=graph.nodes.find(n=>n.id==='intent'&&n.type==='ai-classify'&&n.data.target==='intencao')?.data.categories;
-  return Array.isArray(categories)&&next(graph,'intent','success')==='route'&&
+  const route=SwitchNodeConfigSchema.safeParse(graph.nodes.find(n=>n.id==='route'&&n.type==='switch')?.data);
+  if(!route.success||route.data.variable!=='intencao'||!Array.isArray(categories))return false;
+  const routesTo=(intent:string,node:string)=>categories.includes(intent)&&
+    selectSwitchPort(route.data,{intencao:intent})==='case-v'+intent&&next(graph,'route','case-v'+intent)===node;
+  return next(graph,'intent','success')==='route'&&routesTo('COMERCIAL','commercial')&&
+    routesTo('COMERCIAL_SEM_DETALHE','sales_detail')&&routesTo('INFORMACAO','info')&&
+    graph.nodes.some(n=>n.id==='info'&&n.type==='ai-generate'&&n.data.target==='resposta')&&
+    next(graph,'info','success')==='answer'&&next(graph,'answer')==='continue'&&
+    ['error','unknown','timeout'].every(port=>next(graph,'info',port)==='clarify')&&
     next(graph,'clarify')==='fallback_support'&&next(graph,'sales_detail')==='sales_exit'&&
-    next(graph,'sales_exit','no')==='commercial'&&([
+    next(graph,'sales_exit','yes')==='done'&&next(graph,'sales_exit','no')==='commercial'&&([
       ['PESSOA_SUPORTE','fallback_support','tech_team'],
       ['PESSOA_FINANCEIRO','fallback_billing','finance_team'],
       ['PESSOA_COMERCIAL','fallback_sales','commercial'],
-    ] as const).every(([intent,fallback,team])=>categories.includes(intent)&&
-      next(graph,'route','case-v'+intent)===team&&next(graph,fallback,'yes')===team&&next(graph,team)==='human');
+    ] as const).every(([intent,fallback,team])=>routesTo(intent,team)&&
+      next(graph,fallback,'yes')===team&&next(graph,team)==='human');
 }
 
 // A bare department is an answer only when Jade explicitly asks for a team.
@@ -115,7 +123,7 @@ export async function executeAutomation(
   const jadeConversation=nativeJade&&root.graph.nodes.some(node=>node.id==='jade_start'&&node.type==='start');
   const jadeTeams=jadeConversation&&stateVersion===2&&voiceEntry?.audioInputVersion===1&&hasNativeJadeTeams(root.graph);
   // Scoped to this admitted turn. Never reuse an answer from a previous wait.
-  let clarificationTeam:string|undefined,changedSalesTeam:'SUPPORT'|'BILLING'|undefined;
+  let clarificationTeam:string|undefined,salesReply:string|undefined;
   if(jadeConversation&&freshStart&&acceptsMessage)captureJadeQuestion(state,variables.message,false);
   if(freshStart&&!state.boxDirectory&&input.boxDirectory)state.boxDirectory=BoxDirectorySnapshotSchema.parse(runtimeJson(input.boxDirectory));
   assertRuntimeState(state);
@@ -286,10 +294,7 @@ export async function executeAutomation(
             if(jadeTeams&&published===root&&config.inputConfigVersion===2&&config.inputType==='text'&&
                config.variable==='pedido'&&typeof captured.value==='string'){
               if(waiting.id==='clarify')clarificationTeam=jadeTeamAnswer(captured.value);
-              if(waiting.id==='sales_detail'){
-                const team=jadeTeamAnswer(captured.value);
-                if(team==='SUPORTE'||team==='FINANCEIRO')changedSalesTeam=team==='SUPORTE'?'SUPPORT':'BILLING';
-              }
+              if(waiting.id==='sales_detail')salesReply=captured.value;
             }
             variables[config.variable]=runtimeJson(captured.value);current=next(published.graph,waiting.id)??null;
             trace.push({nodeId:waiting.id,type:waiting.type,label:waiting.label,input:{},output:{valid:true,inputType:config.inputType,port:'next'}});
@@ -573,17 +578,11 @@ export async function executeAutomation(
     if(node.type==='switch'){
       const config=SwitchNodeConfigSchema.parse(node.data);
       if(jadeTeams&&published===root&&node.id==='route'&&config.variable==='intencao'&&
-          variables.intencao==='COMERCIAL_SEM_DETALHE'){
-        const team=handoffRequest(normalizeJadeText(string(variables.pedido))).intent;
-        if(team&&config.cases.some(c=>c.value==='PESSOA_'+team))variables.intencao='PESSOA_'+team;
-      }
-      // Follow the published sales and human subflows, including business hours.
-      // Only an existing explicit branch may replace the sales default.
-      if(jadeTeams&&changedSalesTeam&&activeFrame?.automationId===root.automationId&&
-          activeFrame.child?.nodeId==='human'&&node.id==='sector'&&config.variable==='setor'&&variables.setor==='SALES'){
-        const selected=selectSwitchPort(config,{setor:changedSalesTeam});
-        if(selected!=='default'&&next(published.graph,node.id,selected)===(changedSalesTeam==='SUPPORT'?'team_support':'team_billing'))
-          variables.setor=changedSalesTeam;
+          ['COMERCIAL','COMERCIAL_SEM_DETALHE','PESSOA_COMERCIAL','PESSOA_SUPORTE','PESSOA_FINANCEIRO'].includes(string(variables.intencao))){
+        const text=normalizeJadeText(string(variables.pedido)),request=handoffRequest(text);
+        if(request.intent)variables.intencao='PESSOA_'+request.intent;
+        else if(!request.human&&declinesOrAsksForInformation(text))variables.intencao='INFORMACAO';
+        else if(variables.intencao==='COMERCIAL_SEM_DETALHE'&&hasSalesDetail(text))variables.intencao='COMERCIAL';
       }
       port=selectSwitchPort(config,variables);
       record.output={port};
@@ -598,6 +597,19 @@ export async function executeAutomation(
       const actual=normalize(runtimeText(variables[string(node.data.field)])),expected=normalize(renderFlowText(node.data.value,variables)),operator=string(node.data.operator);
       port=compareAnswer(operator,actual,expected)?'yes':'no';
       if(jadeTeams&&published===root&&node.data.comparisonMode==='JRC_NORMALIZED'){
+        // After the exit check, a change of mind uses Jade's existing public
+        // switch. No direct team dispatch or ERP action is performed here.
+        if(salesReply&&node.id==='sales_exit'&&node.data.field==='pedido'&&operator==='equals'&&expected==='sair'&&port==='no'){
+          const text=normalizeJadeText(salesReply),team=jadeTeamAnswer(salesReply);
+          if(team||(!handoffRequest(text).human&&declinesOrAsksForInformation(text))){
+            if(!team)captureJadeQuestion(state,salesReply,false);
+            variables.intencao=team?'PESSOA_'+team:'INFORMACAO';
+            current=next(root.graph,'intent','success')!;state.nodeId=current;
+            record.output={port,intencao:variables.intencao};
+            salesReply=undefined;
+            continue;
+          }
+        }
         if(clarificationTeam&&node.data.field==='pedido'&&operator==='equals'&&
             ['fallback_support','fallback_billing','fallback_sales'].includes(node.id)&&expected===clarificationTeam.toLowerCase())
           port='yes';
