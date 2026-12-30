@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { EvolutionGroupsClient } from '@jrc/providers';
 vi.mock('../../src/modules/tenancy/operational-limits.js', () => ({ requireActiveOrganization: vi.fn(), TenantOperationalError: class extends Error {} }));
 vi.mock('../../src/modules/attendance/repository.js', () => ({ lockAttendanceChannel: vi.fn() }));
 vi.mock('../../src/modules/whatsapp-groups/events.js', () => ({ reconcileWhatsAppGroupParticipation: vi.fn() }));
@@ -97,6 +98,54 @@ it.each([401, 404, 429, 500])('emits only bounded HTTP status %i alongside the s
   await expect(f.service.refresh({ organizationId: org, actorId: actor }, channel)).rejects.toMatchObject({ code: 'PROVIDER_REQUEST_FAILED' });
   expect(f.observer).toHaveBeenCalledWith(expect.objectContaining({ phase: 'CATALOG', safeCode: 'PROVIDER_REQUEST_FAILED', httpStatus }));
   expect(JSON.stringify(f.observer.mock.calls)).not.toContain('secret');
+});
+
+it('preserves the classification from a single simulated Evolution response up to the worker log', async () => {
+  const fetch = vi.fn(async () => Response.json({
+    status: 500, error: 'Internal Server Error', response: { message: 'rate-overlimit', detail: canary },
+  }, { status: 500 }));
+  const groups = new EvolutionGroupsClient({ baseUrl: 'https://engine.test', apiKey: 'test-key', fetch });
+  const error = await groups.list({ organizationId: org, requestId: 'catalog-test', deadline: new Date(Date.now() + 30000),
+    signal: new AbortController().signal }, 'synthetic').catch((err: unknown) => err);
+  const f = fixture('CATALOG', vi.fn(), error);
+  await expect(f.service.refresh({ organizationId: org, actorId: actor }, channel)).rejects.toMatchObject({ code: 'PROVIDER_REQUEST_FAILED' });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(f.observer).toHaveBeenCalledOnce();
+  expect(f.observer).toHaveBeenCalledWith(expect.objectContaining({ groupFailureKind: 'GROUP_RATE_LIMIT', httpStatus: 500 }));
+  expect(JSON.stringify(f.observer.mock.calls)).not.toContain(canary);
+});
+
+it.each(['GROUP_RATE_LIMIT', 'GROUP_SESSION_UNAVAILABLE', 'GROUP_METADATA_INCOMPLETE', 'GROUP_TIMEOUT', 'GROUP_UNCLASSIFIED'])(
+  'reports only the catalog 500 classification %s without logging provider content', async kind => {
+    const error = Object.defineProperty(Object.assign(new Error(canary), { code: 'PROVIDER_REQUEST_FAILED', httpStatus: 500 }),
+      'groupFailureKind', { value: kind });
+    const f = fixture('CATALOG', vi.fn(), error);
+    await expect(f.service.refresh({ organizationId: org, actorId: actor }, channel)).rejects.toMatchObject({ code: 'PROVIDER_REQUEST_FAILED' });
+    expect(f.observer).toHaveBeenCalledWith(expect.objectContaining({ httpStatus: 500, groupFailureKind: kind }));
+    expect(JSON.stringify(f.observer.mock.calls)).not.toContain(canary);
+    expect(f.state).toMatchObject({ recorded: 'PROVIDER_REQUEST_FAILED', busy: false, published: false });
+  });
+
+it('rejects arbitrary, inherited or lazy diagnostic values and ignores classifications outside catalog 500', async () => {
+  const getter = vi.fn(() => { throw new Error(canary); });
+  const kind = 'GROUP_TIMEOUT';
+  const base = { httpStatus: 500, code: 'PROVIDER_REQUEST_FAILED' };
+  for (const error of [
+    { ...base, groupFailureKind: canary },
+    Object.assign(Object.create({ groupFailureKind: kind }), base),
+    Object.defineProperty({ ...base }, 'groupFailureKind', { get: getter }),
+    { ...base, groupFailureKind: kind, httpStatus: 403 },
+    { ...base, groupFailureKind: kind, code: 'PROVIDER_TIMEOUT' },
+  ]) {
+    const f = fixture('CATALOG', vi.fn(), error);
+    await expect(f.service.refresh({ organizationId: org, actorId: actor }, channel)).rejects.toBeDefined();
+    expect(f.observer.mock.calls[0]![0]).not.toHaveProperty('groupFailureKind');
+    expect(JSON.stringify(f.observer.mock.calls)).not.toContain(canary);
+  }
+  const f = fixture('IDENTITY_BEFORE', vi.fn(), { ...base, groupFailureKind: kind });
+  await expect(f.service.refresh({ organizationId: org, actorId: actor }, channel)).rejects.toBeDefined();
+  expect(f.observer.mock.calls[0]![0]).not.toHaveProperty('groupFailureKind');
+  expect(getter).not.toHaveBeenCalled();
 });
 
 it.each([99, 600, 401.5, '401', NaN, { body: canary }])('ignores untrusted HTTP status metadata %#', async httpStatus => {

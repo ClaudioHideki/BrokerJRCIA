@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Diagnóstico do catálogo de grupos
+
+- [x] Classificar o erro 500 da consulta de grupos por evidência exata, sem reter o corpo da resposta, alterar o catálogo ou repetir a requisição.
+- [ ] Após publicação, confirmar a categoria de uma falha natural em `WHATSAPP_GROUP_CATALOG_REFRESH_FAILED` e verificar a próxima atualização bem-sucedida. Não atribuir a causa a uma sessão ou limitação sem evidência.
+
 ## Publicação e custo das filas
 
 - [x] Testar o sinal por empresa após commit, a configuração dos dois espelhos e o encerramento do executor isolado. [Critérios](docs/adr/0026-workers-e-sinais.md)

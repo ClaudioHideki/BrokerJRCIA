@@ -17,10 +17,13 @@ type WorkerPrincipal={organizationId:string;[workerAuthority]:true|'CENTRAL'};
 type CatalogPrincipal=GroupCatalogPrincipal|WorkerPrincipal;
 const isWorker=(principal:CatalogPrincipal):principal is WorkerPrincipal=>workerAuthority in principal;
 export type GroupCatalogFailurePhase = 'CAPTURE' | 'IDENTITY_BEFORE' | 'CATALOG' | 'IDENTITY_AFTER' | 'ENGINE_REVALIDATION' | 'COMMIT';
+const groupFailureKinds = z.enum(['GROUP_RATE_LIMIT', 'GROUP_SESSION_UNAVAILABLE',
+  'GROUP_METADATA_INCOMPLETE', 'GROUP_TIMEOUT', 'GROUP_UNCLASSIFIED']);
 export interface GroupCatalogFailureDiagnostic {
   phase: GroupCatalogFailurePhase;
   safeCode: string;
   httpStatus: number | null;
+  groupFailureKind?: z.infer<typeof groupFailureKinds>;
   elapsedMs: number;
   requestId: string;
   organizationId: string;
@@ -73,6 +76,16 @@ function diagnosticHttpStatus(error: unknown): number | null {
   // Read only an own data property; arbitrary provider getters are not diagnostic input.
   const value: unknown = Object.getOwnPropertyDescriptor(error, 'httpStatus')?.value;
   return typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+}
+function catalogHttpDiagnostic(error: unknown, phase: GroupCatalogFailurePhase, code: string) {
+  const httpStatus = diagnosticHttpStatus(error);
+  if (phase === 'CATALOG' && code === 'PROVIDER_REQUEST_FAILED' && httpStatus === 500 && error && typeof error === 'object') {
+    const value: unknown = Object.getOwnPropertyDescriptor(error, 'groupFailureKind')?.value;
+    // Do not forward the upstream error message, arbitrary strings or accessors.
+    const groupFailureKind = groupFailureKinds.options.find(kind => kind === value);
+    if (groupFailureKind) return { httpStatus, groupFailureKind };
+  }
+  return { httpStatus };
 }
 export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
   const key = Buffer.from(options.encryptionKey, 'base64');
@@ -223,7 +236,7 @@ export function createWhatsAppGroupCatalog(options: GroupCatalogOptions) {
         try {
           void Promise.resolve(options.onRefreshFailure?.({ phase,
             safeCode: diagnosticCodes.has(code) ? code : 'GROUP_CATALOG_UNAVAILABLE',
-            httpStatus: diagnosticHttpStatus(error),
+            ...catalogHttpDiagnostic(error, phase, code),
             elapsedMs: Math.max(0, Math.floor(performance.now() - startedAt)),
             requestId: lease, organizationId: org, channelId: channel })).catch(() => {});
         } catch { /* A failed observer is never a refresh failure. */ }
