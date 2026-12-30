@@ -12,6 +12,42 @@ const ask=(...answers:unknown[])=>vi.fn(async(_agent:string,_payload:unknown)=>a
 const initial=()=>jadeConversation.parse({});
 const confirmed=()=>jadeConversation.parse({intent:'SUPORTE',company:'Exemplo',demoConfirmed:true});
 describe('Jade | conversa no laboratório',()=>{
+ it.each(['Qual aparelho ou aplicativo você usa?', 'Qual é a tecnologia do seu telefone?', 'O aparelho aparece registrado?', ''])('não pede de novo o telefone IP nem o registro ao receber "%s"',async next_question=>{
+   const before=jadeConversation.parse({...confirmed(),issue:'Meu ramal não recebe ligação',scope:'individual',
+     questions:['Qual é a tecnologia usada aí, como PABX ou outra?']});
+   const tests=next_question?[]:[{name:'registro',result:'ok',evidence:'telefone registrado'}];
+   const msg='Uso um telefone IP. Ele aparece registrado e a ligação continua sem tocar.';
+   const r=await interpretJadeTurn(before,msg,ask(jade,{...help,next_question,facts:{...facts,tests}}));
+   expect(r.state.tests).toEqual({});
+   expect(r.reply).toMatch(/internas.*externas/iu);
+   const send=ask(jade,{...help,next_question:'Qual modelo de aparelho você usa?'});
+   const again=await interpretJadeTurn(r.state,'Só chamadas externas',send);
+   expect(send.mock.calls[1]?.[1]).toMatchObject({contexto:{suporte:{equipamento:'telefone IP',registro:'registrado'}}});
+   expect(again.reply).not.toMatch(/qual (?:aparelho|tecnologia)|registrado|internas.*externas/iu);
+ });
+ it('aceita uma pergunta nova com o relato reconhecido antes da pergunta',async()=>{
+   const next_question='Entendi que seu ramal usa telefone IP. Consegue confirmar se a falha ocorre nas chamadas internas?';
+   const r=await interpretJadeTurn({...confirmed(),scope:'individual'},'Meu ramal usa telefone IP e não toca.',ask(jade,{...help,next_question}));
+   expect(r.reply).toBe(next_question);
+ });
+ it('limpa os dados técnicos ao mudar de empresa ou iniciar nova ocorrência',async()=>{
+   const old=await interpretJadeTurn(confirmed(),'Uso um telefone IP. Está registrado mas não recebe chamadas.',ask(jade,help));
+   for(const newCase of [false,true]){
+     const route=newCase?jade:{...jade,facts:{...facts,company_name:'Empresa Nova'}};
+     const send=ask(route,help);
+     const next=await interpretJadeTurn(newCase?{...old.state,proposal:'END'}:old.state,'Na Empresa Nova o ramal falha',send);
+     expect(next.state).toMatchObject({device:'',registration:'',incoming:false});
+   }
+ });
+ it('não infere registro bem sucedido de uma negativa nem equipamento de uma pergunta',async()=>{
+   const r=await interpretJadeTurn(confirmed(),'O meu ramal não está registrado. Preciso de telefone IP?',ask(jade,help));
+   expect(r.state).toMatchObject({device:'',registration:'sem registro'});
+ });
+ it('não deixa um pedido de confirmação técnica solicitar tokens',async()=>{
+   const next_question='Pode confirmar o token para prosseguir?';
+   const r=await interpretJadeTurn(confirmed(),'Meu ramal não funciona',ask(jade,{...help,next_question}));
+   expect(r.reply).not.toMatch(/token/iu);
+ });
  it('mantém o ramal como assunto e para os testes quando o cliente pede uma pessoa',async()=>{
   const send=ask(jade,help);
   const first=await interpretJadeTurn(initial(),'Estou com problema no meu ramal',send);

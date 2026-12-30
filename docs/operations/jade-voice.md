@@ -4,6 +4,8 @@ O piloto inicia desligado. Ele se aplica a uma única versão publicada em uma o
 
 ## Editor
 
+No ensaio de 30/12 o Help voltou a perguntar pelo aparelho depois de o cliente informar que usava um telefone IP registrado. A pergunta alternativa ignorava a informação do cliente. O laboratório agora guarda na sessão o tipo de equipamento, o estado de registro e a indicação de falha de recebimento. Mesmo que a IA sugira repetir a pergunta ou que a citação seja descartada, o Help pode distinguir ligações internas e externas. A troca de empresa e uma nova ocorrência limpam essas informações. Os relatos não autorizam ações nem comprovam testes. A regressão em `jade-agent-session.test.ts` inclui uma negativa de registro e uma pergunta técnica precedida do reconhecimento do relato.
+
 O anexo WebM pode chegar como `video/webm` no Windows mesmo para gravações de voz. O seletor da Jade lê as dimensões da mídia antes de enviar o tipo de áudio para o servidor. A presença de vídeo, duração superior a 30 segundos ou tamanho acima de 2 MiB impedem o envio. O servidor verifica o conteúdo WebM/Opus. A regressão está em `JadeLab.test.tsx`.
 
 O Help só pode interpretar “sim” como resolução após pergunta direta e afirmativa sobre a recuperação do serviço, na mesma sequência de suporte. Perguntas negativas ou com alternativas exigem esclarecimento. O pedido de atendente mantém o relato inicial e o resumo atualizado. Os cenários estão em `jade-agent-session.test.ts`.
