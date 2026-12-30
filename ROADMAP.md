@@ -4,6 +4,7 @@
 O [webhook de segundo aplicativo](docs/operations/meta-partner.md) mantém uma caixa e um número por escopo. O aceite de produção depende de testes de entrada, autorização de resposta e mídia no canal designado.
 
 - [x] Montar a [Jade nativa](docs/adr/0021-jade-nativa.md) com subfluxos, voz, confirmação do cliente e transferência por time.
+- [x] Conferir o escopo da Jade também ao ativar o atendimento pelo canal, aproveitando a leitura de versões dos subfluxos.
 - [ ] Homologar os fornecedores e os recibos das duas pontas antes da [troca controlada de mensagens](docs/operations/jade-migracao.md).
 
 - [x] Mapear e exercitar as [142 opções configuráveis](docs/validation/flow-142-etapa2.md) com dados sintéticos e distinguir ensaio local de execução por fornecedor.

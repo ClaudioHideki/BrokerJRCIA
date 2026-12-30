@@ -6,16 +6,21 @@ import { AttendanceError } from './types.js';
 import { assertLocalHumanTarget } from './local-directory.js';
 import {boxTemplateRoutes} from '@jrc/contracts';
 import {postgresBoxProfileStore} from '../automations/box-routing-service.js';
+import {AutomationError} from '../automations/errors.js';
+import {assertJadeScope} from '../automations/jade-native-runtime.js';
+import type {PublishedAutomation} from '../automations/types.js';
 
 /** Common local admission for every native owner path. Remote policy/target
  * readiness belongs to asynchronous publication and, decisively, dispatch. */
 export async function assertHandoffBinding(tx:TenantTransaction,org:string,channelId:string,automationId:string,version:number){
-  const seen=new Set<string>();let mediaTransportChecked=false;
-  const visit=async(id:string,v:number):Promise<void>=>{
-    const key=`${id}:${v}`;if(seen.has(key))return;seen.add(key);
+  const seen=new Map<string,PublishedAutomation>();let mediaTransportChecked=false;
+  const visit=async(id:string,v:number):Promise<PublishedAutomation>=>{
+    const key=`${id}:${v}`,existing=seen.get(key);if(existing)return existing;
     const row=(await tx.query<{graph:AutomationGraphV1}>('SELECT graph FROM automation_versions WHERE organization_id=$1 AND automation_id=$2 AND version=$3',[org,id,v])).rows[0];
     if(!row)throw new AttendanceError('AUTOMATION_VERSION_NOT_FOUND',404);
     const parsed=AutomationGraphV1Schema.safeParse(row.graph);if(!parsed.success)throw new AttendanceError('AUTOMATION_PUBLISHED_GRAPH_INVALID',409);
+    const published={automationId:id,version:v,graph:parsed.data};
+    seen.set(key,published);
     const graph=parsed.data,reachable=new Set<string>(),walk=(nodeId:string)=>{if(reachable.has(nodeId))return;reachable.add(nodeId);for(const edge of graph.edges.filter(e=>e.source===nodeId))walk(edge.target);};
     if(boxTemplateRoutes(graph).length){
       const store=postgresBoxProfileStore(),profile=await store.read(tx,org,automationId,version,channelId,'ACTIVE');
@@ -43,6 +48,13 @@ export async function assertHandoffBinding(tx:TenantTransaction,org:string,chann
       }
       if(node.type==='subflow')await visit(String(node.data.automationId),Number(node.data.version));
     }
+    return published;
   };
-  await visit(automationId,version);
+  const root=await visit(automationId,version);
+  try{
+    assertJadeScope(org,{root,versions:[...seen.values()]},version,channelId);
+  }catch(error){
+    if(error instanceof AutomationError&&error.code==='JADE_NATIVE_SCOPE_REQUIRED')throw new AttendanceError(error.code,409);
+    throw error;
+  }
 }

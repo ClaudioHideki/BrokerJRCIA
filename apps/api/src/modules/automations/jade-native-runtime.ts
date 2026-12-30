@@ -29,7 +29,7 @@ export const jadeSteps={
  billing_lookup:'CHECK_BILLING',support_write:'CREATE_TICKET',billing_write:'SECOND_COPY',
 } as const;
 export type JadeStep=typeof jadeSteps[keyof typeof jadeSteps];
-export function assertJadeScope(org:string,snapshot:SubflowSnapshot,version:number,channel:string,env=process.env){
+export function assertJadeScope(org:string,snapshot:Pick<SubflowSnapshot,'root'|'versions'>,version:number,channel:string,env=process.env){
  const nodes=snapshot.versions.flatMap(flow=>flow.graph.nodes);
  const steps=nodes.filter(n=>n.type==='http'&&n.data.jadeConfigVersion!==undefined);
  if(!steps.length)return;

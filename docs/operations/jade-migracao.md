@@ -6,6 +6,10 @@
 
 ### Encaminhamento por equipe
 
+Na publicação e no vínculo, confira separadamente as permissões dos times e a configuração do servidor. O atalho de vínculo pela caixa usava a verificação comum de transferência sem conferir o escopo nativo da Jade. Agora a ativação confere a raiz e os subfluxos visitados antes de trocar o responsável pelo canal. O erro `JADE_NATIVE_SCOPE_REQUIRED` (409) pede revisão da empresa, canal, versão, destino, três times, identificação, ERP e voz. Corrija o escopo antes de tentar de novo. Não remova o responsável anterior para resolver esse aviso.
+
+A regressão `apps/api/tests/unit/jade-handoff-binding.test.ts` cobre o vínculo sem configuração na raiz e em subfluxo e a continuidade do HTTP comum. A validação local reutiliza os grafos lidos na transação. Ela não envia mensagens, não chama fornecedores e não comprova a disponibilidade das equipes no atendimento real.
+
 No laboratório, testar um orçamento de cinco ramais e um pedido explícito de contato com o Comercial. Um pedido com detalhes deve avançar sem repetir a pergunta. Para um interesse vago, informar o serviço na segunda mensagem. Verificar também recusa de transferência e pedido de horário. O laboratório indica a equipe e termina a simulação sem executar um handoff físico.
 
 No executor nativo, conferir os testes de `jade-native-package.test.ts` com o grafo vigente. Eles cobrem a resposta com nome do time após indisponibilidade da IA, a troca de equipe durante o detalhamento comercial e o respeito ao expediente. Conferir a política da integração e os IDs da conta, caixa e equipes no ambiente de destino. Manter o agente individual vazio nas três filas. Um retorno incerto após aceitação exige conciliação antes de qualquer nova tentativa.

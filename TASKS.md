@@ -3,6 +3,8 @@
 
 ## Jade nativa e caixa de API
 
+- [x] Aplicar a política da Jade na admissão comum dos vínculos, inclusive pelo atalho da caixa. [Caso e regressão](docs/operations/jade-migracao.md#encaminhamento-por-equipe).
+
 - [x] Limitar a coleta comercial a uma pergunta e respeitar pedidos explícitos de transferência nos [testes da Jade](docs/operations/jade-migracao.md#encaminhamento-por-equipe).
 - [ ] Confirmar a entrega em conversa real e a ausência de resposta simultânea do provedor anterior na janela de mudança da Operadora.
 
