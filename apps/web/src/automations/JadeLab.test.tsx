@@ -250,6 +250,39 @@ it('validates file duration and releases file references, showing text when the 
   expect(posts()[0]?.body.audio).toEqual({mimeType:'audio/ogg',base64:'YWJj'});
   expect(revoke).toHaveBeenCalledTimes(2);
 });
+it('recognizes audio-only WebM from Windows without accepting video or long clips',async()=>{
+  const {revoke}=browserAudio();
+  const create=document.createElement.bind(document);
+  let width=640,seconds=4.38;
+  vi.spyOn(document,'createElement').mockImplementation((tag:string,options?:ElementCreationOptions)=>{
+    const node=create(tag,options);
+    if(tag==='video')Object.defineProperties(node,{
+      videoWidth:{get:()=>width},videoHeight:{get:()=>width?480:0},duration:{get:()=>seconds},
+      src:{set(){node.dispatchEvent(new Event('loadedmetadata'));}},
+    });
+    return node;
+  });
+  const {posts}=openLab();
+  await screen.findByRole('option');
+  const attach=()=>{
+    const file=new File(['abc'],'nota.webm',{type:'video/webm'});
+    fireEvent.change(screen.getByLabelText('Anexar áudio'),{target:{files:[file]}});
+  };
+  attach();
+  expect(await screen.findByRole('alert')).toHaveTextContent('WebM');
+  width=0;seconds=31;
+  attach();
+  expect(await screen.findByRole('alert')).toHaveTextContent('30 segundos');
+  seconds=4.38;
+  attach();
+  await screen.findByText('Áudio pronto');
+  expect(revoke).toHaveBeenCalledTimes(3);
+  expect(posts()).toHaveLength(0);
+  fireEvent.click(button('Enviar'));
+  await screen.findByText(reply.reply);
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0]?.body.audio).toEqual({mimeType:'audio/webm',base64:'YWJj'});
+});
 it('aborts pending turns and ignores responses after clearing',async()=>{
   let complete!:(turn:typeof reply)=>void;
   const {request,posts}=openLab({answer:()=>new Promise(resolve=>{complete=resolve;})});

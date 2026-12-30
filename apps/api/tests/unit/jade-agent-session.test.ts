@@ -74,6 +74,27 @@ describe('Jade | conversa no laboratório',()=>{
   expect(next.state.issue).toMatch(/internet/);
   expect(next.state.questions).toHaveLength(1);
  });
+ it.each([
+  ['Ainda não funcionou?',false],
+  ['O ramal voltou a funcionar ou continua mudo?',false],
+  ['A ligação voltou a funcionar?',true],
+ ])('relaciona um sim com a pergunta anterior sem presumir resolução em “%s”',async(question,end)=>{
+  const old=jadeConversation.parse({...confirmed(),issue:'Ramal mudo',questions:[question]});
+  const next=await interpretJadeTurn(old,'Sim',ask(jade,{...help,diagnosis_status:'RESOLVED',proposed_action:'END'}));
+  expect(next.state.proposal).toBe(end?'END':'ASK');
+ });
+ it('não usa uma pergunta de um assunto anterior para encerrar suporte',async()=>{
+  const old=jadeConversation.parse({...confirmed(),intent:'FINANCEIRO',questions:['A ligação voltou a funcionar?']});
+  const next=await interpretJadeTurn(old,'sim',ask(jade,{...help,diagnosis_status:'RESOLVED',proposed_action:'END'}));
+  expect(next.state.proposal).toBe('ASK');
+ });
+ it('preserva o relato complementar ao pedir uma pessoa sem prolongar o diagnóstico',async()=>{
+  const summary='Ramal mudo, outro ramal também sem áudio';
+  const send=ask({...jade,summary});
+  const r=await interpretJadeTurn({...confirmed(),issue:'Ramal mudo'},'Testei outro ramal, também mudo. Preciso de um atendente',send);
+  expect(r.state).toMatchObject({issue:'Ramal mudo',proposal:'HANDOFF',summary});
+  expect(send).toHaveBeenCalledOnce();
+ });
  it('mantém a empresa e o relato quando a identificação chega no turno seguinte',async()=>{
   const a=await interpretJadeTurn(initial(),'Ramal mudo',ask(jade,help));
   const b=await interpretJadeTurn(a.state,'É a Exemplo',ask({...jade,facts:{...facts,company_name:'Exemplo'}},help));

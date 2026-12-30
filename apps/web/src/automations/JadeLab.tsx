@@ -223,9 +223,12 @@ function Player({clip}:{clip:Blob}){
 
 const fileError='Use um arquivo WebM, OGG ou MP4 com até 30 segundos e 2 MiB.';
 const micError='Não foi possível usar o microfone. Confira a permissão ou anexe um áudio.';
-function acceptsDuration(file:File,signal:AbortSignal){
+function acceptsClip(file:File,signal:AbortSignal,webm:boolean){
   return new Promise<boolean>(resolve=>{
-    const media=new Audio();
+    // Windows reports .webm as video/webm even for audio-only Opus recordings.
+    // Check the actual track dimensions before allowing an audio submission.
+    const video=webm?document.createElement('video'):null;
+    const media=video??new Audio();
     const url=URL.createObjectURL(file);
     const timer=setTimeout(cancel,6000);
     function cancel(){finish(false);}
@@ -240,6 +243,7 @@ function acceptsDuration(file:File,signal:AbortSignal){
     signal.addEventListener('abort',cancel,{once:true});
     media.onerror=cancel;
     media.onloadedmetadata=()=>{
+      if(video&&(video.videoWidth!==0||video.videoHeight!==0))return cancel();
       if(!Number.isFinite(media.duration)){
         // Some WebM recorders omit duration until the first seek.
         media.ondurationchange=()=>finish(media.duration>0&&media.duration<=30);
@@ -279,9 +283,11 @@ function Capture({disabled,onClip,onError,setCapturing}:{
   }
   async function prepare(blob:Blob,signal:AbortSignal){
     try{
-      const mimeType=formats.find(type=>type===blob.type.split(';')[0]?.trim().toLowerCase());
+      const type=blob.type.split(';')[0]?.trim().toLowerCase();
+      const ambiguousWebm=blob instanceof File&&/\.webm$/i.test(blob.name)&&(type==='video/webm'||!type);
+      const mimeType=ambiguousWebm?'audio/webm':formats.find(format=>format===type);
       if(!mimeType||!blob.size||blob.size>maxBytes)throw Error();
-      if(blob instanceof File&&!await acceptsDuration(blob,signal))throw Error();
+      if(blob instanceof File&&!await acceptsClip(blob,signal,mimeType==='audio/webm'))throw Error();
       if(signal.aborted)return;
       const base64=await readClip(blob,signal);
       if(!base64)throw Error();
@@ -334,7 +340,7 @@ function Capture({disabled,onClip,onError,setCapturing}:{
     {mode==='idle'?<>
       {format&&<button type="button" disabled={disabled} onClick={()=>void record()}>Gravar áudio</button>}
       <label className="jade-file">Anexar áudio<input type="file" aria-label="Anexar áudio" disabled={disabled}
-        accept={formats.join(',')} onChange={event=>{
+        accept={[...formats,'.webm'].join(',')} onChange={event=>{
           const file=event.target.files?.[0];event.target.value='';
           if(file&&!disabled&&!current.current)void prepare(file,begin('reading'));
         }}/></label>

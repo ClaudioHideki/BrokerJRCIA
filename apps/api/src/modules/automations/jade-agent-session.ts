@@ -27,6 +27,8 @@ const noId=/\b(?:nao (?:sei|tenho|lembro|consigo (?:passar|informar))|sem acesso
 const physical=/\b(?:cabos?|energia|tomada|reinici\w*|deslig\w*|desconect\w*|reconect\w*|reset\w*|troqu\w*|retir\w*|plugue|fisic\w*)\b/u;
 const resolved=/\b(?:voltou a funcionar|esta funcionando agora|funcionou|resolvido|resolveu|normalizou|deu certo)\b/u;
 const positive=/^(?:sim|isso|isso mesmo|correto|confirmo|certo|exato|pode ser)$/u;
+// A bare "sim" only settles a direct, positive question about recovery.
+const recoveryQuestion=/^(?:agora )?(?:(?:(?:o|a|seu|sua) )?(?:ramal|linha|ligacao|telefone|servico|audio|internet|sinal|problema) )?(?:ja |agora )?(?:voltou a funcionar|esta funcionando|funcionou|foi resolvido|normalizou|deu certo)(?: agora| normalmente)?$/u;
 const team={SUPORTE:'de suporte',FINANCEIRO:'do financeiro',COMERCIAL:'comercial',PRIVACIDADE:'de privacidade',
   TRABALHE_CONOSCO:'de recrutamento',JRC_CONVERSAS:'do JRC Conversas',OUTRO:'de atendimento'};
 const compact=(s:string,n:number)=>redactJadeText(s).slice(0,n);
@@ -73,8 +75,8 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
   rememberCompany(state,route.facts.company_name,message);
   if(state.intent==='SUPORTE'&&!state.issue)state.issue=compact(message,360);
   const humanRequested=asksHuman.test(text)&&!/\bnao (?:quero|preciso|precisa|desejo)\b.{0,35}(?:atendente|humano|pessoa)/u.test(text);
+  if(route.summary)state.summary=compact(route.summary,480);
   if(humanRequested)return human();
-  state.summary=compact(route.summary,480);
   if(state.intent!=='SUPORTE'&&state.intent!=='FINANCEIRO'){
     if(state.intent==='COMERCIAL')return done('ASK',route.next_question||'Posso ajudar com a proposta. O que você gostaria de incluir?');
     return done('ASK',route.next_question||({
@@ -129,7 +131,8 @@ export async function interpretJadeTurn(previous:JadeConversation,message:string
     (state.demoConfirmed||noId.test(text)))return human();
   if(support.diagnosis_status==='RESOLVED'&&support.proposed_action==='END'&&
     (resolved.test(text)&&!/\b(?:nao|nunca|ainda|mas)\b/u.test(text)||
-    yes&&!previous.awaitingNameConfirmation&&resolved.test(normalize(state.questions.at(-1)??''))))
+    yes&&previous.intent==='SUPORTE'&&previous.proposal==='ASK'&&!previous.awaitingNameConfirmation&&
+    recoveryQuestion.test(normalize(state.questions.at(-1)??''))))
     return done('END','Que bom que voltou a funcionar. Se precisar, estou por aqui.');
   const prompt=identify();
   if(prompt)return prompt;

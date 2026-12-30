@@ -4,6 +4,10 @@ O piloto inicia desligado. Ele se aplica a uma única versão publicada em uma o
 
 ## Editor
 
+O anexo WebM pode chegar como `video/webm` no Windows mesmo para gravações de voz. O seletor da Jade lê as dimensões da mídia antes de enviar o tipo de áudio para o servidor. A presença de vídeo, duração superior a 30 segundos ou tamanho acima de 2 MiB impedem o envio. O servidor verifica o conteúdo WebM/Opus. A regressão está em `JadeLab.test.tsx`.
+
+O Help só pode interpretar “sim” como resolução após pergunta direta e afirmativa sobre a recuperação do serviço, na mesma sequência de suporte. Perguntas negativas ou com alternativas exigem esclarecimento. O pedido de atendente mantém o relato inicial e o resumo atualizado. Os cenários estão em `jade-agent-session.test.ts`.
+
 Na área **Testar**, o laboratório do rascunho usa a credencial de IA da empresa. Os turnos passam pela Jade e, conforme o assunto, por Help ou Financeiro. Os três retornam propostas estruturadas. O laboratório só simula os próximos passos e não consulta cadastros, cria chamados, emite cobranças ou transfere conversas. Para ensaiar a identificação, dê um nome fictício à empresa e confirme. Nenhum nome informado no laboratório autoriza acesso a dados.
 
 O contexto é cifrado, restrito à empresa, ao usuário, ao rascunho e à credencial. Expira após quinze minutos de inatividade. Preserva até doze mensagens recentes, resumo, relato inicial, testes citados literalmente e até três perguntas técnicas. Uma mudança de empresa limpa a identificação simulada e os testes da anterior. O pedido de atendente interrompe as perguntas. A auditoria registra a reserva do turno, sem gravar a conversa ou o áudio.
