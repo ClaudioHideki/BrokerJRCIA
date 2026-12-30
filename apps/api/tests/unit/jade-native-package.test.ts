@@ -5,6 +5,7 @@ import { preparePortablePackage } from '../../src/modules/automation-integration
 import { createAutomationPackageService } from '../../src/modules/automation-integrations/package-service.js';
 import { assertAiCredentialPolicy } from '../../src/modules/automations/ai-policy.js';
 import { executeAutomation } from '../../src/modules/automations/engine.js';
+import { simulateConversation,type SimulationInput } from '../../src/modules/automations/simulation.js';
 import type { RuntimeState, PublishedAutomation } from '../../src/modules/automations/types.js';
 import { createJadePackage } from '../../src/modules/automations/jade-native-package.js';
 import { admitJadeAudio, markJadeReplies } from '../../src/modules/automations/jade-voice.js';
@@ -45,6 +46,46 @@ async function verifiedSupport(){
  return turn;
 }
 describe('Jade nativa no Flow',()=>{
+ const mockAI=(nodeId:string,output:string)=>({type:'AI_RESPONSE',nodeId,outcome:'success',output} as const);
+ const mockHttp=(nodeId:string,body:string)=>({type:'HTTP_RESPONSE',nodeId,outcome:'success',status:200,body} as const);
+ function simulateDraft(events:NonNullable<SimulationInput['events']>){
+   const {prepared,published}=setup();
+   return simulateConversation(published.get(prepared.rootId)!,{text:'Pedido fictício',events},async id=>published.get(id)!);
+ }
+ const link='https://identificacao.example.invalid/demo';
+ const identify=[mockHttp('issue_identity',link),mockHttp('wait_identity','VERIFIED')];
+ it('simula o recibo de identificação do subfluxo e abre o Help sem exibir um envelope HTTP',async()=>{
+   const result=await simulateDraft([mockAI('intent','SUPORTE'),...identify]);
+   expect(result.state.variables).toMatchObject({linkSeguro:link,validacao:'VERIFIED'});
+   expect(result.aiWait?.nodeId).toBe('help');
+   const invite=result.effects.find(e=>e.nodeId==='invite')?.payload.text;
+   expect(invite).toContain(link);
+   expect(invite).not.toContain('headers');
+ });
+ it.each(['support','billing'])('simula consulta %s sem pular a confirmação por escrito',async sector=>{
+   const sales=sector==='billing';
+   const events=[mockAI('intent',sales?'SEGUNDA_VIA':'SUPORTE'),...identify,
+     ...(sales?[]:[mockAI('help','CREATE_TICKET')]),mockHttp(sector+'_lookup','CLEAR')];
+   const result=await simulateDraft(events);
+   expect(result.wait?.nodeId).toBe(sector+'_confirm');
+   expect(result.state.variables.situacao).toBe('CLEAR');
+   expect(result.effects.some(e=>e.nodeId===sector+'_write')).toBe(false);
+   const denied=await simulateDraft([...events,{type:'MESSAGE',text:'NÃO'}]);
+   expect(denied.status).toBe('HANDOFF');
+   expect(denied.effects.some(e=>e.nodeId===sector+'_write')).toBe(false);
+   const receipt=await simulateDraft([...events,{type:'MESSAGE',text:'SIM'},mockHttp(sector+'_write','Recibo fictício')]);
+   expect(receipt.state.variables.comprovante).toBe('Recibo fictício');
+   expect(receipt.status).toBe('COMPLETED');
+ });
+ it('não aceita recusa, tempo limite ou um erro HTTP como validação da empresa',async()=>{
+   const prefix=[mockAI('intent','SUPORTE'),mockHttp('issue_identity',link)];
+   for(const event of [mockHttp('wait_identity','DENIED'),{type:'HTTP_RESPONSE',nodeId:'wait_identity',outcome:'timeout'} as const,
+     {type:'HTTP_RESPONSE',nodeId:'wait_identity',outcome:'server_error',status:500,body:'VERIFIED'} as const]){
+     const result=await simulateDraft([...prefix,event]);
+     expect(result.status).toBe('HANDOFF');
+     expect(result.effects.some(e=>e.nodeId==='help')).toBe(false);
+   }
+ });
  it('imports through the package service as six drafts with four locally bindable AI nodes',async()=>{
    const org=randomUUID(),graphs=new Map<string,AutomationGraphV1>();
    const service=createAutomationPackageService({

@@ -100,11 +100,14 @@ export async function simulateConversation(root:PublishedAutomation,input:Simula
 
       // Only the current turn proves this exact wait is HTTP, including a child subflow.
       // Historical aggregated effects cannot authorize a response to a later SQL/event wait.
-      if(result.wait?.kind!=='IO'||result.wait.nodeId!==event.nodeId||
-        !result.effects.some(effect=>effect.kind==='IO_HTTP'&&effect.nodeId===event.nodeId))
-        throw new Error('AUTOMATION_SIMULATION_HTTP_WAIT_MISMATCH');
+      const http=result.wait?.kind==='IO'&&result.wait.nodeId===event.nodeId
+        ?result.effects.find(effect=>effect.kind==='IO_HTTP'&&effect.nodeId===event.nodeId):undefined;
+      if(!http)throw new Error('AUTOMATION_SIMULATION_HTTP_WAIT_MISMATCH');
+      // The native Jade bridge returns a scalar URL, decision or receipt. Only
+      // the current Jade wait may interpret a synthetic success in that shape.
       const output=event.outcome==='timeout'||event.outcome==='unknown'
         ?{error:event.outcome==='timeout'?'AUTOMATION_HTTP_TIMEOUT':'AUTOMATION_HTTP_TRANSPORT_FAILED'}
+        :http.payload.jadeConfigVersion===1&&event.outcome==='success'?event.body
         :{status:event.status,headers:{},body:event.body};
       result=await run({text:'',eventType:'RESUME',now,payload:{outcome:event.outcome,output}},result.state);
     }else{

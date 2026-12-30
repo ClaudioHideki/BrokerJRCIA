@@ -4,6 +4,8 @@ O piloto inicia desligado. Ele se aplica a uma única versão publicada em uma o
 
 ## Editor
 
+O Simulador de blocos usa o corpo de sucesso dos passos internos da Jade como texto, no mesmo formato devolvido pelo conector nativo. Antes, o simulador mostrava o objeto HTTP no lugar do link e enviava até a identificação positiva para o time humano. Para ensaiar, use um link fictício em `issue_identity`, `VERIFIED` em `wait_identity` e `CLEAR` na consulta. A confirmação da gravação continua por escrito. `DENIED`, falhas e tempo limite preservam o encaminhamento humano. Blocos HTTP comuns continuam com seu contrato anterior. A regressão em `jade-native-package.test.ts` percorre os dois setores e não acessa serviços externos.
+
 No ensaio de 30/12 o Help voltou a perguntar pelo aparelho depois de o cliente informar que usava um telefone IP registrado. A pergunta alternativa ignorava a informação do cliente. O laboratório agora guarda na sessão o tipo de equipamento, o estado de registro e a indicação de falha de recebimento. Mesmo que a IA sugira repetir a pergunta ou que a citação seja descartada, o Help pode distinguir ligações internas e externas. A troca de empresa e uma nova ocorrência limpam essas informações. Os relatos não autorizam ações nem comprovam testes. A regressão em `jade-agent-session.test.ts` inclui uma negativa de registro e uma pergunta técnica precedida do reconhecimento do relato.
 
 O anexo WebM pode chegar como `video/webm` no Windows mesmo para gravações de voz. O seletor da Jade lê as dimensões da mídia antes de enviar o tipo de áudio para o servidor. A presença de vídeo, duração superior a 30 segundos ou tamanho acima de 2 MiB impedem o envio. O servidor verifica o conteúdo WebM/Opus. A regressão está em `JadeLab.test.tsx`.
