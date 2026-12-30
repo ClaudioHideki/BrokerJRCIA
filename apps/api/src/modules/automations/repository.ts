@@ -87,7 +87,23 @@ export interface AutomationRepository {
  recordUnknownOutbox(tx:TenantTransaction,org:string,id:string,leaseToken:string,error:string):Promise<boolean>;
 }
 
+// Never claim a voice turn just to poll its download. Keep the original event,
+// wait ID and attempt count, and let other conversations pass it in the queue.
+// The bound uses the database insertion time, not a provider-supplied timestamp.
+const jadeMediaReady=` and case when e.channel_id=$2 and e.automation_id=$3 and e.version=$4
+    and e.input->>'eventType'='MESSAGE' and (e.input ? 'jadeAudioWait' or e.input#>>'{inputMedia,kind}'='audio')
+    and e.input->>'messageId' ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  then not exists (
+    select 1 from messaging_messages m join messaging_media a
+      on a.organization_id=m.organization_id and a.channel_id=m.channel_id and a.id=m.media_id
+    where m.organization_id=e.organization_id and m.channel_id=e.channel_id and m.conversation_id=e.conversation_id
+      and m.id=(e.input->>'messageId')::uuid and m.direction='INCOMING' and m.source='CONTACT'
+      and a.source='META' and a.kind='audio' and a.status in ('PENDING','DOWNLOADING','STORING')
+      and a.created_at>statement_timestamp()-interval '12 seconds'
+  ) else true end`;
+
 export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):AutomationRepository{
+  const voice=loadJadeVoiceScope();
   const noPausedGroup = (org: string) => policy?.pausedOrganizations?.has(org)
     ? " AND NOT EXISTS (SELECT 1 FROM messaging_conversations conversation WHERE conversation.organization_id=e.organization_id AND conversation.id=e.conversation_id AND conversation.recipient_kind='GROUP')"
     : '';
@@ -181,12 +197,15 @@ export function createPostgresAutomationRepository(policy?:GroupPhysicalPolicy):
     await tx.query(`update automation_events set execution_id=$3,status='CONSUMED',consumed_at=now(),admitted_at=clock_timestamp() where organization_id=$1 and id=$2`,[row.org,row.eventId,created.id]);return {execution:created,resumed:false};
   },
   async claimExecution(tx,org,leaseToken,leaseMs){
+    const pilot=voice?.organizationId===org?voice:undefined;
+    const filter=pilot?jadeMediaReady:'';
+    const params=pilot?[org,pilot.channelId,pilot.automationId,pilot.version]:[org];
     const candidates=(await tx.query<{id:string;channelId:string}>(`select id,channel_id AS "channelId" from automation_executions e
-      where organization_id=$1 and ${runtimeTenantActive} ${noPausedGroup(org)} and (status='QUEUED' or (status='RUNNING' and lease_expires_at<now()))
-      order by updated_at,id limit 50`,[org])).rows;
+      where organization_id=$1 and ${runtimeTenantActive} ${noPausedGroup(org)} and (status='QUEUED' or (status='RUNNING' and lease_expires_at<now()))${filter}
+      order by updated_at,id limit 50`,params)).rows;
     for(const channel of [...new Set(candidates.map(row=>row.channelId))].sort())await lockAttendanceChannelRead(tx,org,channel);
-    const locked=(await tx.query<ExecutionRow>(`select ${executionColumns} from automation_executions where organization_id=$1 and id=any($2::uuid[])
-      and (status='QUEUED' or (status='RUNNING' and lease_expires_at<now())) order by id for no key update skip locked`,[org,candidates.map(row=>row.id)])).rows;
+    const locked=(await tx.query<ExecutionRow>(`select ${executionColumns} from automation_executions${pilot?' e':''} where organization_id=$1 and id=any(${pilot?'$5':'$2'}::uuid[])
+      and (status='QUEUED' or (status='RUNNING' and lease_expires_at<now()))${filter} order by id for no key update skip locked`,[...params,candidates.map(row=>row.id)])).rows;
     for(const candidate of candidates){
       const execution=locked.find(row=>row.id===candidate.id);if(!execution||!await authority(tx,{...execution,executionId:execution.id}))continue;
       return (await tx.query<ExecutionRow>(`update automation_executions set status='RUNNING',attempts=attempts+1,lease_token=$3,

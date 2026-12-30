@@ -7,7 +7,7 @@ import {lockAttendanceChannelRead,resolveAttendanceScope} from '../attendance/re
 import {runtimeAuthorityAllows} from '../attendance/runtime-authority.js';
 import {createJadeIdentityService} from '../jade-identity/service.js';
 import {createJadeIdentityStore} from '../jade-identity/store.js';
-import {createConfiguredJadeErp,type ConfiguredJadeErpOptions} from '../jade-identity/configured.js';
+import {CoreSchema,createConfiguredJadeErp,type ConfiguredJadeErpOptions} from '../jade-identity/configured.js';
 import type {JadeIdentityScope,JadeIdentityBinding} from '../jade-identity/contracts.js';
 import {createPostgresAutomationRepository,type OutboxRow} from './repository.js';
 import {jadeAction,jadeSteps,readJadeConfig,type JadeStep} from './jade-native-runtime.js';
@@ -112,6 +112,15 @@ export function createJadeBridge(env:NodeJS.ProcessEnv,options:Options){
  }
  const {erp,enabled}=adapters();
  if(!enabled)return null;
+ // A successful lookup alone does not mean the configured adapter can act.
+ // Keep this per sector and independent of the graph and model's proposal.
+ const core=CoreSchema.safeParse(policy.profiles);
+ const writable=core.success?{
+   SUPPORT:Boolean(core.data.ksys.writeEnabled&&core.data.ksys.requesterId&&core.data.ksys.typeId&&
+     core.data.ksys.itemId&&core.data.ksys.serviceId),
+   BILLING:Boolean(core.data.btv.mode==='EXECUTE'&&core.data.btv.billingField&&
+     core.data.btv.documentOrigin===policy.documentOrigin&&options.saveDocument),
+ }:null;
  const service=createJadeIdentityService({publicOrigin:policy.publicOrigin,secret,store,erp});
  async function dispatch(item:OutboxRow):Promise<OutboxDispatchResult>{
   const step=Object.hasOwn(jadeSteps,item.nodeId)?jadeSteps[item.nodeId as keyof typeof jadeSteps]:null;
@@ -136,8 +145,11 @@ export function createJadeBridge(env:NodeJS.ProcessEnv,options:Options){
     return s.waitId?{kind:'SENT'}:guarded(result('client_error','DENIED'));
   }
   if(!s.waitId||!s.customerRef)return guarded(result('client_error','REVIEW'));
+  const readOnly=writable!==null&&!writable[s.purpose];
   let confirmationId:string|undefined;
   if(step==='CREATE_TICKET'||step==='SECOND_COPY'){
+    // A pending confirmation may predate a change to read-only mode.
+    if(readOnly)return guarded(result('client_error','REVIEW'));
     if(!s.messageId||s.confirmationId||!s.subject)return reject();
     // A fresh incoming text on this conversation, after the lookup, is the sole
     // authority for a write. AI output or a manual variable cannot stand in for it.
@@ -163,6 +175,9 @@ export function createJadeBridge(env:NodeJS.ProcessEnv,options:Options){
     ...(s.chargeRef?{chargeRef:s.chargeRef}:{}),...(policy!.profiles.driver==='CORE_V1'?{documentOrigin:policy!.publicOrigin,redeemAtBroker:true,driver:'CORE_V1' as const}:
       policy!.documentOrigin?{documentOrigin:policy!.documentOrigin}:{})});
   if(action.outcome==='unknown')return reject();
+  // Route a completed read to the team without offering confirmation or
+  // reserving a charge for a second copy that cannot be issued.
+  if(readOnly&&action.output==='CLEAR')return guarded(result('success','REVIEW'));
   const reply=result(action.outcome,action.output);
   if(action.chargeRef&&reply.kind==='SENT')reply.commit=async tx=>{
     const row=await tx.query(`UPDATE jade_identity_results SET selected_charge_ref=$4 WHERE organization_id=$1

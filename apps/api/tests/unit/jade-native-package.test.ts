@@ -77,6 +77,14 @@ describe('Jade nativa no Flow',()=>{
    expect(receipt.state.variables.comprovante).toBe('Recibo fictício');
    expect(receipt.status).toBe('COMPLETED');
  });
+ it.each(['support','billing'])('em leitura, encaminha %s uma vez sem oferecer uma operação indisponível',async sector=>{
+   const billing=sector==='billing';
+   const result=await simulateDraft([mockAI('intent',billing?'SEGUNDA_VIA':'SUPORTE'),...identify,
+     ...(billing?[]:[mockAI('help','CREATE_TICKET')]),mockHttp(sector+'_lookup','REVIEW')]);
+   expect(result.status).toBe('HANDOFF');
+   expect(result.effects.filter(e=>e.kind==='HANDOFF').map(e=>e.nodeId)).toEqual(['team_'+sector]);
+   expect(result.effects.some(e=>[sector+'_confirm',sector+'_write','receipt'].includes(e.nodeId))).toBe(false);
+ });
  it('não aceita recusa, tempo limite ou um erro HTTP como validação da empresa',async()=>{
    const prefix=[mockAI('intent','SUPORTE'),mockHttp('issue_identity',link)];
    for(const event of [mockHttp('wait_identity','DENIED'),{type:'HTTP_RESPONSE',nodeId:'wait_identity',outcome:'timeout'} as const,

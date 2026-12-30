@@ -1,4 +1,3 @@
-import {setTimeout as wait} from 'node:timers/promises';
 import {z} from 'zod';
 import {AiCredentialPolicySchema,automationEntryConfig,isStoredOpenAIConversationModel,type AutomationInputMedia} from '@jrc/contracts';
 import {validateVoiceNote} from '@jrc/providers';
@@ -134,25 +133,20 @@ export function createJadeVoiceRuntime(options:Options):JadeVoiceRuntime|undefin
              !admitJadeAudio(scope,{...execution,status:'WAITING'},versionRow.graph,input))return;
         }else if(Object.keys(execution.state).length)return;
         await validate(tx);
-        const remote=await tx.query("select id from messaging_media where organization_id=$1 and channel_id=$2 and id=$3 and source='META' and kind='audio'",
+        // Claim admission already deferred recent downloads without holding a
+        // worker. On expiry recover by text, never sleep or transcribe later.
+        const remote=await tx.query<{status:string}>("select status from messaging_media where organization_id=$1 and channel_id=$2 and id=$3 and source='META' and kind='audio'",
           [org,channelId,input.mediaId]);
-        return remote.rowCount?input:undefined;
+        return remote.rows[0]?.status==='READY'?input:undefined;
       }).catch(()=>undefined);
       if(!ref)return {validate:async tx=>{await validate(tx);return null;}};
       let transcript:string|null=null;
       try{
         if(media){
-          let file;
-          for(const delay of [0,250,750,1250]){
-            if(delay)await wait(delay);
-            try{file=await media.read(org,ref.mediaId,mediaControl(job));break;}
-            catch(error){if(!(error instanceof Error)||error.message!=='MEDIA_NOT_READY')throw error;}
-          }
-          if(file){
-            validateVoiceNote(file);
-            const adapter=await speech(job,'transcribe',ref.messageId,execution.state.waiting?.nodeId??'jade-entry');
-            transcript=await transcribeJadeAudio(file,adapter,()=>transact(org,async tx=>{await validate(tx);return true;}));
-          }
+          const file=await media.read(org,ref.mediaId,mediaControl(job));
+          validateVoiceNote(file);
+          const adapter=await speech(job,'transcribe',ref.messageId,execution.state.waiting?.nodeId??'jade-entry');
+          transcript=await transcribeJadeAudio(file,adapter,()=>transact(org,async tx=>{await validate(tx);return true;}));
         }
       }catch{/* Revalidate authority before allowing the text-only recovery branch. */}
       return {validate:async(tx,current)=>{

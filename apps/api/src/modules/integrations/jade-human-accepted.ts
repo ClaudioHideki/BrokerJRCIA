@@ -33,7 +33,16 @@ type Resolve=(channel:MessagingChannel)=>Promise<Pick<MetaCloudClient,'findTempl
 export function readJadeReopen(env:NodeJS.ProcessEnv,resolve?:Resolve){
   if(!env.JADE_REOPEN_TEMPLATE_JSON||!resolve)return;
   const cfg=readJadeConfig(env);
-  if(!cfg?.teams||!cfg.documentOrigin||new Set(Object.values(cfg.teams)).size!==3||!JadeErpProfilesSchema.safeParse(cfg.profiles).success)return;
+  if(!cfg?.teams||new Set(Object.values(cfg.teams)).size!==3)return;
+  const profiles=JadeErpProfilesSchema.safeParse(cfg.profiles);
+  if(!profiles.success)return;
+  if('driver' in profiles.data){
+    const {btv,ksys}=profiles.data;
+    if(btv.organizationId!==cfg.organizationId||ksys.organizationId!==cfg.organizationId||!btv.documentField)return;
+    // Only a read-only CORE deployment can omit the document service.
+    if(!cfg.documentOrigin&&(btv.mode!=='READ_ONLY'||ksys.writeEnabled))return;
+    if(btv.mode==='EXECUTE'&&(!btv.billingField||btv.documentOrigin!==cfg.documentOrigin))return;
+  }else if(!cfg.documentOrigin)return;
   try{
     const template=model.parse(JSON.parse(env.JADE_REOPEN_TEMPLATE_JSON));
     const {organizationId,channelId,integrationId,accountId,inboxId,destinationRevision,automationId,version}=cfg;

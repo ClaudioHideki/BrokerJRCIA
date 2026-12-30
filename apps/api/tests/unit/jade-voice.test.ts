@@ -6,7 +6,8 @@ import {executeAutomation} from '../../src/modules/automations/engine.js';
 import {createAutomationEffectDispatcher} from '../../src/commands/automation-worker.js';
 import {authorizeJadeSpeech,createJadeVoiceRuntime} from '../../src/modules/automations/jade-voice-runtime.js';
 import {readManagedOpenAI} from '../../src/modules/automation-integrations/credentials.js';
-import type {OutboxRow} from '../../src/modules/automations/repository.js';
+import {createPostgresAutomationRepository,type OutboxRow} from '../../src/modules/automations/repository.js';
+import * as authority from '../../src/modules/attendance/runtime-authority.js';
 import type {PublishedAutomation,RuntimeInput} from '../../src/modules/automations/types.js';
 
 const id = (n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -26,7 +27,42 @@ const start:RuntimeInput = {eventType:'MESSAGE',now:new Date(),media:audio,text:
 const run = (input:RuntimeInput)=>executeAutomation(root,input,async()=>root);
 const policy={organizationId:id(4),channelId:id(5),automationId:id(3),version:5,credentialId:id(6),credentialRevision:1,
   inputNodes:['question'],replyNodes:['natural'],maxMonthlyCalls:25};
+it('keeps the ordinary claim unchanged and gates only the voice pilot before limiting candidates',async()=>{
+  async function selection(org:string,setting?:string){
+    vi.stubEnv('JADE_VOICE_SCOPE_JSON',setting);
+    const query=vi.fn(async(_sql:string,_args:unknown[])=>({rows:[],rowCount:0}));
+    await createPostgresAutomationRepository().claimExecution({query} as never,org,id(11),120000);
+    return query.mock.calls[0]!;
+  }
+  try{
+    const ordinary=await selection(policy.organizationId);
+    expect(ordinary[0]).not.toContain('messaging_media');
+    expect(await selection(policy.organizationId,JSON.stringify({...policy,organizationId:id(99)}))).toEqual(ordinary);
+    const [sql,parameters]=await selection(policy.organizationId,JSON.stringify(policy));
+    expect(parameters).toEqual([policy.organizationId,policy.channelId,policy.automationId,policy.version]);
+    expect(sql).toMatch(/messaging_media[\s\S]*limit 50/iu);
+  }finally{vi.unstubAllEnvs();}
+});
 describe('saída de voz no despacho canônico',()=>{
+  it('does not sleep or call the provider for expired pending media and rechecks human takeover',async()=>{
+    const native={...policy,integrationId:id(15),accountId:1,inboxId:62,destinationRevision:4};
+    const tx={query:async(sql:string)=>({rowCount:1,rows:[sql.includes('FROM messaging_messages')?audio:{...native,graph:root.graph,
+      connectionStatus:'READY',accountStatus:'READY',approvalStatus:'APPROVED',status:'PENDING'}]})} as never;
+    const read=vi.fn(async()=>{throw Error('MEDIA_NOT_READY');}),adapter=vi.fn();
+    const allowed=vi.spyOn(authority,'runtimeAuthorityAllows').mockResolvedValue(true);
+    try{
+      const runtime=createJadeVoiceRuntime({environment:{JADE_VOICE_SCOPE_JSON:JSON.stringify(policy),
+        JADE_NATIVE_CONFIG_JSON:JSON.stringify(native)},media:{read,writeUpload:vi.fn()},adapter,transact:(_,run)=>run(tx)})!;
+      const pending=await runtime.prepareInput({...policy,id:id(11),conversationId:id(12),leaseToken:id(13),state:{},
+        input:{eventType:'MESSAGE',messageId:audio.messageId,inputMedia:audio}} as never);
+      expect(allowed).toHaveBeenCalledOnce();
+      expect(read).not.toHaveBeenCalled();
+      expect(adapter).not.toHaveBeenCalled();
+      await expect(pending!.validate(tx,audio)).resolves.toBeNull();
+      allowed.mockResolvedValue(false);
+      await expect(pending!.validate(tx,audio)).rejects.toThrow('JADE_VOICE_AUTHORITY_LOST');
+    }finally{allowed.mockRestore();}
+  });
   it('will not start the adapter without a matching native destination scope',()=>{
     const native={organizationId:id(4),channelId:id(5),automationId:id(3),version:5,integrationId:id(15),
       accountId:1,inboxId:62,destinationRevision:4};

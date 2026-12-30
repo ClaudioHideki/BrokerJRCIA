@@ -2,6 +2,12 @@
 
 **Candidata de homologação, com ativação bloqueada.** O canal permanece com o provedor atual. Não remover a assinatura, transferir controle ou disparar uma mensagem para provar a instalação. A entrada no Broker, a entrega no JRC e a resposta pelo número oficial precisam de provas independentes.
 
+## Homologação sem gravação nos fornecedores
+
+Em `CORE_V1`, validar cada setor separadamente. Com o Bem-te-vi em `READ_ONLY` e o KSYS com `writeEnabled` desligado, o resultado de uma consulta que normalmente levaria a uma emissão ou abertura segue para revisão da equipe. A Jade não solicita confirmação de uma ação indisponível. Ao mudar o perfil com uma confirmação em andamento, verificar que o pedido pendente também fica bloqueado. Nenhum teste deve gravar nos fornecedores.
+
+Para a retomada, os dois perfis em leitura podem operar sem origem de documentos. Conferir a mesma empresa, o campo de identificação, as três equipes, o modelo de Utilidade aprovado, o consentimento e o aceite do agente. A emissão exige a origem de documentos configurada e coincidente. Conferir que uma repetição do aceite não cria um segundo envio.
+
 ## Contratos recebidos e limites
 
 O CORE BTV 3.9 permite buscar clientes por documento, código ou nome, consultar cobranças e solicitar segunda via. O CORE KSYS 3.13 permite localizar clientes, consultar chamados, abrir solicitações e conferir a criação. A exportação mostra como o n8n chama esses serviços. Ela não comprova autenticação, acesso permitido à empresa, disponibilidade, efeitos de escrita ou formato real de cada resposta. A execução direta usa os dois adaptadores do Broker. Ver [Bem-te-vi](jade-btv.md), [KSYS](jade-ksys.md) e [alternativa de contrato normalizado](jade-erp.md).
