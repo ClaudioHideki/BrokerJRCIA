@@ -55,9 +55,10 @@ export type JadeSpeechAdapter={
 };
 export function voiceReplyText(value:unknown):string|null{
   if(typeof value!=='string')return null;
-  const text=value.trim();
+  // A line break is a pause, not a reason to lose an otherwise safe reply.
+  const text=value.trim().replace(/(?:\r?\n)+/gu,' ');
   if(redactJadeText(text)!==text)return null;
-  if(!text||text.length>900||/\p{Cc}|[{}<>@\d]|https?:|www\.|[\p{L}]\.[\p{L}]|R\$|\b(?:senha|credencial|token|pix|CPF|CNPJ|boleto|protocolo|código|cobr[aã]nça|e-?mail|validaç[aã]o|link|confirma(?:r|ção)?|chave|segunda via|fatura)\b/iu.test(text))return null;
+  if(!text||text.length>900||/[\p{Cc}\p{N}{}<>@]|\[dado protegido\]|https?:|www\.|[\p{L}]\.[\p{L}]|R\$|\b(?:senha|credencial|token|pix|CPF|CNPJ|boleto|protocolo|código|cobr[aã]nça|e-?mail|validaç[aã]o|link|confirma(?:r|ção)?|chave|segunda via|fatura)\b/iu.test(text))return null;
   return text;
 }
 export async function transcribeJadeAudio(file:BinaryMedia,adapter:Pick<JadeSpeechAdapter,'transcribe'>,
@@ -89,8 +90,35 @@ const readback=z.object({
     audio:z.object({data:z.string().min(4).max(base64Limit),transcript:z.string().min(1).max(2048)}),
   })})]),
 });
+// The source still forbids digits. Only expand small, explicitly qualified counts
+// in the provider transcript. No conversion for IDs, dates, amounts or fractions.
+const counts=['','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez',
+  'onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove','vinte'];
+function spokenCount(_:string,digits:string,suffix:string){
+  const raw=suffix.trim();
+  const unit=raw==='h'?(digits==='1'?'hora':'horas'):raw;
+  const feminine=/^(?:hora|linha|ligação|ligações|chamada|pessoa|tentativa|vez)/u.test(unit);
+  const count=digits==='24'?'vinte e quatro':feminine&&digits==='1'?'uma':
+    feminine&&digits==='2'?'duas':counts[Number(digits)];
+  return count+' '+unit;
+}
 function words(value:string){
-  return value.normalize('NFC').toLocaleLowerCase('pt-BR').replace(/[\p{P}\s]+/gu,' ').trim();
+  return value.normalize('NFC').toLocaleLowerCase('pt-BR')
+    .replace(/(?<!\S)([1-9]|1\d|20|24)(\s*h|\s+(?:horas?|minutos?|segundos?|dias?|ramal|ramais|linhas?|ligação|ligações|chamadas?|aparelhos?|pessoas?|tentativas?|vez|vezes|testes?))(?![\p{L}\p{N}])/gu,spokenCount)
+    .replace(/(?<!\p{L})(?:jota|j)[ .-]+(?:[eé]rre|r)[ .-]+c[êe]?(?!\p{L})/gu,'jrc')
+    .replace(/(?<!\p{L})p[êe]?[ .-]+[aá][ .-]+b[êe]?[ .-]+(?:xis|x)(?!\p{L})/gu,'pabx')
+    .replace(/(?<!\p{L})u[ .-]+(?:[eé]rre|r)[ .-]+[aá](?!\p{L})/gu,'ura')
+    .replace(/(?<!\p{L})(?:[eé]sse|s)[ .-]+i[ .-]+p[êe]?(?!\p{L})/gu,'sip')
+    .replace(/\bwi[ -]fi\b/gu,'wifi').replace(/\bwhats app\b/gu,'whatsapp')
+    // A pause after a negation can reverse the meaning of an instruction.
+    .replace(/\b(não|nunca|jamais)\s*[,;:.!?…](?=[\p{P}\s]*\p{L})/gu,'$1| ')
+    .replace(/[“”"'‘’.,:;!?…()\s]+/gu,' ').trim();
+}
+export function jadeReadbackMatches(expected:string,transcript:string):boolean{
+  const text=voiceReplyText(expected);
+  if(!text||!transcript||transcript.length>2048)return false;
+  const approved=words(text);
+  return !!approved&&words(transcript)===approved;
 }
 // Authorize only a reading of the existing text, never a second model-generated reply.
 function parseReadback(response:Uint8Array,input:string){
@@ -100,8 +128,7 @@ function parseReadback(response:Uint8Array,input:string){
   const result=readback.safeParse(data);
   if(!result.success)throw Error('JADE_VOICE_INVALID_RESPONSE');
   const {audio}=result.data.choices[0].message;
-  const expected=words(input);
-  if(!expected||words(audio.transcript)!==expected)throw Error('JADE_VOICE_INVALID_RESPONSE');
+  if(!jadeReadbackMatches(input,audio.transcript))throw Error('JADE_VOICE_INVALID_RESPONSE');
   const bytes=Buffer.from(audio.data,'base64');
   if(!bytes.length||bytes.length>audioLimit||bytes.toString('base64')!==audio.data)throw Error('JADE_VOICE_INVALID_RESPONSE');
   return new Uint8Array(bytes);

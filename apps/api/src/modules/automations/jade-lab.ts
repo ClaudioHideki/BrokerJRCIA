@@ -6,6 +6,7 @@ import {createIntegrationSecrets} from '../integrations/secrets.js';
 import {AutomationError} from './errors.js';
 import {requireAutomationDraftAccess} from './service.js';
 import {redactJadeText} from './jade-privacy.js';
+import {jadeConversation} from './jade-agent-session.js';
 import {runJadeLabTurn,type JadeLabCredential,type JadeLabTurnInput,type JadeLabTurnResult} from './jade-lab-openai.js';
 
 const positive=z.number().int().positive();
@@ -16,7 +17,7 @@ export const JadeLabInput=z.strictObject({
  audio:z.strictObject({mimeType:z.enum(['audio/webm','audio/ogg','audio/mp4']),
    base64:z.string().min(4).max(4*Math.ceil(2*1024*1024/3)).base64()}).optional()
 }).refine(data=>!!data.audio!==!!data.message);
-const memory=z.strictObject({expires:positive,history:z.array(z.strictObject({
+const memory=z.strictObject({expires:positive,state:jadeConversation.optional(),history:z.array(z.strictObject({
  role:z.enum(['user','assistant']),content:z.string().min(1).max(2048)
 })).max(12)});
 type LabScope={org:string;actor:string;id:string};
@@ -39,11 +40,13 @@ export function createJadeLab(options:Options){
   const {revision,credentialId,credentialRevision,turnId,audio}=input;
   const scope=JSON.stringify([org,actor,id,revision,credentialId,credentialRevision]);
   let history:z.infer<typeof memory>['history']=[];
+  let agentState=jadeConversation.parse({});
   if(input.context){
    try{
     const decoded=memory.parse(JSON.parse(seal.decrypt(scope,input.context)));
     if(decoded.expires<=Date.now())throw Error('expired');
     history=decoded.history;
+    if(decoded.state)agentState=decoded.state;
    }catch{throw new AutomationError('JADE_LAB_CONTEXT_INVALID',409)}
   }
   const credential=await options.resolve(org,credentialId).catch(()=>{throw denied()});
@@ -75,8 +78,7 @@ export function createJadeLab(options:Options){
    if(!(await tx.query(`select id from automation_credentials where organization_id=$1 and id=$2 and revision=$3
     and type='AI_PROVIDER' and status='ACTIVE' for share`,[org,credentialId,credentialRevision])).rowCount)throw denied();
    const instructions=redactJadeText(info.data.content.replace(/\{\{[^{}]*\}\}/gu,'')).slice(0,4096);
-   const ceiling=direct?0:estimateAiCost(chat,{inputTokens:8192+Buffer.byteLength(JSON.stringify(history))+Buffer.byteLength(instructions)
-      +(audio?8192:Buffer.byteLength(input.message!)),outputTokens:400});
+   const ceiling=direct?0:2*estimateAiCost(chat,{inputTokens:32768,outputTokens:900});
    await tx.query("select pg_advisory_xact_lock(hashtextextended('jade-lab:'||$1::text,0))",[org]);
    if((await tx.query('select id from automation_io_audit where organization_id=$1 and id=$2',[org,turnId])).rowCount)
      throw new AutomationError('JADE_LAB_DUPLICATE',409);
@@ -95,11 +97,12 @@ export function createJadeLab(options:Options){
    return {instructions,...(direct===undefined?{manualModel:chat.name}:{})};
   });
   try{
-   const result=await (options.run??runJadeLabTurn)({credential,history,...turn,
+   const result=await (options.run??runJadeLabTurn)({credential,history,agentState,...turn,
     ...(audio?{audio}:{message:input.message!}),signal:AbortSignal.timeout(55000)});
-   const next=memory.parse({expires:Date.now()+15*60_000,history:[...history,
+   const {state,...response}=result;
+   const next=memory.parse({state,expires:Date.now()+15*60_000,history:[...history,
      {role:'user',content:result.transcript},{role:'assistant',content:result.reply}].slice(-12)});
-   return {...result,context:seal.encrypt(scope,JSON.stringify(next))};
+   return {...response,context:seal.encrypt(scope,JSON.stringify(next))};
   }catch(error){
    const code=error instanceof Error?error.message:'';
    if(code==='JADE_LAB_CREDENTIAL_UNAVAILABLE')throw denied();

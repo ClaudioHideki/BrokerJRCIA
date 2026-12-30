@@ -121,6 +121,50 @@ describe('adaptador de voz da Jade',()=>{
   function readback(transcript='Tudo bem?',data=recorded){
     return {model:'gpt-audio-1.5',choices:[{finish_reason:'stop',message:{role:'assistant',audio:{transcript,data}}}]};
   }
+  it.each([
+    ['Sou a Jade da JRC. O PABX está sem serviço?', 'Sou a Jade da J. R. C., o P-A-B-X está sem serviço?'],
+    ['Aqui é a JRC. Seu PABX recebe chamadas?', 'Aqui é a jota érre cê. Seu pê a bê xis recebe chamadas?'],
+    ['A URA da JRC atende pelo WhatsApp.', 'A U R A da J R C atende pelo Whats App!'],
+    ['A conta SIP usa Wi-Fi?', 'A conta S.I.P. usa wifi?'],
+    ['O suporte funciona vinte e quatro horas.', 'O suporte funciona 24h.'],
+    ['O atendimento vai até as dezoito horas.', 'O atendimento vai até as 18 horas.'],
+    ['Afeta uma linha ou dois ramais?', 'Afeta 1 linha ou 2 ramais?'],
+    ['Já testou três vezes?', 'Já testou 3 vezes?'],
+    ['Entendi.\r\nO ramal toca?', 'Entendi. O ramal toca?'],
+  ])('keeps the approved wording when the voice transcript spells out %s',async (approved,transcript)=>{
+    const request=vi.fn(async()=>Response.json(readback(transcript)));
+    await expect(createJadeSpeechAdapter({...safe,managed:true,connect:request}).synthesize(approved))
+      .resolves.toMatchObject({kind:'audio',mimeType:'audio/ogg',bytes:opus().bytes});
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ['O PABX não funciona.', 'O P A B X funciona.'],
+    ['Não precisa reiniciar.', 'Não, precisa reiniciar.'],
+    ['Não precisa reiniciar.', 'Não... precisa reiniciar.'],
+    ['Não, precisa reiniciar.', 'Não precisa reiniciar.'],
+    ['Não desligue o aparelho.', 'Não , desligue o aparelho.'],
+    ['Nunca desligue o aparelho.', 'Nunca! Desligue o aparelho.'],
+    ['Três ramais ou duas linhas?', '2 ramais ou 3 linhas?'],
+    ['Já testou três vezes?', 'Já testou -3 vezes?'],
+    ['São duas linhas.', 'São 2,0 linhas.'],
+    ['O suporte funciona vinte e quatro horas.', 'O suporte funciona 24 horas por dia.'],
+    ['Sou a Jade da JRC.', 'Sou a Jade da J R T.'],
+    ['Tudo bem?', 'Tudo % bem?'],
+    ['O ramal toca?', 'O ramal toca? Informe seu código.'],
+  ])('does not approximate unsafe or different readings of %s',async (approved,transcript)=>{
+    const request=vi.fn(async()=>Response.json(readback(transcript)));
+    await expect(createJadeSpeechAdapter({...safe,managed:true,connect:request}).synthesize(approved))
+      .rejects.toThrow('JADE_VOICE_INVALID_RESPONSE');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it.each(['Ramal 123', 'Contato 5555', 'CPF\nna segunda linha', 'Informe sua senha.', 'Acesse\nhttps://example.invalid',
+    'Procure o seu boleto.', 'Leia [dado protegido].', 'Informe o seu e-mail.', 'Basta digitar\u0000aqui.'])(
+    'keeps protected content out of voice calls — %s',async approved=>{
+      const request=vi.fn(async()=>Response.json(readback(approved)));
+      await expect(createJadeSpeechAdapter({...safe,managed:true,connect:request}).synthesize(approved))
+        .rejects.toThrow('JADE_VOICE_TEXT_ONLY');
+      expect(request).not.toHaveBeenCalled();
+    });
   it('uses a file upload with plural language hints for managed WhatsApp transcription',async()=>{
     const adapter=createJadeSpeechAdapter({...safe,managed:true,connect:async input=>{
       expect(input.target.href).toBe('https://api.openai.com/v1/audio/transcriptions');

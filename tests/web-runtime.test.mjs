@@ -1,5 +1,5 @@
-import { afterEach, expect, it } from 'vitest';
-import { createServer } from 'node:http';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createServer, globalAgent } from 'node:http';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +23,25 @@ it('serves SPA routes, blocks traversal and proxies only API without forged forw
   expect((await fetch(origin+'/v1/test', {headers: { 'x-forwarded-for': 'spoof', origin:'https://client.example' }})).status).toBe(200);
   expect(seen['x-forwarded-for']).toBeUndefined(); expect(seen.origin).toBe('https://client.example');
   expect(await (await fetch(origin+'/ready')).json()).toEqual({ok:true});
+});
+
+it('grants 60 seconds only to the exact Jade lab POST and keeps all other proxy timeouts', async () => {
+  const apiOrigin = await listen(createServer((_req, res) => res.end('ok')));
+  const origin = await listen(createWebServer({ apiOrigin }));
+  const path = '/v1/automations/00000000-0000-4000-8000-000000000001/jade-lab';
+  const upstream = vi.spyOn(globalAgent, 'addRequest');
+  try {
+    for (const [method, url, timeout] of [
+      ['POST', path, 60_000], ['GET', path, 35_000], ['POST', path + '?x=1', 35_000],
+      ['POST', path + '/other', 35_000], ['POST', '/v1/automations/invalid/jade-lab', 35_000],
+      ['POST', path.replace('/jade-lab', '/simulate'), 35_000], ['GET', '/ready', 35_000],
+    ]) {
+      upstream.mockClear();
+      expect(await (await fetch(origin + url, { method })).text()).toBe('ok');
+      expect(upstream).toHaveBeenCalledOnce();
+      expect(upstream.mock.calls[0][1].timeout).toBe(timeout);
+    }
+  } finally { upstream.mockRestore(); }
 });
 
 it('permits microphone and blob playback only on the direct, top-level Flow test document', async () => {

@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { validateAutomationGraph } from '@jrc/contracts';
+import { AiNodeConfigSchema, openAIConversationModels, validateAutomationGraph, type AutomationGraphV1 } from '@jrc/contracts';
 import { preparePortablePackage } from '../../src/modules/automation-integrations/portable-package.js';
+import { createAutomationPackageService } from '../../src/modules/automation-integrations/package-service.js';
+import { assertAiCredentialPolicy } from '../../src/modules/automations/ai-policy.js';
 import { executeAutomation } from '../../src/modules/automations/engine.js';
 import type { RuntimeState, PublishedAutomation } from '../../src/modules/automations/types.js';
 import { createJadePackage } from '../../src/modules/automations/jade-native-package.js';
+import { admitJadeAudio, markJadeReplies } from '../../src/modules/automations/jade-voice.js';
 
 function setup(now=new Date('2026-12-29T14:00:00Z')){
  const prepared=preparePortablePackage(createJadePackage(),randomUUID);
@@ -19,8 +22,10 @@ function setup(now=new Date('2026-12-29T14:00:00Z')){
    published.set(flow.id,{automationId:flow.id,version:1,runtimeStateVersion:2,graph:flow.graph});
  }
  let state:RuntimeState|undefined;
- async function turn(text:string,output?:unknown,outcome='success'){
+ async function turn(text:string,output?:unknown,outcome='success',audio=false){
+   const media={source:'CANONICAL_MESSAGE' as const,kind:'audio' as const,fileName:'teste.ogg',messageId:randomUUID(),mediaId:randomUUID()};
    const result=await executeAutomation(published.get(prepared.rootId)!,{now,eventType:output===undefined?'MESSAGE':'RESUME',text,
+    ...(audio?{media,jadeVoice:{messageId:media.messageId,mediaId:media.mediaId,text}}:{}),
     ...(state?.waiting?.waitId?{inputWait:{waitId:state.waiting.waitId,admittedAt:now.getTime()}}:{}),
     ...(output===undefined?{}:{payload:{outcome,output}})},async id=>published.get(id)!,state);
    state=result.state;
@@ -28,7 +33,159 @@ function setup(now=new Date('2026-12-29T14:00:00Z')){
  }
  return {prepared,published,turn};
 }
+async function verifiedSupport(){
+ const {turn}=setup();
+ await turn('Estou com problema no meu ramal');
+ await turn('','SUPORTE');
+ await turn('','https://example.test/identidade');
+ const start=await turn('','VERIFIED');
+ expect(start.state.waiting?.nodeId).toBe('help');
+ expect(start.effects[0]?.payload.content).toContain('Estou com problema no meu ramal');
+ expect(JSON.stringify(start.effects)).not.toMatch(/example\.test|VERIFIED/);
+ return turn;
+}
 describe('Jade nativa no Flow',()=>{
+ it('imports through the package service as six drafts with four locally bindable AI nodes',async()=>{
+   const org=randomUUID(),graphs=new Map<string,AutomationGraphV1>();
+   const service=createAutomationPackageService({
+     transact:async(tenant,work)=>{
+       expect(tenant).toBe(org);
+       return work({query:async(sql:string)=>{
+         if(/tenant_is_active/i.test(sql))return {rows:[{active:true}]};
+         if(/from organizations/i.test(sql))return {rows:[{status:'ACTIVE',moduleEnabled:true}]};
+         if(/INSERT INTO idempotency_records/i.test(sql))return {rows:[{id:randomUUID()}]};
+         if(/(?:DELETE FROM|UPDATE) idempotency_records/i.test(sql))return {rows:[]};
+         throw Error('Unexpected draft import query');
+       }} as never);
+     },
+     repository:{insertDefinition:async(_:unknown,flow:{org:string;id:string;graph:AutomationGraphV1})=>{
+       expect(flow.org).toBe(org);
+       graphs.set(flow.id,flow.graph);
+     }} as never,
+     store:{insert:async(_:unknown,record:{state:string})=>expect(record.state).toBe('DRAFT')} as never,
+     automations:{} as never,
+   });
+   const saved=await service.import(org,createJadePackage(),randomUUID());
+   expect(saved.state).toBe('DRAFT');
+   expect(graphs.size).toBe(6);
+   expect(saved.requirements.filter(r=>r.kind==='CREDENTIAL').map(r=>r.nodeId).sort()).toEqual(['finance_analysis','help','info','intent']);
+   for(const node of graphs.get(saved.rootId)!.nodes.filter(n=>n.type.startsWith('ai-'))){
+     expect(node.data.credentialId).toBeUndefined();
+     for(const model of openAIConversationModels){
+       const credentialId=randomUUID();
+       const config=AiNodeConfigSchema.parse({...node.data,credentialId,credentialRevision:2,model});
+       const current={id:credentialId,organizationId:org,type:'AI_PROVIDER',status:'ACTIVE',revision:2,
+         metadata:{openaiModel:model,aiPolicy:{monthlyCostMicros:Number.MAX_SAFE_INTEGER,
+           models:[{name:model,inputMicrosPerMillion:1,outputMicrosPerMillion:1}]}}};
+       expect(assertAiCredentialPolicy(org,config,current).model.name).toBe(model);
+       expect(()=>assertAiCredentialPolicy(randomUUID(),config,current)).toThrow();
+     }
+   }
+ });
+ it('matches audio for conversational Help prompts across async turns and keeps confirmation in writing',async()=>{
+   const {turn,prepared,published}=setup();
+   const graph=published.get(prepared.rootId)!.graph;
+   const policy={organizationId:randomUUID(),channelId:randomUUID(),automationId:prepared.rootId,version:1,
+     credentialId:randomUUID(),credentialRevision:1,inputNodes:['help_question'],replyNodes:['help_question'],maxMonthlyCalls:10};
+   const audio={source:'CANONICAL_MESSAGE' as const,kind:'audio' as const,fileName:'teste.ogg',messageId:randomUUID(),mediaId:randomUUID()};
+   await turn('Meu ramal não liga',undefined,'success',true);
+   await turn('','SUPORTE');
+   await turn('','link seguro');
+   await turn('','VERIFIED');
+   const question=await turn('','TECNOLOGIA');
+   markJadeReplies(policy,{...policy,...question},graph,question);
+   expect(question.effects).toHaveLength(1);
+   expect(question.effects[0]?.payload.jadeVoice).toEqual({automationId:prepared.rootId,version:1});
+   expect(admitJadeAudio(policy,{...policy,...question},graph,audio)).toBe(true);
+   await turn('É o aplicativo, não consigo ligar para ninguém.',undefined,'success',true);
+   const next=await turn('','REGISTRO');
+   markJadeReplies(policy,{...policy,...next},graph,next);
+   expect(next.effects[0]?.payload.jadeVoice).toBeDefined();
+   await turn('Mensagem de erro na tela.');
+   const written=await turn('','TESTE');
+   markJadeReplies(policy,{...policy,...written},graph,written);
+   expect(written.effects[0]?.payload.jadeVoice).toBeUndefined();
+   await turn('A ligação interna também falhou',undefined,'success',true);
+   await turn('','CREATE_TICKET');
+   const confirmation=await turn('','CLEAR');
+   markJadeReplies(policy,{...policy,...confirmation},graph,confirmation);
+   expect(confirmation.state.waiting?.nodeId).toBe('support_confirm');
+   expect(confirmation.effects[0]?.payload.jadeVoice).toBeUndefined();
+   expect(admitJadeAudio(policy,{...policy,...confirmation},graph,audio)).toBe(false);
+ });
+ it('avoids a second introduction and keeps reception away from technical diagnosis',async()=>{
+   const {turn}=setup();
+   const greeting=await turn('Oi');
+   expect(greeting.effects[0]?.payload.content).toMatch(/não faça diagnóstico/i);
+   await turn('','SAUDACAO');
+   await turn('Olá');
+   expect((await turn('','SAUDACAO')).effects[0]?.payload.text).not.toContain('Sou a Jade');
+ });
+ it('stops triage immediately on a human request without losing the support issue',async()=>{
+   const turn=await verifiedSupport();
+   await turn('','TECNOLOGIA');
+   const handoff=await turn('Não tá ligando, não tá funcionando. Como que eu posso resolver isso? Como que eu posso falar com o atendente?');
+   expect(handoff.effects.map(e=>e.nodeId)).toEqual(['team_support']);
+   expect(handoff.state.variables.pedido).toContain('problema no meu ramal');
+   expect(handoff.state.variables.pedido).toContain('Não tá ligando');
+ });
+ it.each(['SUPORTE','SUPORTE_SEM_RELATO'])('never starts technical triage if the customer already asked for a human (%s)',async intent=>{
+   const {turn}=setup();
+   await turn('Não consigo ligar, quero um atendente');
+   expect((await turn('',intent)).effects.map(e=>e.nodeId)).toEqual(['team_support']);
+ });
+ it('retains the exact reported evidence and asks no fourth question even if the model proposes one',async()=>{
+   const turn=await verifiedSupport();
+   const answers=['Uso o aplicativo','Somente o meu ramal','O aplicativo diz indisponível'];
+   for(const [i,choice] of ['TECNOLOGIA','ABRANGENCIA','REGISTRO'].entries()){
+     const prompt=await turn('',choice);
+     expect(prompt.state.waiting?.nodeId).toBe('help_question');
+     expect(String(prompt.effects[0]?.payload.text).match(/\?/g)).toHaveLength(1);
+     const next=await turn(answers[i]!);
+     for(const answer of answers.slice(0,i+1))expect(next.effects[0]?.payload.content).toContain(answer);
+     expect(JSON.stringify(next.effects)).not.toContain('example.test');
+   }
+   expect((await turn('','TESTE')).state.waiting?.nodeId).toBe('support_lookup');
+   expect((await turn('','CLEAR')).state.waiting?.nodeId).toBe('support_confirm');
+ });
+ it.each(['todos','sim','Todos.','Sim!'])('does not treat "%s" as proof of a test or a resolution and never repeats a question',async reply=>{
+   const turn=await verifiedSupport();
+   await turn('','ABRANGENCIA');
+   const answer=await turn(reply);
+   expect(answer.state.waiting?.nodeId).toBe('help_question');
+   expect(answer.effects[0]?.payload.text).toMatch(/teste.*resultado/i);
+   await turn('Liguei para outro ramal, sem sucesso');
+   expect((await turn('','ABRANGENCIA')).state.waiting?.nodeId).toBe('support_lookup');
+ });
+ it('redacts identifiers and secrets in a follow-up before calling Help again',async()=>{
+   const turn=await verifiedSupport();
+   await turn('','REGISTRO');
+   const answer=await turn('O erro persiste. Meu CNPJ é 12.345.678/0001-00\nSenha: exemplo-inventado');
+   const formatted=JSON.stringify(answer.effects);
+   expect(formatted).toContain('O erro persiste');
+   expect(formatted).not.toMatch(/12\.345|exemplo-inventado|example\.test/);
+ });
+ it('ends on a reported resolution and hands a model failure to a person without opening a ticket',async()=>{
+   const turn=await verifiedSupport();
+   await turn('','REGISTRO');
+   await turn('Voltou a funcionar');
+   expect((await turn('','RESOLVED')).status).toBe('COMPLETED');
+   const failed=await verifiedSupport();
+   expect((await failed('',null,'timeout')).effects.map(e=>e.nodeId)).toEqual(['team_support']);
+ });
+ it.each(['negociar','contestar','cancelar'])('keeps a request to %s with Finance even if AI suggests a second copy',async action=>{
+   const {turn}=setup();
+   await turn('Preciso '+action+' uma cobrança');
+   expect((await turn('','SEGUNDA_VIA')).effects.map(e=>e.nodeId)).toEqual(['team_billing']);
+ });
+ it('lets Finance propose a second copy but never skip the secure company check',async()=>{
+   const {turn}=setup();
+   await turn('Pode reenviar meu boleto?');
+   const review=await turn('','FINANCEIRO');
+   expect(review.state.waiting?.nodeId).toBe('finance_analysis');
+   expect(review.effects[0]?.payload.content).toContain('Pode reenviar meu boleto?');
+   expect((await turn('','SECOND_COPY')).state.waiting?.nodeId).toBe('issue_identity');
+ });
  it('gives intent and info one previous public question without assistant, ERP or other session data',async()=>{
    const {turn}=setup();
    const original='Como acesso a plataforma de demonstração?';
@@ -177,7 +334,8 @@ describe('Jade nativa no Flow',()=>{
   await turn('sem sinal');
   await turn('','SUPORTE');
   await turn('','link seguro');
-  const check=await turn('','VERIFIED');
+  expect((await turn('','VERIFIED')).state.waiting?.nodeId).toBe('help');
+  const check=await turn('','CREATE_TICKET');
   expect(check.state.waiting?.nodeId).toBe('support_lookup');
   const prompt=await turn('','CLEAR');
   expect(prompt.state.waiting?.nodeId).toBe('support_confirm');

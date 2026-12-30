@@ -156,6 +156,28 @@ function browserAudio(){
   });
   return {release,revoke,getUserMedia};
 }
+it.each([
+  ['TEXT_ONLY','Por segurança, esta resposta fica só em texto.'],
+  ['TRANSCRIPT_MISMATCH','O áudio não conferiu com a resposta escrita e foi descartado.'],
+  ['VOICE_TIMEOUT','O tempo para gerar o áudio se esgotou. A resposta está em texto.'],
+  ['VOICE_UNAVAILABLE','Voz indisponível. A resposta está em texto.'],
+  ['VOICE_LIMIT','Limite de uso da voz atingido. A resposta está em texto.'],
+  ['VOICE_DISABLED','A voz está desativada para esta credencial. A resposta está em texto.'],
+  ['detalhe interno do provedor','Voz indisponível. A resposta está em texto.'],
+  ['__proto__','Voz indisponível. A resposta está em texto.'],
+] as const)('explains the audio fallback for %s without exposing details or retrying',async(voiceReason,notice)=>{
+  browserAudio();
+  const {posts}=openLab({answer:()=>({...reply,voiceFallback:true,voiceReason})});
+  fireEvent.click(await screen.findByRole('button',{name:'Gravar áudio'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Parar gravação'}));
+  await screen.findByText('Áudio pronto');
+  fireEvent.click(button('Enviar'));
+  expect(await screen.findByText(reply.reply)).toBeVisible();
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(document.body.textContent).not.toContain(voiceReason);
+  expect(screen.queryByLabelText('Resposta da Jade com voz gerada por IA')).toBeNull();
+  expect(posts()).toHaveLength(1);
+});
 it('discards on cancel, stops the microphone and submits only after an explicit click with MP3 playback opt-in',async()=>{
   const {release,revoke}=browserAudio();
   const {posts}=openLab({answer:()=>({...reply,audio:{mimeType:'audio/mpeg',base64:'YWJj'}})});
@@ -170,6 +192,7 @@ it('discards on cancel, stops the microphone and submits only after an explicit 
   expect(posts()).toHaveLength(0);
   fireEvent.click(button('Enviar'));
   const player=await screen.findByLabelText('Resposta da Jade com voz gerada por IA');
+  expect(screen.queryByText(/Voz indisponível/)).toBeNull();
   expect(player).toHaveAttribute('controls');
   expect(player).not.toHaveAttribute('autoplay');
   await waitFor(()=>expect(player).toHaveAttribute('src','blob:fake-audio'));

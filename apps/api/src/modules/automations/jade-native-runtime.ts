@@ -1,4 +1,5 @@
 import {loadJadeVoiceScope,matchesJadeVoiceScope} from './jade-voice.js';
+import {helpQuestionMarker} from './jade-native-package.js';
 import {z} from 'zod';
 import {HttpAllowedOriginSchema} from '@jrc/contracts';
 import type {JadeIdentityScope} from '../jade-identity/contracts.js';
@@ -55,8 +56,15 @@ export function assertJadeScope(org:string,snapshot:SubflowSnapshot,version:numb
    }
  }
  const voice=loadJadeVoiceScope(env.JADE_VOICE_SCOPE_JSON??'');
- if(!voice||!matchesJadeVoiceScope(voice,p)||!voice.replyNodes.includes('answer')||
-    ['menu','clarify','continue','sales_detail','support_detail'].some(id=>!voice.inputNodes.includes(id))||
+ const prompts=['menu','clarify','continue','sales_detail','support_detail'];
+ const replies=['answer'];
+ // Existing drafts did not support Help. Preserve their activation contract.
+ if(snapshot.root.graph.nodes.some(node=>node.id==='help_question')){
+   prompts.push('help_question');
+   replies.push(...prompts);
+ }
+ if(!voice||!matchesJadeVoiceScope(voice,p)||replies.some(id=>!voice.replyNodes.includes(id))||
+    prompts.some(id=>!voice.inputNodes.includes(id))||
     ['invite','support_confirm','billing_confirm','receipt'].some(id=>voice.replyNodes.includes(id)))throw fail();
  const handoffs=nodes.filter(n=>n.type==='handoff');
  if(handoffs.length!==3||!Object.entries(teams).every(([id,team])=>handoffs.some(n=>{
@@ -78,8 +86,9 @@ export async function jadeAction(input:ActionInput):Promise<ActionResult>{
  const pending:ActionResult={outcome:'unknown',output:'PENDING'};
  const request=(op:JadeOperation)=>input.run(scope,identity,op);
  const description=input.subject.trim().slice(0,2500);
- const subject=description.replace(/\s+/g,' ').slice(0,180).trim();
  const support=scope.purpose==='SUPPORT';
+ const original=support?description.split(helpQuestionMarker,1)[0]!:description;
+ const subject=original.replace(/\s+/g,' ').slice(0,180).trim();
  if(!subject||support!==['CHECK_TICKET','CREATE_TICKET'].includes(step))return review;
  if(step==='CHECK_TICKET'||step==='CHECK_BILLING'){
   // CORE_V1 reads the bound customer in the same driver as the operation.

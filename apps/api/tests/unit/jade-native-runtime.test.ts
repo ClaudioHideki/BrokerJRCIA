@@ -37,8 +37,31 @@ describe('Jade runtime boundaries',()=>{
   expect(()=>assertJadeScope(org,snapshot,1,channelId,scoped)).toThrow();
   const voice={organizationId:org,channelId,automationId,version:1,credentialId:randomUUID(),credentialRevision:1,
     inputNodes:['clarify','continue','menu','support_detail','sales_detail'],replyNodes:['answer'],maxMonthlyCalls:10};
+  const legacy=structuredClone(snapshot);
+  const graph=legacy.root.graph;
+  graph.nodes=graph.nodes.filter(n=>!n.id.startsWith('help')&&!n.id.startsWith('ask_'));
+  graph.edges=graph.edges.filter(e=>graph.nodes.some(n=>n.id===e.source));
+  graph.edges.find(e=>e.source==='by_sector'&&e.port==='yes')!.target='support_flow';
+  expect(()=>assertJadeScope(org,legacy,1,channelId,{...scoped,JADE_VOICE_SCOPE_JSON:JSON.stringify(voice)})).not.toThrow();
+  expect(()=>assertJadeScope(org,snapshot,1,channelId,{...scoped,JADE_VOICE_SCOPE_JSON:JSON.stringify(voice)})).toThrow();
+  voice.inputNodes.push('help_question');
+  expect(()=>assertJadeScope(org,snapshot,1,channelId,{...scoped,JADE_VOICE_SCOPE_JSON:JSON.stringify(voice)})).toThrow();
+  voice.replyNodes.push('help_question');
+  expect(()=>assertJadeScope(org,snapshot,1,channelId,{...scoped,JADE_VOICE_SCOPE_JSON:JSON.stringify(voice)})).toThrow();
+  voice.replyNodes.push('menu','clarify','continue','sales_detail','support_detail');
   expect(()=>assertJadeScope(org,snapshot,1,channelId,{...scoped,JADE_VOICE_SCOPE_JSON:JSON.stringify(voice)})).not.toThrow();
   expect(()=>assertJadeScope(org,snapshot,1,channelId,{...scoped,JADE_VOICE_SCOPE_JSON:JSON.stringify({...voice,version:2})})).toThrow();
+ });
+ it('uses the original symptom for KSYS duplicate detection and keeps the Help conversation in the description',async()=>{
+   const run=vi.fn().mockResolvedValueOnce({kind:'SUCCESS',customerRef:'opaque',duplicate:false})
+     .mockResolvedValueOnce({kind:'CONFIRMED',reference:'123'});
+   const subject='Meu ramal não faz ligações';
+   const description=subject+'\nHelp perguntou — Isso acontece em um ramal ou em vários?\nCliente respondeu — Todos.';
+   const base={scope:{...scope,purpose:'SUPPORT' as const},identity,subject:description,run,driver:'CORE_V1' as const};
+   await jadeAction({...base,step:'CHECK_TICKET'});
+   await jadeAction({...base,step:'CREATE_TICKET',confirmationId:randomUUID()});
+   expect(run.mock.calls[0]?.[2]).toMatchObject({kind:'KSYS_CHECK_TICKET_DUPLICATE',subject});
+   expect(run.mock.calls[1]?.[2]).toMatchObject({kind:'KSYS_CREATE_TICKET',subject,description});
  });
  it('does not offer an ambiguous invoice or issue it without a corresponding confirmation',async()=>{
    const run=vi.fn().mockResolvedValue({kind:'SUCCESS',customerRef:'opaque',chargeRefs:['a','b']});

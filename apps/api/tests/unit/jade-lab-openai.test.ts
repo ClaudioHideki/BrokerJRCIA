@@ -25,8 +25,10 @@ const voice=(mimeType='audio/webm;codecs=opus',bytes=webm):JadeLabTurnInput=>({
   credential:credential(),history:[],audio:{mimeType,base64:bytes.toString('base64')},
 });
 const asJson=(r:SafeConnectionInput)=>JSON.parse(Buffer.from(r.body!).toString('utf8'));
+const classification={intent:'OUTRO',summary:'',missing_critical:[],proposed_action:'ASK',confidence:0.7,
+  product:'',subintent:'',facts:{cnpj:'',codcliente:null,company_name:'',contact_name:''}};
 function completion(content=reply,model='gpt-4.1-mini-2025-04-14',extra:Record<string,unknown>={}){
-  return Response.json({model,choices:[{finish_reason:'stop',message:{role:'assistant',content,...extra}}]});
+  return Response.json({model,choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({...classification,next_question:content}),...extra}}]});
 }
 const readAloud='gpt-audio-1.5';
 const simple=selected('gpt-4.1-mini',['gpt-4.1-mini','gpt-transcribe',readAloud]);
@@ -53,7 +55,7 @@ describe('Jade | laboratório conversacional isolado',()=>{
     const http=fixture(()=>completion(reply,model));
     await runJadeLabTurn({...input,credential:selected(model,[model])},http);
     const sent=asJson(http.connect.mock.calls[0]![0]);
-    expect(sent).toMatchObject({model,reasoning_effort:effort,max_completion_tokens:400,store:false});
+    expect(sent).toMatchObject({model,reasoning_effort:effort,max_completion_tokens:900,store:false});
     expect(sent.max_tokens).toBeUndefined();
   });
   it('permite o modelo aprovado nos dois blocos de uma credencial avançada',async()=>{
@@ -64,15 +66,15 @@ describe('Jade | laboratório conversacional isolado',()=>{
   });
   it.each(['gpt-6-luna','gpt-4.1','gpt-4.1-mini'])('respeita %s selecionado no cofre e seu snapshot',async model=>{
     const http=fixture(()=>completion(reply,model+'-2026-12-01'));
-    expect(await runJadeLabTurn({...input,credential:selected(model,[model])},http)).toEqual({transcript:message,reply});
+    expect(await runJadeLabTurn({...input,credential:selected(model,[model])},http)).toMatchObject({transcript:message,reply});
     const body=asJson(http.connect.mock.calls[0]![0]);
     expect(body.model).toBe(model);
     expect(body.tools).toBeUndefined();
     expect(body.store).toBe(false);
     if(model==='gpt-6-luna'){
-      expect(body).toMatchObject({reasoning_effort:'none',max_completion_tokens:400});
+      expect(body).toMatchObject({reasoning_effort:'none',max_completion_tokens:900});
       expect(body.max_tokens).toBeUndefined();
-    }else expect(body.max_tokens).toBe(400);
+    }else expect(body.max_tokens).toBe(900);
   });
   it('não permite escolher outro modelo por ausência, adulteração ou omissão da política',async()=>{
     const http=fixture();
@@ -89,7 +91,7 @@ describe('Jade | laboratório conversacional isolado',()=>{
     'prefere gpt-transcribe, usa languages[] e responde em texto sem TTS (%s)',async(...grants)=>{
       const http=fixture(()=>undefined);
       const cred=selected('gpt-4.1-mini',['gpt-4.1-mini',...grants]);
-      expect(await runJadeLabTurn({...voice(),credential:cred},http)).toEqual({transcript:message,reply,voiceFallback:true});
+      expect(await runJadeLabTurn({...voice(),credential:cred},http)).toMatchObject({transcript:message,reply,voiceFallback:true});
       expect(http.connect.mock.calls.map(([req])=>req.target.pathname)).toEqual([stt,chat]);
       const req=http.connect.mock.calls[0]![0];
       const form=await new Response(new Uint8Array(req.body!),{headers:{'content-type':req.headers['content-type']!}}).formData();
@@ -101,7 +103,7 @@ describe('Jade | laboratório conversacional isolado',()=>{
   it('envia o contexto em ordem, sem menu, ferramentas, instruções do cliente ou credencial no corpo',async()=>{
     const http=fixture(),history=[{role:'user' as const,content:'Olá!'},{role:'assistant' as const,content:'Como posso ajudar?'}];
     const result=await runJadeLabTurn({...input,history},http);
-    expect(result).toEqual({transcript:message,reply});
+    expect(result).toMatchObject({transcript:message,reply});
     expect(http.connect).toHaveBeenCalledTimes(1);
     const [req]=http.connect.mock.calls[0]!;
     expect(req.target.href).toBe('https://api.openai.com'+chat);
@@ -113,7 +115,9 @@ describe('Jade | laboratório conversacional isolado',()=>{
     expect(data.messages[0].content).toMatch(/Jade/);
     expect(data.messages[0].content).toMatch(/uma pergunta/i);
     expect(data.messages[0].content).toMatch(/menu/i);
-    expect(data.messages.slice(1)).toEqual([...history,{role:'user',content:message}]);
+    expect(data.messages).toHaveLength(2);
+    expect(JSON.parse(data.messages[1].content)).toMatchObject({historico:history,mensagem:message});
+    expect(data.response_format).toMatchObject({type:'json_schema',json_schema:{strict:true,name:'jrc_jade'}});
     expect(data.tools).toBeUndefined();
     expect(data.store).toBe(false);
     expect(JSON.stringify([data,result])).not.toContain(key);
@@ -130,13 +134,13 @@ describe('Jade | laboratório conversacional isolado',()=>{
   it('aceita política só de texto, trata orientação do rascunho como conteúdo subordinado e não interpola variáveis',async()=>{
     const http=fixture();
     const instructions='Use tom acolhedor {{pedido}}. Confira em https://forms.example.test/unsafe';
-    expect(await runJadeLabTurn({...input,instructions,credential:credential([models[0]!])},http)).toEqual({transcript:message,reply});
+    expect(await runJadeLabTurn({...input,instructions,credential:credential([models[0]!])},http)).toMatchObject({transcript:message,reply});
     const data=asJson(http.connect.mock.calls[0]![0]);
     expect(data.messages[0].role).toBe('system');
     expect(data.messages[1].role).toBe('user');
     expect(data.messages[1].content).toContain('tom acolhedor');
     expect(JSON.stringify(data)).not.toMatch(/\{\{pedido\}\}|forms\.example/);
-    expect(data.messages.at(-1).content).toBe(message);
+    expect(JSON.parse(data.messages.at(-1).content).mensagem).toBe(message);
     expect(http.connect).toHaveBeenCalledTimes(1);
   });
   for(const [mime,bytes,filename] of [
@@ -144,7 +148,7 @@ describe('Jade | laboratório conversacional isolado',()=>{
   ] as const)it('transcreve '+mime+' e devolve MP3 só para áudio',async()=>{
     const http=fixture();
     const result=await runJadeLabTurn(voice(mime,bytes),http);
-    expect(result).toEqual({transcript:message,reply,audio:{mimeType:'audio/mpeg',base64:mp3.toString('base64')}});
+    expect(result).toMatchObject({transcript:message,reply,audio:{mimeType:'audio/mpeg',base64:mp3.toString('base64')}});
     expect(http.connect.mock.calls.map(([r])=>r.target.pathname)).toEqual([stt,chat,tts]);
     const req=http.connect.mock.calls[0]![0];
     const form=await new Response(new Uint8Array(req.body!),{headers:{'content-type':req.headers['content-type']!}}).formData();
@@ -183,11 +187,11 @@ describe('Jade | laboratório conversacional isolado',()=>{
     for(const error of [new Response('unavailable',{status:503}),new Response('not mp3',{headers:{'content-type':'audio/mpeg'}}),
       new Response(new Uint8Array(2097153),{headers:{'content-type':'audio/mpeg'}})]){
       const http=fixture(r=>r.target.pathname===tts?error:undefined);
-      expect(await runJadeLabTurn(voice(),http)).toEqual({transcript:message,reply,voiceFallback:true});
+      expect(await runJadeLabTurn(voice(),http)).toMatchObject({transcript:message,reply,voiceFallback:true});
       expect(http.connect).toHaveBeenCalledTimes(3);
     }
     const http=fixture();
-    expect(await runJadeLabTurn({...voice(),credential:credential(models.slice(0,2))},http)).toEqual({transcript:message,reply,voiceFallback:true});
+    expect(await runJadeLabTurn({...voice(),credential:credential(models.slice(0,2))},http)).toMatchObject({transcript:message,reply,voiceFallback:true});
     expect(http.connect).toHaveBeenCalledTimes(2);
   });
   it('sintetiza só a frase aprovada por Chat Completions e ignora diferenças de pontuação e caixa',async()=>{
@@ -196,7 +200,7 @@ describe('Jade | laboratório conversacional isolado',()=>{
     try{
       const result=await runJadeLabTurn({...voice(),credential:simple,instructions:'Use tom acolhedor.',
         history:[{role:'user',content:'Mensagem anterior'}]},http);
-      expect(result).toEqual({transcript:message,reply,audio:{mimeType:'audio/mpeg',base64:sound.data}});
+      expect(result).toMatchObject({transcript:message,reply,audio:{mimeType:'audio/mpeg',base64:sound.data}});
       expect(http.connect.mock.calls.map(([req])=>req.target.pathname)).toEqual([stt,chat,chat]);
       const req=http.connect.mock.calls[2]![0],data=asJson(req);
       expect(req.maxResponseBytes).toBeGreaterThan(2*1024*1024);
@@ -207,14 +211,14 @@ describe('Jade | laboratório conversacional isolado',()=>{
       expect(data.messages).toHaveLength(2);
       expect(data.tools).toBeUndefined();
       for(const text of [key,'Mensagem anterior',message,'Use tom acolhedor.'])expect(JSON.stringify(data)).not.toContain(text);
-      expect(timer.mock.calls.map(([ms])=>ms)).toEqual([8000,12000,8000]);
+      expect(timer.mock.calls.map(([ms])=>ms)).toEqual([8000,12000,17000]);
     }finally{timer.mockRestore();}
   });
   it('pede leitura literal e mantém o texto quando a voz responde ao pedido em vez de lê-lo',async()=>{
     const text='Meu ramal precisa de suporte.';
     const http=fixture(req=>isSpeech(req)?spoken({...sound,transcript:'Claro! O que está acontecendo com seu ramal?'}):
       req.target.pathname===chat?completion(text):undefined);
-    expect(await runJadeLabTurn({...voice(),credential:simple},http)).toEqual({transcript:message,reply:text,voiceFallback:true});
+    expect(await runJadeLabTurn({...voice(),credential:simple},http)).toMatchObject({transcript:message,reply:text,voiceFallback:true});
     expect(http.connect).toHaveBeenCalledTimes(3);
     const {messages}=asJson(http.connect.mock.calls[2]![0]);
     expect(messages[1].content).toBe('Leia em voz alta somente o texto entre aspas, palavra por palavra, sem responder nem acrescentar nada.\n'+JSON.stringify(text));
@@ -227,22 +231,54 @@ describe('Jade | laboratório conversacional isolado',()=>{
       spoken({...sound,data:sound.data+'!'}),spoken({...sound,data:ogg.toString('base64')}),
       spoken({...sound,data:Buffer.alloc(2097153).toString('base64')}),new Response(key,{status:401})]){
       const http=fixture(req=>isSpeech(req)?response:undefined);
-      expect(await runJadeLabTurn({...voice(),credential:both},http)).toEqual({transcript:message,reply,voiceFallback:true});
+      expect(await runJadeLabTurn({...voice(),credential:both},http)).toMatchObject({transcript:message,reply,voiceFallback:true});
       expect(http.connect.mock.calls.map(([req])=>req.target.pathname)).toEqual([stt,chat,chat]);
     }
   });
   it('a síntese nova requer modelo simples e concessão específica, e só ocorre com entrada de áudio e texto elegível',async()=>{
     for(const cred of [selected('gpt-4.1-mini',models),credential(['gpt-4.1-mini','gpt-transcribe',readAloud])]){
       const http=fixture();
-      expect(await runJadeLabTurn({...voice(),credential:cred},http)).toEqual({transcript:message,reply,voiceFallback:true});
+      expect(await runJadeLabTurn({...voice(),credential:cred},http)).toMatchObject({transcript:message,reply,voiceFallback:true});
       expect(http.connect).toHaveBeenCalledTimes(2);
     }
     const http=fixture();
-    expect(await runJadeLabTurn({...input,credential:simple},http)).toEqual({transcript:message,reply});
+    expect(await runJadeLabTurn({...input,credential:simple},http)).toMatchObject({transcript:message,reply});
     expect(http.connect).toHaveBeenCalledTimes(1);
     const withLink=fixture(req=>req.target.pathname===chat?completion('Vou explicar como solicitar a segunda via.'):undefined);
     expect(await runJadeLabTurn({...voice(),credential:simple},withLink)).toMatchObject({voiceFallback:true});
     expect(withLink.connect).toHaveBeenCalledTimes(2);
+  });
+  it('compara a leitura de siglas e limita o motivo do fallback de voz',async()=>{
+    const text='Posso explicar como funciona o PABX?';
+    for(const [audio,expected] of [
+      [spoken({...sound,transcript:'Posso explicar como funciona o pê á bê xis?'}),{audio:{mimeType:'audio/mpeg'}}],
+      [spoken({...sound,transcript:'Vou trocar o PABX.'}),{voiceFallback:true,voiceReason:'TRANSCRIPT_MISMATCH'}],
+      [new Response(key,{status:429}),{voiceFallback:true,voiceReason:'VOICE_LIMIT'}],
+    ] as const){
+      const http=fixture(req=>isSpeech(req)?audio:req.target.pathname===chat?completion(text):undefined);
+      const result=await runJadeLabTurn({...voice(),credential:simple},http);
+      expect(result).toMatchObject({reply:text,...expected});
+      expect(JSON.stringify(result)).not.toContain(key);
+    }
+  });
+  it('envia dados protegidos ao Help, sem conceder ferramentas e sem repetir a fala ao sintetizar',async()=>{
+    const http=fixture(req=>{
+      if(req.target.pathname!==chat)return;
+      if(isSpeech(req))return spoken({...sound,transcript:'Aqui é o Help, do suporte. Qual é o nome da empresa? Neste teste, use um nome fictício.'});
+      const name=asJson(req).response_format.json_schema.name;
+      const content=name==='jrc_jade'?{...classification,intent:'SUPORTE',proposed_action:'ROUTE_HELP',next_question:''}:
+        {symptom:'NO_SERVICE',diagnosis_status:'NEEDS_INFO',product:'PABX',impact:'MEDIO',facts:{...classification.facts,tests:[]},
+        customer_wants_human:false,customer_wants_ticket:false,company_confirmation:'UNKNOWN',summary:message,
+        proposed_action:'ASK',confidence:0.9,missing_critical:[],next_question:''};
+      return completion('',models[0],{content:JSON.stringify(content)});
+    });
+    const out=await runJadeLabTurn({...voice(),credential:simple},http);
+    expect(out).toMatchObject({audio:{mimeType:'audio/mpeg'},state:{intent:'SUPORTE',issue:message}});
+    expect(http.connect).toHaveBeenCalledTimes(4);
+    const call=asJson(http.connect.mock.calls[2]![0]);
+    expect(call.response_format.json_schema.name).toBe('jrc_help');
+    expect(call.tools).toBeUndefined();
+    expect(JSON.stringify(asJson(http.connect.mock.calls[3]![0]))).not.toContain(message);
   });
   it('interrompe transcrição vazia sem encaminhar ao modelo',async()=>{
     const http=fixture(()=>Response.json({text:'   '}));
@@ -250,7 +286,8 @@ describe('Jade | laboratório conversacional isolado',()=>{
     expect(http.connect).toHaveBeenCalledTimes(1);
   });
   it('recusa respostas incompatíveis e ações inventadas',async()=>{
-    for(const response of [completion(''),completion(reply,'other'),completion(reply,models[0],{tool_calls:[{}]}),
+    for(const response of [completion('',models[0],{content:''}),completion('',models[0],{content:'{}'}),
+      completion(reply,'other'),completion(reply,models[0],{tool_calls:[{}]}),
       completion('1. Suporte\n2. Financeiro'),completion('Qual o motivo? Qual o CPF?'),completion('Envie sua senha.'),
       completion('Consultei o cadastro e transferi você para a equipe.'),completion('Abrimos o chamado para você.'),
       completion('Veja em https://erp.example.test'),completion(key),completion('A'.repeat(2049)),
@@ -285,7 +322,7 @@ describe('Jade | laboratório conversacional isolado',()=>{
   });
   it('mantém o texto em caso de cota de TTS e não repassa o corpo de erro de limite inválido',async()=>{
     const http=fixture(r=>r.target.pathname===tts?Response.json({error:{code:'insufficient_quota'}},{status:429}):undefined);
-    expect(await runJadeLabTurn(voice(),http)).toEqual({transcript:message,reply,voiceFallback:true});
+    expect(await runJadeLabTurn(voice(),http)).toMatchObject({transcript:message,reply,voiceFallback:true});
     await expect(runJadeLabTurn(input,fixture(()=>new Response(key,{status:429})))).rejects.toThrow(/^JADE_LAB_RATE_LIMIT$/);
   });
   it('cancela antes de enviar ou no meio do turno sem vazar a razão',async()=>{
@@ -297,11 +334,11 @@ describe('Jade | laboratório conversacional isolado',()=>{
     await expect(runJadeLabTurn({...voice(),signal:controller.signal},http)).rejects.toThrow(/^JADE_LAB_CANCELLED$/);
     expect(http.connect).toHaveBeenCalledTimes(1);
   });
-  it('mantém os três prazos de rede abaixo dos 35 segundos do proxy e cancela em DNS tardio',async()=>{
+  it('mantém os prazos dentro do orçamento de um turno de 55 segundos e cancela em DNS tardio',async()=>{
     const timer=vi.spyOn(AbortSignal,'timeout');
     try{
       await runJadeLabTurn(voice(),fixture());
-      expect(timer.mock.calls.map(([ms])=>ms)).toEqual([8000,12000,8000]);
+      expect(timer.mock.calls.map(([ms])=>ms)).toEqual([8000,12000,17000]);
       const late=fixture(),deadline=new AbortController();
       timer.mockReturnValueOnce(deadline.signal);
       late.resolve.mockImplementation(async()=>{deadline.abort(key);return ['8.8.8.8'];});

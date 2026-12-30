@@ -24,7 +24,7 @@ describe('Jade | laboratório isolado',()=>{
   const graph=createJadePackage().flows.find(flow=>flow.key==='jade')!.graph;
   for(const node of graph.nodes)if(node.type==='subflow')node.data.automationId=randomUUID();
   const draft=await service.create(org,{name:'Teste Jade',graph});
-  const run=vi.fn(async(input:JadeLabTurnInput)=>({transcript:input.message!,reply:'Desde quando o ramal não recebe chamadas?'}));
+  const run=vi.fn(async(input:JadeLabTurnInput)=>({transcript:input.message!,state:{...input.agentState!,issue:'Ramal fictício'},reply:'Desde quando o ramal não recebe chamadas?'}));
   const turn=createJadeLab({transact:lab.transact,resolve:credentials.resolve,contextSecret:randomBytes(32).toString('base64'),run});
   const data={turnId:randomUUID(),credentialId:credential.id,credentialRevision:credential.revision,revision:draft.draft.revision,message:'Meu ramal não toca'};
   const scope={org,actor,id:draft.id};
@@ -42,12 +42,14 @@ describe('Jade | laboratório isolado',()=>{
   const {scope,data,run,turn}=await setup();
   const first=await turn(scope,data);
   expect(run.mock.calls[0]![0].manualModel).toBe('gpt-6-luna');
+  expect(first).not.toHaveProperty('state');
   expect(first.context).not.toContain('ramal');
   const next={...data,turnId:randomUUID(),context:first.context,message:'Desde ontem'};
   await expect(turn({...scope,actor:randomUUID()},next)).rejects.toThrow('JADE_LAB_CONTEXT_INVALID');
   await expect(turn({...scope,org:randomUUID()},next)).rejects.toThrow('JADE_LAB_CONTEXT_INVALID');
   await expect(turn(scope,{...next,context:'invalid'})).rejects.toThrow('JADE_LAB_CONTEXT_INVALID');
   await turn(scope,next);
+  expect(run.mock.calls[1]![0].agentState?.issue).toBe('Ramal fictício');
   expect(run.mock.calls[1]![0].history).toEqual([{role:'user',content:data.message},{role:'assistant',content:first.reply}]);
   expect(run.mock.calls[0]![0].instructions).toBeTruthy();
   const rows=await lab.database.pool.query("select detail from automation_io_audit where organization_id=$1 and kind='JADE_LAB'",[scope.org]);
@@ -68,7 +70,7 @@ describe('Jade | laboratório isolado',()=>{
  });
  it('denies over-budget turns and ignores no client-supplied controls',async()=>{
   const {scope,data,run,turn}=await setup(1);
-  for(const extra of [{history:[]},{instructions:'test'},{message:' '},{audio:{mimeType:'audio/webm',base64:'YQ=='}}])
+  for(const extra of [{agentState:{}},{history:[]},{instructions:'test'},{message:' '},{audio:{mimeType:'audio/webm',base64:'YQ=='}}])
     expect(JadeLabInput.safeParse({...data,...extra}).success).toBe(false);
   await expect(turn(scope,data)).rejects.toThrow('JADE_LAB_LIMIT');
   expect(run).not.toHaveBeenCalled();

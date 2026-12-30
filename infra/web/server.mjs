@@ -12,6 +12,8 @@ const consoleHeaders = {
 // Document permissions survive SPA navigation. Only a direct Playground load
 // may ask for microphone access, and recorded media stays on this origin.
 const playgroundEntry = /^\/automations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\/(?:edit|editor)\?area=teste$/u;
+// The lab can take 55s to transcribe, answer and check the generated voice.
+const jadeLabTurn = /^\/v1\/automations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\/jade-lab$/u;
 const playgroundHeaders = {
   ...consoleHeaders,
   'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
@@ -53,8 +55,9 @@ export function createWebServer({ root = resolve('public'), apiOrigin = 'http://
       // The edge is authoritative for proxy identity. Never relay a browser-supplied chain.
       delete headers['forwarded']; delete headers['x-forwarded-for']; delete headers['x-real-ip'];
       headers.host = upstream.host;
+      const timeout = req.method === 'POST' && jadeLabTurn.test(req.url) ? 60_000 : 35_000;
       const forwarded = proxyRequest({ hostname: upstream.hostname, port: upstream.port || 80,
-        path: req.url, method: req.method, headers, timeout: 35_000 }, reply => {
+        path: req.url, method: req.method, headers, timeout }, reply => {
         res.writeHead(reply.statusCode ?? 502, reply.headers); reply.pipe(res);
       });
       forwarded.on('timeout', () => forwarded.destroy());

@@ -8,8 +8,17 @@ import './jade-lab.css';
 type Credential=AiCredentialCatalogPage['data'][number];
 type Scope={client:ApiClient;organizationId:string;id:string;revision:number;graph:AutomationGraphV1};
 type Clip={mimeType:'audio/webm'|'audio/ogg'|'audio/mp4';base64:string};
-type ResponseTurn={transcript:string;reply:string;context:string;audio?:{mimeType:'audio/mpeg';base64:string};voiceFallback?:boolean};
-type Turn={id:string;question:string;answer:string;audio?:Blob;fallback:boolean};
+const voiceNotices={
+  TEXT_ONLY:'Por segurança, esta resposta fica só em texto.',
+  TRANSCRIPT_MISMATCH:'O áudio não conferiu com a resposta escrita e foi descartado.',
+  VOICE_TIMEOUT:'O tempo para gerar o áudio se esgotou. A resposta está em texto.',
+  VOICE_UNAVAILABLE:'Voz indisponível. A resposta está em texto.',
+  VOICE_LIMIT:'Limite de uso da voz atingido. A resposta está em texto.',
+  VOICE_DISABLED:'A voz está desativada para esta credencial. A resposta está em texto.',
+};
+type ResponseTurn={transcript:string;reply:string;context:string;audio?:{mimeType:'audio/mpeg';base64:string};
+  voiceFallback?:boolean;voiceReason?:keyof typeof voiceNotices};
+type Turn={id:string;question:string;answer:string;audio?:Blob;fallback:string};
 const maxBytes=2*1024*1024;
 const formats=['audio/webm','audio/ogg','audio/mp4'] as const;
 const voiceModels=['gpt-4o-mini-transcribe','gpt-transcribe'];
@@ -152,9 +161,12 @@ function Conversation({client,id,revision,credential}:Scope&{credential:Credenti
       if(request.signal.aborted)return;
       if(!response||typeof response.context!=='string'||typeof response.reply!=='string'||typeof response.transcript!=='string')throw Error();
       const audio=decodeVoice(response.audio);
+      const reason=response.voiceReason;
+      const fallback=audio||(!clip&&!response.voiceFallback)?'':
+        typeof reason==='string'&&Object.hasOwn(voiceNotices,reason)?voiceNotices[reason]:voiceNotices.VOICE_UNAVAILABLE;
       context.current=response.context;
       setHistory(previous=>[...previous,{id:turnId,question:response.transcript||text,answer:response.reply,
-        ...(audio?{audio}:{}),fallback:Boolean(response.voiceFallback||(clip&&!audio))}]);
+        ...(audio?{audio}:{}),fallback}]);
     }catch(reason){
       if(request.signal.aborted)return;
       const code=reason instanceof ApiClientError?reason.code:undefined;
@@ -171,7 +183,7 @@ function Conversation({client,id,revision,credential}:Scope&{credential:Credenti
         <div className="jade-question"><strong>Você</strong><p>{turn.question}</p></div>
         <div className="jade-answer"><strong>Jade</strong><p>{turn.answer}</p>
           {turn.audio&&<Player clip={turn.audio}/>}
-          {turn.fallback&&<small>Voz indisponível. A resposta está em texto.</small>}
+          {turn.fallback&&<small>{turn.fallback}</small>}
         </div>
       </div>)}
       {busy&&<><div className="jade-question"><strong>Você</strong><p>{question}</p></div><p>Jade está respondendo…</p></>}

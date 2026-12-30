@@ -1,0 +1,90 @@
+import {describe,expect,it,vi} from 'vitest';
+import {jadeConversation,interpretJadeTurn} from '../../src/modules/automations/jade-agent-session.js';
+const facts={cnpj:'',codcliente:null,company_name:'',contact_name:''};
+const common={summary:'Ramal mudo',next_question:'',missing_critical:[],confidence:0.9};
+const jade={...common,intent:'SUPORTE',facts,proposed_action:'ROUTE_HELP',product:'PABX',subintent:'ramal'};
+const help={...common,symptom:'LIGACAO_MUDA',diagnosis_status:'NEEDS_INFO',impact:'MEDIO',product:'PABX',customer_wants_ticket:false,
+  customer_wants_human:false,company_confirmation:'UNKNOWN',proposed_action:'ASK',facts:{...facts,tests:[]},next_question:'Só ocorre no seu ramal?'};
+const billing={...common,subintent:'SECOND_COPY',company_confirmation:'YES',customer_wants_human:false,
+  user_confirmation:'YES',facts:{...facts,selected_charge_id:334},proposed_action:'SECOND_COPY',next_question:'Seu boleto venceu ontem.'};
+const commercial={...jade,intent:'COMERCIAL',proposed_action:'ROUTE_MOCCHI'};
+const ask=(...answers:unknown[])=>vi.fn(async(_agent:string,_payload:unknown)=>answers.shift());
+const initial=()=>jadeConversation.parse({});
+const confirmed=()=>jadeConversation.parse({intent:'SUPORTE',company:'Exemplo',demoConfirmed:true});
+describe('Jade | conversa no laboratório',()=>{
+ it('mantém o ramal como assunto e para os testes quando o cliente pede uma pessoa',async()=>{
+  const send=ask(jade,help);
+  const first=await interpretJadeTurn(initial(),'Estou com problema no meu ramal',send);
+  expect(send.mock.calls.map(c=>c[0])).toEqual(['jade','help']);
+  expect(first.reply).toMatch(/nome da empresa/i);
+  const next=await interpretJadeTurn(first.state,'Não tá ligando, não tá funcionando. Como que eu posso resolver isso? Como que eu posso falar com o atendente?',ask(jade,help));
+  expect(next.reply).toMatch(/suporte/i);
+  expect(next.reply).not.toMatch(/\?|cabo|teste o|encaminhei|energia|transferi você/iu);
+  expect(next.state.issue).toMatch(/ramal/i);
+  expect(next.state.proposal).toBe('HANDOFF');
+ });
+ it('somente simula identificação explícita e preserva evidências literais entre turnos',async()=>{
+  const id={...facts,company_name:'Empresa Fictícia'};
+  const a=await interpretJadeTurn(initial(),'Sou da Empresa Fictícia e estou sem sinal',ask({...jade,facts:id},help));
+  expect(a.state.demoConfirmed).toBe(false);
+  expect(a.reply).toMatch(/Empresa Fictícia/);
+  const b=await interpretJadeTurn(a.state,'Sim',ask(jade,{...help,diagnosis_status:'RESOLVED',proposed_action:'END'}));
+  expect(b.state.demoConfirmed).toBe(true);
+  expect(b.state.proposal).toBe('ASK');
+  const e={name:'outro_ramal',result:'Sem sinal',evidence:'também sem sinal'};
+  const c=await interpretJadeTurn(b.state,'Testei outro ramal, também sem sinal',ask(jade,{...help,facts:{...facts,tests:[e]}}));
+  const send=ask({...jade,intent:'OUTRO',proposed_action:'ASK'},help);
+  const d=await interpretJadeTurn(c.state,'todos',send);
+  expect(send.mock.calls[1]?.[1]).toMatchObject({contexto:{suporte:{tests:{outro_ramal:{evidence:e.evidence}},triage_history:expect.any(Array)}}});
+  expect(d.reply).toMatch(/resultado/);
+  expect(Object.keys(d.state.tests)).toEqual(['outro_ramal']);
+  const last=await interpretJadeTurn(d.state,'Ainda mudo',ask(jade,help));
+  expect(last.state.proposal).toBe('CREATE_TICKET');
+  expect(last.state.questions).toHaveLength(3);
+  expect(last.reply).not.toMatch(/\?|protocolo|abri /iu);
+ });
+ it('não atribui testes indevidos nem orienta intervenção física',async()=>{
+  const r=await interpretJadeTurn(confirmed(),'Não sei',ask(jade,{...help,next_question:'Troque o cabo e desligue o PABX.'}));
+  expect(r.reply).not.toMatch(/cabo|desligue/i);
+  const a=await interpretJadeTurn(initial(),'Não sei o nome da empresa',ask(jade,help));
+  expect(a.state.proposal).toBe('HANDOFF');
+ });
+ it('não usa uma alegação do modelo como confirmação, cobrança ou execução',async()=>{
+  const router={...jade,intent:'FINANCEIRO',proposed_action:'ROUTE_FINANCEIRO'};
+  const r=await interpretJadeTurn(initial(),'Quero segunda via',ask(router,billing));
+  expect(r.reply).toMatch(/nome da empresa/i);
+  expect(JSON.stringify(r)).not.toMatch(/334|venceu/);
+  const h=await interpretJadeTurn(r.state,'Quero negociar',ask(router,{...billing,subintent:'NEGOTIATION',proposed_action:'HANDOFF'}));
+  expect(h.state.proposal).toBe('HANDOFF');
+  expect(h.reply).toMatch(/financeiro/i);
+ });
+ it('distingue informação e venda e não reaproveita empresa de outro assunto após troca explícita',async()=>{
+  const r=await interpretJadeTurn(confirmed(),'Quero conhecer o JRC Conversas',ask({...jade,intent:'JRC_CONVERSAS',proposed_action:'ASK',next_question:'O que você gostaria de conhecer?'}));
+  expect(r.state.intent).toBe('JRC_CONVERSAS');
+  const sale=await interpretJadeTurn(r.state,'Quero uma proposta',ask(commercial));
+  expect(sale.state.intent).toBe('COMERCIAL');
+  const next=await interpretJadeTurn(sale.state,'Na Empresa Nova estou sem linha',ask({...jade,facts:{...facts,company_name:'Empresa Nova'}},help));
+  expect(next.state.demoConfirmed).toBe(false);
+  expect(next.state.questions).toHaveLength(0);
+ });
+ it('não reabre um diagnóstico resolvido nem mistura o relato da nova ocorrência',async()=>{
+  const old=jadeConversation.parse({...confirmed(),issue:'Ramal mudo',questions:['Qual é o problema?']});
+  const end=await interpretJadeTurn(old,'Voltou a funcionar',ask(jade,{...help,diagnosis_status:'RESOLVED',proposed_action:'END'}));
+  const next=await interpretJadeTurn(end.state,'Agora tenho uma falha na internet',ask(jade,help));
+  expect(next.state.issue).toMatch(/internet/);
+  expect(next.state.questions).toHaveLength(1);
+ });
+ it('mantém a empresa e o relato quando a identificação chega no turno seguinte',async()=>{
+  const a=await interpretJadeTurn(initial(),'Ramal mudo',ask(jade,help));
+  const b=await interpretJadeTurn(a.state,'É a Exemplo',ask({...jade,facts:{...facts,company_name:'Exemplo'}},help));
+  expect(b.state.issue).toBe('Ramal mudo');
+  expect(b.state.awaitingNameConfirmation).toBe(true);
+ });
+ it('mantém o assunto numa resposta breve e não pede novamente a identificação após confirmação',async()=>{
+  const a=await interpretJadeTurn(confirmed(),'Somente no meu ramal',ask(jade,{...help,next_question:'Qual é o nome da empresa?'}));
+  const b=await interpretJadeTurn(a.state,'Sim',ask({...jade,intent:'OUTRO',proposed_action:'ASK'},help));
+  expect(b.state.intent).toBe('SUPORTE');
+  expect(a.reply).not.toMatch(/nome da empresa/i);
+  expect(b.reply).not.toContain('Só ocorre no seu ramal?');
+ });
+});
