@@ -29,6 +29,17 @@ afterEach(() => {
   fixture.id = "a";
   delete window.FB;
 });
+it("distinguishes a verified registration from an active partner when checking a number", async () => {
+  const connection = {id:"c1",channelId:"c2",wabaId:"12345",phoneNumberId:"67890",
+    status:"READY",pending:[],partnerMode:"VERIFY"};
+  fixture.request.mockImplementation(async (url:string)=>url.endsWith('/refresh')
+    ? {...connection,partnerCheck:"NEEDS_ROUTING"} : {configured:true,connections:[connection],inboxes:[]});
+  render(<MemoryRouter><MetaConnectPage /></MemoryRouter>);
+  expect(await screen.findByText("Cadastro validado · recepção em teste")).toBeVisible();
+  expect(screen.queryByText("Pronto para envio")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Verificar pendências"}));
+  expect(await screen.findByText(/Credencial do parceiro confirmada/)).toBeVisible();
+});
 it("explains absent JRC configuration without requesting customer application secrets", async () => {
   fixture.request.mockResolvedValue({ configured: false, connections: [] });
   render(

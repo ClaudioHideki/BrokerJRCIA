@@ -11,6 +11,7 @@ import type {
 import { MediaError } from "@jrc/providers";
 
 import { jadeReopenDigest } from './jade-reopen.js';
+import { PartnerCheckUnavailable } from './meta-partner-transport.js';
 export interface DispatchPorts {
   /** Must open and close its own short transaction, rechecking lease and policy. */
   validate(claim: OutboxClaim): Promise<boolean>;
@@ -205,7 +206,16 @@ export async function dispatchClaim(
   try {
     client = await ports.resolveClient(claim);
   } catch (error) {
-    // No provider POST occurred: persist a safe terminal failure instead of leaking a lease.
+    // Only a known transient failure of the read-only check is safe to retry.
+    // After a send attempt, providerOutcome must still treat uncertainty as UNKNOWN.
+    if (claim.channel.provider === "META" && error instanceof PartnerCheckUnavailable) {
+      await ports.complete(claim, {
+        state: "FAILED",
+        canonicalErrorCode: "META_PARTNER_CHECK_UNAVAILABLE",
+        retrySafe: true,
+      });
+      return;
+    }
     const disconnected =
       qr &&
       typeof error === "object" &&

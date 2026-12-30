@@ -172,10 +172,12 @@ import {
 } from "./http/routes/messaging.js";
 import { createPostgresMessagingRepository } from "./modules/messaging/repository.js";
 import { createPartnerWebhook } from "./modules/meta-onboarding/partner-webhook.js";
+import { verifyPartnerTransport } from "./modules/messaging/meta-partner-graph.js";
 import { createMessagingService } from "./modules/messaging/service.js";
 import { createMessagingMembershipResolver } from "./modules/messaging/membership.js";
 import {
   createMetaClientResolver,
+  createMetaTemplateResolver,
   createTypebotClientResolver,
 } from "./modules/messaging/credentials.js";
 import {
@@ -568,13 +570,13 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
       transact: (org, work) => withOrganizationTransaction(pools.appPool, org, work),
       resolveCurrentRole: createMessagingMembershipResolver(pools.authPool) });
     const flowOriginOptions=loadFlowOriginRuntimeOptions(messagingEnvironment);
+    const resolveMetaClient = createMetaClientResolver(
+      messagingEnvironment, metaOnboardingService.resolveCredential, verifyPartnerTransport,
+    );
     const integrationRuntime = createIntegrationRuntime(
       { ...messagingEnvironment, NODE_ENV: nodeEnv },
       pools.appPool,
-      createMetaClientResolver(
-        messagingEnvironment,
-        metaOnboardingService.resolveCredential,
-      ),
+      resolveMetaClient,
       { auth: controlAuth, instances: instances.service, pairActionRedis: redisClient },
     );
     if(whatsappGroups&&integrationRuntime.groupAutomation)whatsappGroups.automation=integrationRuntime.groupAutomation;
@@ -787,10 +789,7 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
         repository: createPostgresMessagingRepository(),
         runInOrganizationTransaction: (organizationId, operation) =>
           withOrganizationTransaction(pools.appPool, organizationId, operation),
-        resolveMetaClient: createMetaClientResolver(
-          messagingEnvironment,
-          metaOnboardingService.resolveCredential,
-        ),
+        resolveMetaClient: createMetaTemplateResolver(messagingEnvironment, metaOnboardingService.resolveCredential),
         resolveTypebotClient: createTypebotClientResolver(
           options.environment ?? process.env,
         ),

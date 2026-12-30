@@ -86,6 +86,7 @@ it('app parceiro vincula o destino e descarta reentregas antes de gravar contato
  await pool.query(`UPDATE messaging_channels ch SET credential_reference='meta-db:'||mc.id::text
    FROM meta_connections mc WHERE ch.id=$1 AND mc.channel_id=ch.id`,[f.channel]);
  const make=(scope:string)=>createPartnerWebhook({META_PARTNER_MODE:'LIVE',META_PARTNER_SCOPE:scope,
+  META_PARTNER_TRANSPORT_SCOPE:scope,META_PARTNER_TRANSPORT_TOKEN:'e'.repeat(32),META_PARTNER_TRANSPORT_APP_ID:'44111',
   META_APP_SECRET:'a'.repeat(32),META_WEBHOOK_VERIFY_TOKEN:'b'.repeat(32),
   META_PARTNER_APP_SECRET:'c'.repeat(32),META_PARTNER_VERIFY_TOKEN:'d'.repeat(32)},db.transact)!;
  const receiver=make(f.scope+'/1');

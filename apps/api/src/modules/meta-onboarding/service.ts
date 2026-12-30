@@ -4,9 +4,11 @@ import type { MessagingChannel } from '../messaging/types.js';
 import { MetaSignupGraphClient, openToken, sealToken } from './graph.js';
 import {TenantOperationalError} from '../tenancy/operational-limits.js';
 import {META_MANAGEMENT_FIELDS,type MetaManagementField} from './webhook.js';
+import {inspectPartnerTransport,partnerMode} from '../messaging/meta-partner-graph.js';
 
 export interface SignupInput {state:string;code:string;wabaId:string;phoneNumberId:string}
-export interface MetaConnectionView {id:string;channelId:string;wabaId:string;phoneNumberId:string;status:'PENDING'|'READY'|'REVOKED';pending:string[]}
+export interface MetaConnectionView {id:string;channelId:string;wabaId:string;phoneNumberId:string;status:'PENDING'|'READY'|'REVOKED';pending:string[];
+ partnerCheck?:Awaited<ReturnType<typeof inspectPartnerTransport>>}
 interface Options {
  environment: NodeJS.ProcessEnv | Record<string,string|undefined>;
  transact<T>(organizationId:string,operation:OrganizationTransaction<T>):Promise<T>;
@@ -56,7 +58,7 @@ export function createMetaOnboardingService(options:Options) {
     const rows=(await tx.query<MetaConnectionView>(`SELECT ${columns} FROM meta_connections WHERE organization_id=$1 ORDER BY updated_at DESC`,[organizationId])).rows;
     const observations=(await tx.query<{connection_id:string;field:string;received_at:Date}>(`SELECT DISTINCT ON(connection_id,field) connection_id,field,received_at
      FROM meta_management_events WHERE organization_id=$1 ORDER BY connection_id,field,received_at DESC`,[organizationId])).rows;
-    return rows.map(row=>({...row,managementEvents:observations.filter(event=>event.connection_id===row.id).map(event=>({field:event.field,receivedAt:event.received_at}))}));
+    return rows.map(row=>({...row,partnerMode:partnerMode(env,{...row,organizationId}),managementEvents:observations.filter(event=>event.connection_id===row.id).map(event=>({field:event.field,receivedAt:event.received_at}))}));
    })};
   },
   async start(organizationId:string,userId:string) {
@@ -108,7 +110,7 @@ export function createMetaOnboardingService(options:Options) {
     return result.rows[0];
    });
   },
-  async refresh(organizationId:string,id:string,pin?:string):Promise<MetaConnectionView> {
+  async refresh(organizationId:string,id:string,pin?:string,inspectPartner=true):Promise<MetaConnectionView> {
    if(!graph) throw fail(503);
    if(pin) await active(organizationId);
    const record=await options.transact(organizationId,async tx=>(await tx.query<{encrypted_token:string;waba_id:string;phone_number_id:string;readiness_revision:string}>(
@@ -126,12 +128,15 @@ export function createMetaOnboardingService(options:Options) {
     if(error instanceof Error && error.message==='META_TOKEN_REVOKED') return service.revoke(organizationId,id,{token:record.encrypted_token,revision:record.readiness_revision});
     throw error;
    }
-   return options.transact(organizationId,async tx=>{
+   const connection=await options.transact(organizationId,async tx=>{
     const result=await tx.query<MetaConnectionView>(`UPDATE meta_connections SET status=$3,pending=$4,updated_at=now(),readiness_revision=readiness_revision+1 WHERE organization_id=$1 AND id=$2 AND encrypted_token=$5 AND readiness_revision=$6 AND status<>'REVOKED' RETURNING ${columns}`,
      [organizationId,id,pending.length?'PENDING':'READY',JSON.stringify(pending),record.encrypted_token,record.readiness_revision]);
     if(!result.rows[0]) throw fail(409);
     return result.rows[0];
    });
+   if(connection.status!=='READY'||!inspectPartner)return connection;
+   const partnerCheck=await inspectPartnerTransport(env,{...connection,organizationId});
+   return partnerCheck?{...connection,partnerCheck}:connection;
   },
   async accountUpdated(organizationId:string,id:string) {
    await options.transact(organizationId,async tx=>{
@@ -139,7 +144,7 @@ export function createMetaOnboardingService(options:Options) {
      WHERE organization_id=$1 AND id=$2 AND status<>'REVOKED'`,[organizationId,id]);
    });
    // A signed account notification invalidates send eligibility immediately. Graph proves the next state.
-   try {await service.refresh(organizationId,id);} catch {/* Remains blocked for operator refresh if Graph is unavailable. */}
+   try {await service.refresh(organizationId,id,undefined,false);} catch {/* Remains blocked for operator refresh if Graph is unavailable. */}
   },
   async managementUpdated(organizationId:string,id:string,field:MetaManagementField,fingerprint:string) {
    if(!META_MANAGEMENT_FIELDS.includes(field) || !/^[a-f0-9]{64}$/.test(fingerprint)) throw fail(409);

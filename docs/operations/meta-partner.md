@@ -1,6 +1,6 @@
 # Receber mensagens de um segundo aplicativo da Meta
 
-O endpoint opcional é `/v1/webhooks/meta/partner`. Configure as variáveis somente na API. Use o segredo do aplicativo que controla as mensagens no portfólio de origem. Mantenha o segredo do aplicativo principal em seu campo atual.
+O endpoint opcional é `/v1/webhooks/meta/partner`. Use o segredo do aplicativo que controla as mensagens no portfólio de origem. Mantenha o segredo do aplicativo principal em seu campo atual. Os dois segredos de entrada abaixo pertencem exclusivamente à API. O modo e os escopos devem coincidir na API e no worker de mensagens.
 
 | Campo | Conteúdo |
 |---|---|
@@ -8,6 +8,22 @@ O endpoint opcional é `/v1/webhooks/meta/partner`. Configure as variáveis some
 | META_PARTNER_VERIFY_TOKEN | Valor independente e aleatório para o desafio. Não usar o segredo do app. |
 | META_PARTNER_SCOPE | organizationId/channelId/integrationId/inboxId/destinationRevision/wabaId/phoneNumberId/accountId |
 | META_PARTNER_MODE | VERIFY permite conferir o desafio. LIVE admite POST após validação da assinatura e do escopo. |
+| META_PARTNER_TRANSPORT_APP_ID | ID público do app responsável pelo transporte, distinto do app de cadastro. |
+| META_PARTNER_TRANSPORT_SCOPE | Copiar exatamente o valor de META_PARTNER_SCOPE. A alteração de caixa ou revisão exige nova validação. |
+| META_PARTNER_TRANSPORT_TOKEN | Credencial de serviço do aplicativo responsável, restrita à conta autorizada e disponível somente na API e no worker de mensagens. |
+
+## Preparação da saída
+
+1. Confirmar o tipo e a origem da [credencial de serviço](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens/) com o administrador do portfólio. A consulta de permissões, sozinha, não distingue uma sessão pessoal de uma credencial de serviço. Nunca usar o token pessoal do explorador. Manter o vínculo principal do canal ativo.
+2. Em VERIFY, manter a proteção de observação. Em **Verificar pendências**, conferir a aplicação, as permissões `whatsapp_business_messaging` e `whatsapp_business_management`, a presença do telefone conectado na conta e os papéis. O painel usa quatro consultas de leitura em lote. A consulta e a criação de modelos continuam na conta cadastrada pelo Broker. Uma autorização de gestão de modelos não habilita respostas.
+3. Antes da troca, registrar o estado anterior e validar o contrato do lote com a credencial real. O resultado de papéis ainda pode estar pendente antes da atribuição na Meta. No modo LIVE, o receptor exige configuração de saída coerente e sem conflito de observação. A execução exige os papéis de serviço, marketing, utilidade, anúncios e transferência, sem observação. A prova positiva dura no máximo um minuto por processo. O vínculo no banco é conferido a cada resolução. Em reversão, bloquear primeiro os envios locais e descartar a prova em memória pela publicação declarativa da configuração anterior.
+4. Se a consulta prévia ficar temporariamente indisponível, o registro admite nova tentativa segura apenas antes do envio. Um envio de resultado desconhecido exige conciliação de recibos. A integração permanece pendente até testar com a conta e a linha autorizadas.
+
+## Retomada de um atendimento
+
+Para configurar `JADE_REOPEN_TEMPLATE_JSON`, confirmar o identificador do modelo na WABA, o nome, o idioma, a referência `meta-db:` seguida do ID de cadastro da Meta e a revisão da credencial da conta da central. A revisão do destino e o ID do canal são campos diferentes. Manter a opção desligada até a aprovação do modelo de utilidade sem variáveis, com consentimento verificável, aceite humano assinado, transferência aplicada e última entrada real há pelo menos 24 horas. A resposta do cliente permite continuar a conversa. Testar consentimento desconhecido, recusa, aceite duplicado e resposta que chegou antes do disparo, sem transformar mensagem recebida em consentimento automático.
+
+## Janela de publicação
 
 Com todos os campos vazios a integração fica desligada. Inserir somente o segredo antecipadamente não cria uma rota. A tentativa de ativar um alvo simultaneamente em observação, transferência ou standby impede a inicialização. Verificar a configuração em réplica isolada antes de publicar.
 

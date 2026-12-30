@@ -1,6 +1,12 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Aplicativo parceiro e retomada
+
+- [x] Separar administração de modelos e transporte da linha. Impedir uso da credencial comum quando o transporte reservado falha. Exigir configuração coerente na ativação do receptor e na execução pelo worker.
+- [x] Verificar localmente as falhas de autorização, isolamento, escopo, versão da API, lote e duplicidade com dados sintéticos. [Procedimento de validação](docs/operations/meta-partner.md)
+- [ ] Validar o usuário de serviço, a resposta do lote na Meta, a aprovação do modelo e a origem do consentimento antes da retomada. Registrar CI, imagem, publicação e recebimento real separadamente.
+
 ## Diagnóstico do catálogo de grupos
 
 - [x] Classificar o erro 500 da consulta de grupos por evidência exata, sem reter o corpo da resposta, alterar o catálogo ou repetir a requisição.

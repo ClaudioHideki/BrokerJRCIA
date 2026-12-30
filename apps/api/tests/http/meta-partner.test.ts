@@ -5,9 +5,11 @@ import {registerMetaWebhookRoutes} from '../../src/http/routes/meta-webhooks.js'
 import {createPartnerWebhook} from '../../src/modules/meta-onboarding/partner-webhook.js';
 
 const primary='/v1/webhooks/meta', partner=primary+'/partner';
+const scope=[randomUUID(),randomUUID(),randomUUID(),91,3,22111,33222,7].join('/');
 const env={META_APP_SECRET:'a'.repeat(32),META_WEBHOOK_VERIFY_TOKEN:'b'.repeat(32),
   META_PARTNER_APP_SECRET:'c'.repeat(32),META_PARTNER_VERIFY_TOKEN:'d'.repeat(32),
-  META_PARTNER_SCOPE:[randomUUID(),randomUUID(),randomUUID(),91,3,22111,33222,7].join('/'),
+  META_PARTNER_SCOPE:scope, META_PARTNER_TRANSPORT_SCOPE:scope, META_APP_ID:'12121',
+  META_PARTNER_TRANSPORT_APP_ID:'44111', META_PARTNER_TRANSPORT_TOKEN:'e'.repeat(32),
   META_PARTNER_MODE:'LIVE'};
 const value={messaging_product:'whatsapp',metadata:{phone_number_id:'33222'},
   statuses:[{id:'wamid.synthetic',status:'read',timestamp:'1700000000'}]};
@@ -30,6 +32,14 @@ async function harness(mode='LIVE'){
 }
 
 describe('Webhook da segunda aplicação Meta',()=>{
+  it('em LIVE exige saída configurada para o mesmo destino antes de aceitar entradas',()=>{
+    for (const patch of [{META_PARTNER_TRANSPORT_TOKEN:''},{META_PARTNER_TRANSPORT_TOKEN:env.META_PARTNER_APP_SECRET},
+      {META_PARTNER_TRANSPORT_SCOPE:scope.replace('/91/', '/92/')},
+      {META_PARTNER_TRANSPORT_APP_ID:env.META_APP_ID}]) {
+      expect(()=>createPartnerWebhook({...env,...patch},vi.fn())).toThrow('INVALID_META_PARTNER_CONFIGURATION');
+      expect(()=>createPartnerWebhook({...env,...patch,META_PARTNER_MODE:'VERIFY'},vi.fn())).not.toThrow();
+    }
+  });
   it('não registra a segunda URL quando desativada e rejeita escopos ou segredos inseguros',async()=>{
     const app=Fastify();
     try{

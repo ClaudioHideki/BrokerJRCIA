@@ -19,6 +19,7 @@ import {
   createTypebotClientResolver,
 } from "../modules/messaging/credentials.js";
 import { createMessagingWorker } from "../modules/messaging/worker.js";
+import { verifyPartnerTransport } from "../modules/messaging/meta-partner-graph.js";
 import { createMetaOnboardingService } from "../modules/meta-onboarding/service.js";
 import { writeFile } from "node:fs/promises";
 import { EvolutionProviderAdapter, ProviderRegistry } from '@jrc/providers';
@@ -172,6 +173,7 @@ export async function runMessagingWorker(
   const resolveMetaClient = createMetaClientResolver(
     environment,
     metaOnboarding.resolveCredential,
+    verifyPartnerTransport,
   );
   const authPool = controlConfig ? new Pool({ connectionString: controlConfig.authUrl, ...loadDatabasePoolBudget(environment, 'MESSAGING_AUTH'), statement_timeout: 30_000 }) : undefined;
   const control = controlConfig && authPool ? (() => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { dispatchClaim, type DispatchPorts } from '../../src/modules/messaging/dispatcher.js';
+import { PartnerCheckUnavailable } from '../../src/modules/messaging/meta-partner-transport.js';
 import type {
   CompleteSendOutcome,
   MessageContent,
@@ -67,6 +68,28 @@ function harness(options: {
 }
 
 describe('despacho de mensagens', () => {
+  it('permite nova tentativa manual apenas antes do envio se a consulta do parceiro falhou temporariamente',async()=>{
+    const h=harness({ports:{async resolveClient(){throw new PartnerCheckUnavailable();}}});
+    await dispatchClaim({...textClaim,channel:{...textClaim.channel,provider:'META'}},h.ports);
+    expect(h.requests).toEqual([]);
+    expect(h.events).toEqual(['complete']);
+    expect(h.outcomes).toEqual([{state:'FAILED',canonicalErrorCode:'META_PARTNER_CHECK_UNAVAILABLE',retrySafe:true}]);
+  });
+  it('não confunde falha da credencial comum nem QR com uma consulta temporária do parceiro',async()=>{
+    const ordinary=harness({ports:{async resolveClient(){throw Object.assign(new Error(),{status:503});}}});
+    await dispatchClaim({...textClaim,channel:{...textClaim.channel,provider:'META'}},ordinary.ports);
+    expect(ordinary.outcomes).toEqual([{state:'FAILED',canonicalErrorCode:'META_CREDENTIAL_UNAVAILABLE',retrySafe:false}]);
+    const qr=harness({ports:{async resolveClient(){throw new PartnerCheckUnavailable();}}});
+    await dispatchClaim({...textClaim,channel:{...textClaim.channel,provider:'BAILEYS'}},qr.ports);
+    expect(qr.outcomes).toEqual([{state:'FAILED',canonicalErrorCode:'QR_CHANNEL_UNAVAILABLE',retrySafe:false}]);
+  });
+  it('mantém resultado incerto se o erro ocorrer durante a chamada de envio',async()=>{
+    let posts=0;
+    const h=harness({client:{async sendText(){posts++;throw new PartnerCheckUnavailable();}}});
+    await dispatchClaim({...textClaim,channel:{...textClaim.channel,provider:'META'}},h.ports);
+    expect(posts).toBe(1);
+    expect(h.outcomes).toEqual([{state:'UNKNOWN',canonicalErrorCode:'META_SEND_UNKNOWN'}]);
+  });
   it('finishes a claim safely when revoked credentials cannot be resolved', async () => {
     const h=harness({ports:{async resolveClient(){throw new Error('private-token-do-not-log');}}});
     await dispatchClaim(textClaim,h.ports);

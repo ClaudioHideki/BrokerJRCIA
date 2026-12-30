@@ -11,6 +11,7 @@ interface Connection {
   phoneNumberId: string;
   status: "PENDING" | "READY" | "REVOKED";
   pending: string[];
+  partnerMode?: "VERIFY" | "LIVE";
   managementEvents?: Array<{field:string;receivedAt:string}>;
 }
 interface Signup {
@@ -71,6 +72,13 @@ const pendingLabels: Record<string, string> = {
   META_HEALTH_UNAVAILABLE: "Verificar disponibilidade do número na Meta",
   META_ACCOUNT_HEALTH_REVIEW_REQUIRED: "Verificar restrições de envio na Meta",
   META_AUTHORIZATION_RECHECK_REQUIRED: "Consultar novamente a autorização na Meta",
+};
+const partnerLabels = {
+  NEEDS_ACCESS: "Falta configurar a credencial de envio do aplicativo responsável.",
+  NEEDS_ROUTING: "Credencial do parceiro confirmada. Confira na Meta quem recebe as mensagens deste número.",
+  UNVERIFIED: "Não foi possível validar o aplicativo, as permissões e o número. O envio continua sem confirmação.",
+  VERIFY: "Aplicativo e permissões confirmados. O receptor ainda está em teste.",
+  LIVE: "Aplicativo, permissões e roteamento confirmados. Confira a entrega no WhatsApp.",
 };
 const managementLabels:Record<string,string>={
  account_update:'Conta atualizada',account_review_update:'Análise da conta atualizada',
@@ -415,10 +423,11 @@ export function MetaConnectPage() {
                 <h3>Número Meta {connection.phoneNumberId}</h3>
                 <small>ID do número na API oficial · WABA {connection.wabaId}</small>
                 <span
-                  className={`status status--${connection.status === "READY" ? "success" : connection.status === "REVOKED" ? "danger" : "pending"}`}
+                  className={`status status--${connection.status === "READY" && !connection.partnerMode ? "success" : connection.status === "REVOKED" ? "danger" : "pending"}`}
                 >
                   {connection.status === "READY"
-                    ? "Pronto para envio"
+                    ? connection.partnerMode === "VERIFY" ? "Cadastro validado · recepção em teste"
+                      : connection.partnerMode === "LIVE" ? "Receptor ativo · verificar envio" : "Pronto para envio"
                     : connection.status === "REVOKED"
                       ? "Autorização desativada"
                       : "Etapas pendentes"}
@@ -446,13 +455,13 @@ export function MetaConnectPage() {
                         disabled={busy}
                         onClick={() =>
                           void action(async (current) => {
-                            await client.request(
+                            const result=await client.request<{partnerCheck?:keyof typeof partnerLabels}>(
                               `/v1/meta-onboarding/${connection.id}/refresh`,
                               { method: "POST", body: "{}" },
                             );
                             await load(current);
                             if (current === version.current)
-                              setNotice("Situação consultada na Meta.");
+                              setNotice(result?.partnerCheck ? partnerLabels[result.partnerCheck] : "Situação consultada na Meta.");
                           })
                         }
                       >

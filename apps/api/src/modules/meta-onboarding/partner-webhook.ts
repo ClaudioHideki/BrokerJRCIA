@@ -3,6 +3,7 @@ import type { MetaWebhookRouteOptions } from '../../http/routes/meta-webhooks.js
 import { createMetaIngestor, type MetaIngestOptions } from '../messaging/ingest.js';
 import { createPostgresMessagingRepository } from '../messaging/repository.js';
 import { target } from './observation.js';
+import { createMetaPartnerTransport } from '../messaging/meta-partner-transport.js';
 
 type Env = Record<string, string | undefined>;
 const invalid = (): never => { throw new Error('INVALID_META_PARTNER_CONFIGURATION'); };
@@ -24,12 +25,7 @@ export function createPartnerWebhook(env: Env, transact: MetaIngestOptions['tran
   try { pin = target(parts.join('/')); } catch { return invalid(); }
   if (!pin) return invalid();
   const [organizationId, channelId, integration, inbox, revision, waba, phone] = pin;
-  if (mode === 'LIVE') {
-    for (const value of [env.META_OBSERVER_GUARD, env.META_STANDBY_TARGET, env.META_HANDOVER_TARGET]) {
-      const guard = target(value);
-      if (guard && ((guard[0] === organizationId && guard[1] === channelId) || guard[6] === phone)) return invalid();
-    }
-  }
+  if (mode === 'LIVE' && !createMetaPartnerTransport(env)?.configured) return invalid();
   const batch = z.object({
     object: z.literal('whatsapp_business_account'),
     entry: z.array(z.object({

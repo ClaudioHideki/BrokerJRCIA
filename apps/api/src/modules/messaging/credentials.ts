@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MetaCloudClient, TypebotClient } from "@jrc/providers";
 import type { MessagingChannel } from "./types.js";
+import { createMetaPartnerTransport, PartnerCheckUnavailable, type MetaPartnerTransportVerifier } from "./meta-partner-transport.js";
 
 const registrySchema = z.record(
   z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
@@ -17,6 +18,7 @@ export function createMetaClientResolver(
   resolveDynamic?: (
     channel: MessagingChannel,
   ) => Promise<{ accessToken: string; graphVersion: string }>,
+  verifyPartner?: MetaPartnerTransportVerifier,
 ) {
   let credentials: z.infer<typeof registrySchema>;
   try {
@@ -26,7 +28,9 @@ export function createMetaClientResolver(
   } catch {
     throw new Error("INVALID_META_CREDENTIAL_REGISTRY");
   }
-  return async (channel: MessagingChannel): Promise<MetaCloudClient> => {
+  const partner = createMetaPartnerTransport(environment, resolveDynamic, verifyPartner);
+  return async (input: MessagingChannel): Promise<MetaCloudClient> => {
+    const channel = partner ? { ...input } : input;
     if (
       channel.provider === "BAILEYS" ||
       !channel.phoneNumberId ||
@@ -35,6 +39,14 @@ export function createMetaClientResolver(
       throw Object.assign(new Error("META_CHANNEL_NOT_CONFIGURED"), {
         status: 503,
       });
+    if (partner?.reserves(channel)) {
+      try {
+        return new MetaCloudClient(await partner.resolve(channel));
+      } catch (error) {
+        if (error instanceof PartnerCheckUnavailable) throw error;
+        throw Object.assign(new Error("META_CHANNEL_NOT_CONFIGURED"), { status: 503 });
+      }
+    }
     if (channel.credentialReference.startsWith("meta-db:")) {
       if (!resolveDynamic)
         throw Object.assign(new Error("META_CHANNEL_NOT_CONFIGURED"), {
@@ -62,6 +74,22 @@ export function createMetaClientResolver(
       phoneNumberId: channel.phoneNumberId,
       wabaId: channel.wabaId,
     });
+  };
+}
+
+/** The enrolled app manages WABA templates. Never expose a channel send method to this caller. */
+export function createMetaTemplateResolver(
+  env: NodeJS.ProcessEnv,
+  resolveDynamic: Parameters<typeof createMetaClientResolver>[1],
+) {
+  const resolve = createMetaClientResolver({ META_CREDENTIALS_JSON: env.META_CREDENTIALS_JSON }, resolveDynamic);
+  return async (channel: MessagingChannel) => {
+    const client = await resolve(channel);
+    return {
+      listTemplates: client.listTemplates.bind(client),
+      findTemplateByName: client.findTemplateByName.bind(client),
+      createTextTemplate: client.createTextTemplate.bind(client),
+    };
   };
 }
 
