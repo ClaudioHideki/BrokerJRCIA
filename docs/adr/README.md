@@ -24,3 +24,4 @@ Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os 
 - [0022 | Laboratório da Jade](0022-jade-laboratorio.md)
 - [0023 | Credencial HTTP personalizada](0023-credencial-http-personalizada.md)
 - [0024 | Credenciais por empresa e operações HTTP por bloco](0024-catalogo-openai-e-apis-http.md)
+- [0025 | Segundo aplicativo Meta com caixa delimitada](0025-webhook-meta-parceiro.md)

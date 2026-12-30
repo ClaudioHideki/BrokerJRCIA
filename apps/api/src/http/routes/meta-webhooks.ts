@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import {
   META_WEBHOOK_MAX_BODY_BYTES,
@@ -10,10 +10,14 @@ export interface MetaWebhookPayload extends Record<string, unknown> {
   object: 'whatsapp_business_account';
 }
 
-export interface MetaWebhookRouteOptions {
+interface MetaReceiver {
   appSecret: string;
   verifyToken: string;
   ingest(payload: MetaWebhookPayload): Promise<void>;
+}
+
+export interface MetaWebhookRouteOptions extends MetaReceiver {
+  partner?: MetaReceiver & { permits(payload: MetaWebhookPayload): boolean };
 }
 
 function isValidServerSecret(value: unknown): value is string {
@@ -44,6 +48,21 @@ export async function registerMetaWebhookRoutes(
   app: FastifyInstance,
   options: MetaWebhookRouteOptions,
 ): Promise<void> {
+  await registerReceiver(app, '/v1/webhooks/meta', options);
+  const partner = options.partner;
+  if (partner) {
+    if (partner.appSecret === options.appSecret || partner.verifyToken === options.verifyToken ||
+        typeof partner.permits !== 'function') throw new Error('INVALID_META_PARTNER_CONFIGURATION');
+    await registerReceiver(app, '/v1/webhooks/meta/partner', partner, partner.permits);
+  }
+}
+
+async function registerReceiver(
+  app: FastifyInstance,
+  path: string,
+  options: MetaReceiver,
+  permits?: (payload: MetaWebhookPayload) => boolean,
+): Promise<void> {
   if (
     !isValidServerSecret(options.appSecret)
     || !isValidServerSecret(options.verifyToken)
@@ -61,7 +80,7 @@ export async function registerMetaWebhookRoutes(
       (_request, body, done) => done(null, body),
     );
 
-    scope.get('/v1/webhooks/meta', async (request, reply) => {
+    const verify = async (request: FastifyRequest, reply: FastifyReply) => {
       const query = request.query as Record<string, unknown>;
       const challenge = verifyMetaWebhookChallenge({
         expectedVerifyToken: options.verifyToken,
@@ -73,9 +92,9 @@ export async function registerMetaWebhookRoutes(
         return genericError(reply, 403, 'WEBHOOK_VERIFICATION_FAILED');
       }
       return reply.code(200).type('text/plain; charset=utf-8').send(challenge);
-    });
+    };
 
-    scope.post<{ Body: Buffer }>('/v1/webhooks/meta', async (request, reply) => {
+    const receive = async (request: FastifyRequest<{ Body: Buffer }>, reply: FastifyReply) => {
       if (!Buffer.isBuffer(request.body)) {
         return genericError(reply, 415, 'UNSUPPORTED_MEDIA_TYPE');
       }
@@ -97,6 +116,9 @@ export async function registerMetaWebhookRoutes(
       if (!isMetaPayload(payload)) {
         return genericError(reply, 400, 'INVALID_WEBHOOK_PAYLOAD');
       }
+      if (permits && !permits(payload)) {
+        return genericError(reply, 403, 'META_ASSET_NOT_AUTHORIZED');
+      }
 
       try {
         await options.ingest(payload);
@@ -104,6 +126,13 @@ export async function registerMetaWebhookRoutes(
         return genericError(reply, 503, 'WEBHOOK_INGESTION_UNAVAILABLE');
       }
       return reply.code(200).send({ status: 'accepted' });
-    });
+    };
+    if (path === '/v1/webhooks/meta/partner') {
+      scope.get('/v1/webhooks/meta/partner', verify);
+      scope.post<{ Body: Buffer }>('/v1/webhooks/meta/partner', receive);
+    } else {
+      scope.get('/v1/webhooks/meta', verify);
+      scope.post<{ Body: Buffer }>('/v1/webhooks/meta', receive);
+    }
   });
 }

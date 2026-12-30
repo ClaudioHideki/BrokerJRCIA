@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+O [webhook de segundo aplicativo](docs/operations/meta-partner.md) mantém uma caixa e um número por escopo. O aceite de produção depende de testes de entrada, autorização de resposta e mídia no canal designado.
+
 - [x] Montar a [Jade nativa](docs/adr/0021-jade-nativa.md) com subfluxos, voz, confirmação do cliente e transferência por time.
 - [ ] Homologar os fornecedores e os recibos das duas pontas antes da [troca controlada de mensagens](docs/operations/jade-migracao.md).
 

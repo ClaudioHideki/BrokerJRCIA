@@ -199,6 +199,12 @@ function documentationOptions() {
       appSecret: DOCUMENTATION_SECRET,
       verifyToken: DOCUMENTATION_SECRET,
       ingest: unavailable,
+      partner: {
+        appSecret: DOCUMENTATION_SECRET + "-partner",
+        verifyToken: DOCUMENTATION_SECRET + "-challenge",
+        permits: () => false,
+        ingest: unavailable,
+      },
     },
     messaging: {
       resolveCurrentRole: unavailable,
@@ -469,12 +475,15 @@ function normalizeDocument(document: JsonObject): JsonObject {
             ? [{ platformSession: [] }]
             : [{ platformSession: [], platformCsrf: [] }];
       if(path==='/v1/webhooks/whatsapp/{id}')operation.security=[{qrWebhookBearer:[]}];
-      if (path === "/v1/webhooks/meta") {
+      const partnerMeta = path === "/v1/webhooks/meta/partner";
+      if (path === "/v1/webhooks/meta" || partnerMeta) {
         operation.security = method === "post" ? [{ metaSignature: [] }] : [];
         operation.description =
           method === "post"
             ? "Recebe eventos Meta assinados. Confirma após persistência durável de textos, referências privadas de anexos e estados de entrega."
             : "Verifica hub.mode=subscribe e hub.verify_token; retorna hub.challenge como texto.";
+        if (partnerMeta) operation.description +=
+          " Rota opcional de um segundo aplicativo, exclusiva para mensagens e recibos do telefone e da conta configurados.";
         if (method === "get")
           operation.parameters = [
             "hub.mode",
@@ -518,7 +527,7 @@ function normalizeDocument(document: JsonObject): JsonObject {
                 "403": { description: "Verificação recusada" },
               }
             : Object.fromEntries(
-                [200, 400, 401, 413, 415, 503].map((status) => [
+                [200, 400, 401, ...(partnerMeta ? [403] : []), 413, 415, 503].map((status) => [
                   String(status),
                   {
                     description:
@@ -553,7 +562,7 @@ function normalizeDocument(document: JsonObject): JsonObject {
             ? { "Set-Cookie": { $ref: "#/components/headers/SetCookie" } }
             : {}),
         };
-        if (Number(status) >= 400 && path !== "/v1/webhooks/meta") {
+        if (Number(status) >= 400 && path !== "/v1/webhooks/meta" && !partnerMeta) {
           const content = (response.content ?? {}) as JsonObject;
           const json = content["application/json"];
           response.content = {

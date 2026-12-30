@@ -5,6 +5,7 @@ import {ensureQrChannel} from '../../src/modules/messaging/qr-service.js';
 import {createStandbyIngestor} from '../../src/modules/meta-onboarding/standby.js';
 import {canDispatch} from '../../src/modules/meta-onboarding/observation.js';
 import {createMetaIngestor} from '../../src/modules/messaging/ingest.js';
+import {createPartnerWebhook} from '../../src/modules/meta-onboarding/partner-webhook.js';
 import {createPostgresMessagingRepository} from '../../src/modules/messaging/repository.js';
 import {persistQrHistoryPage} from '../../src/modules/history-import/qr-writer.js';
 import {createChatwootService,type ChatwootOptions} from '../../src/modules/integrations/chatwoot-service.js';
@@ -79,6 +80,34 @@ async function metaFixture(supported=true){
  const observe=(standby:unknown)=>createStandbyIngestor({scope,transact:db.transact})(waba,{messaging_product:'whatsapp',metadata,standby});
  return {...f,passive,live,scope,observe,message};
 }
+it('app parceiro vincula o destino e descarta reentregas antes de gravar contato e mídia',async()=>{
+ const f=await metaFixture(), pool=db.database.pool;
+ const [,,,,,waba,phone]=f.scope.split('/');
+ await pool.query(`UPDATE messaging_channels ch SET credential_reference='meta-db:'||mc.id::text
+   FROM meta_connections mc WHERE ch.id=$1 AND mc.channel_id=ch.id`,[f.channel]);
+ const make=(scope:string)=>createPartnerWebhook({META_PARTNER_MODE:'LIVE',META_PARTNER_SCOPE:scope,
+  META_APP_SECRET:'a'.repeat(32),META_WEBHOOK_VERIFY_TOKEN:'b'.repeat(32),
+  META_PARTNER_APP_SECRET:'c'.repeat(32),META_PARTNER_VERIFY_TOKEN:'d'.repeat(32)},db.transact)!;
+ const receiver=make(f.scope+'/1');
+ const body=(media:string)=>({object:'whatsapp_business_account' as const,entry:[{id:waba,changes:[{
+  field:'messages',value:{messaging_product:'whatsapp',metadata:{phone_number_id:phone},
+  messages:[{...f.message,type:'audio',audio:{id:media,voice:true}}]}}]}]});
+ for(const [index,value] of [[0,randomUUID()],[1,randomUUID()],[2,randomUUID()],[3,'32'],[4,'2'],[7,'2']] as const){
+  const parts=(f.scope+'/1').split('/');parts[index]=value;
+  await expect(make(parts.join('/')).ingest(body('81900'))).rejects.toThrow('PARTNER_DESTINATION_UNAVAILABLE');
+ }
+ const counts=async()=> (await pool.query(`SELECT
+   (SELECT count(*)::int FROM messaging_messages WHERE organization_id=$1) messages,
+   (SELECT count(*)::int FROM messaging_media WHERE organization_id=$1) media,
+   (SELECT count(*)::int FROM messaging_inbox_events WHERE organization_id=$1) events`,[f.org])).rows[0];
+ expect(await counts()).toEqual({messages:0,media:0,events:0});
+ await Promise.all(['81901','81902'].map(media=>receiver.ingest(body(media))));
+ await receiver.ingest(body('81903'));
+ await f.live();
+ expect(await counts()).toEqual({messages:1,media:1,events:1});
+ await pool.query("UPDATE meta_connections SET token_expires_at=now()-interval '1 hour' WHERE channel_id=$1",[f.channel]);
+ await expect(receiver.ingest(body('81904'))).rejects.toThrow('PARTNER_DESTINATION_UNAVAILABLE');
+});
 describe('Meta standby with the real PostgreSQL ledger and a synthetic central',()=>{
  it('fails closed on loss of thread control and blocks even a template or an already claimed send while observing',async()=>{
   const f=await metaFixture(),repo=createPostgresMessagingRepository();

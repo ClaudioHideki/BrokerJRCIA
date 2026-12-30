@@ -304,6 +304,8 @@ const EXPECTED_OPERATIONS = [
   'PATCH /v1/messaging/channels/{id}/automation',
   'GET /v1/webhooks/meta',
   'POST /v1/webhooks/meta',
+  'GET /v1/webhooks/meta/partner',
+  'POST /v1/webhooks/meta/partner',
 ] as const;
 
 function operations(document: Record<string, unknown>): string[] {

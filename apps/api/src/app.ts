@@ -171,6 +171,7 @@ import {
   type MessagingRouteOptions,
 } from "./http/routes/messaging.js";
 import { createPostgresMessagingRepository } from "./modules/messaging/repository.js";
+import { createPartnerWebhook } from "./modules/meta-onboarding/partner-webhook.js";
 import { createMessagingService } from "./modules/messaging/service.js";
 import { createMessagingMembershipResolver } from "./modules/messaging/membership.js";
 import {
@@ -795,6 +796,8 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
         ),
       }),
     };
+    const partnerReceiver = createPartnerWebhook(messagingEnvironment, (org, operation) =>
+      withOrganizationTransaction(pools.appPool, org, operation));
     if (
       messagingEnvironment.META_APP_SECRET ||
       messagingEnvironment.META_WEBHOOK_VERIFY_TOKEN
@@ -805,6 +808,7 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
       )
         throw new Error("INCOMPLETE_META_WEBHOOK_CONFIGURATION");
       metaWebhooks = {
+        ...(partnerReceiver ? { partner: partnerReceiver } : {}),
         appSecret: messagingEnvironment.META_APP_SECRET,
         verifyToken: messagingEnvironment.META_WEBHOOK_VERIFY_TOKEN,
         ingest: createMetaOnboardingWebhook({
@@ -829,6 +833,7 @@ export function buildApp(options: BuildAppOptions = {}): HttpApi & SafePromiseLi
             }));
           },
           ingestMessages: createMetaIngestor({
+            ...(partnerReceiver ? {partnerChannel: partnerReceiver.channelId} : {}),
             repository: createPostgresMessagingRepository(),
             bindings: loadMetaAssetBindings(
               messagingEnvironment.META_ASSET_BINDINGS_JSON ?? "{}",

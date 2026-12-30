@@ -3,6 +3,9 @@
 
 ## Jade nativa e caixa de API
 
+- [x] Adicionar [entrada isolada do segundo app](docs/adr/0025-webhook-meta-parceiro.md) e deduplicar o identificador antes do cadastro de mídia. Testes em `meta-partner.test.ts` e `history-import-chatwoot.test.ts`.
+- [ ] Confirmar autorização do aplicativo de origem, credencial de saída, mídia real, recibos e handoff antes da mudança de tráfego.
+
 - [x] Separar autenticação por empresa e operações do bloco API v2. Atualizar o [catálogo de modelos e o cadastro de credenciais](docs/adr/0024-catalogo-openai-e-apis-http.md).
 - [ ] Homologar as consultas de leitura dos ERPs com cadastro controlado e validar áudio de ponta a ponta antes de ativar a Operadora.
 

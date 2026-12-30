@@ -18,6 +18,7 @@ const PUBLIC_INGRESS_ROUTES = new Set([
   '/hooks/:token',
   '/v1/webhooks/whatsapp/:id',
   '/v1/webhooks/meta',
+  '/v1/webhooks/meta/partner',
   '/v1/integrations/chatwoot/:id/events',
   '/v1/flows/chatwoot/:id/events',
 ]);

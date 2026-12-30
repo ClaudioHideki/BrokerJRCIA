@@ -97,6 +97,7 @@ export function loadMetaAssetBindings(
   }
 }
 export interface MetaIngestOptions {
+  partnerChannel?: string;
   flowReceiver?:import("./flow-replies.js").FlowReceiver;
   repository: MessagingRepository;
   bindings: Readonly<Record<string, MetaAssetBinding>>;
@@ -137,7 +138,22 @@ export function createMetaIngestor(options: MetaIngestOptions) {
             channel.wabaId !== entry.id
           )
             throw new Error("META_ASSET_NOT_BOUND");
+          // A callback retry can reference a different media ID for the same WAMID.
+          // Serialize only this dual-app channel. Keep the journal constraint as the final arbiter.
+          const known = new Set<string>();
+          const earlyCheck = options.partnerChannel === channel.id && change.value.messages.length > 0;
+          if (earlyCheck) {
+            await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['meta-ingress:' + channel.id]);
+            const prior = await tx.query<{event_key:string}>(
+              'SELECT event_key FROM messaging_inbox_events WHERE organization_id=$1 AND channel_id=$2 AND event_key=ANY($3::text[])',
+              [binding.organizationId,channel.id,change.value.messages.map(m => 'meta:' + m.id)]);
+            for (const event of prior.rows) known.add(event.event_key);
+          }
           for (const message of change.value.messages) {
+            if (earlyCheck) {
+              if (known.has('meta:' + message.id)) continue;
+              known.add('meta:' + message.id);
+            }
             const occurredAt = new Date(Number(message.timestamp) * 1000);
             if (
               !Number.isFinite(occurredAt.getTime()) ||
