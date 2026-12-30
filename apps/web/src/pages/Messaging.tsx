@@ -129,7 +129,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
   const [newTemplateLanguage, setNewTemplateLanguage] = useState("pt_BR");
   const [newTemplateCategory, setNewTemplateCategory] = useState<"UTILITY" | "MARKETING">("UTILITY");
   const [newTemplate, setNewTemplate] = useState(emptyTemplateDraft);
-  const [templateSubmission, setTemplateSubmission] = useState<string | null>(null);
+  const [templateSubmission, setTemplateSubmission] = useState<{ id: string; message: string } | null>(null);
   const [submittingTemplate, setSubmittingTemplate] = useState(false);
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
   const [checkingTemplateId, setCheckingTemplateId] = useState<string | null>(null);
@@ -450,9 +450,12 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
       if (!response.success) throw invalidResponse();
       pendingTemplateSubmission.current = null;
       if (generation !== tenantGeneration.current || submittedChannel !== activeChannelId.current) return;
-      setTemplateSubmission(response.data.status === "STATUS_NOT_RETURNED"
-        ? `${response.data.name}: solicitação recebida pela Meta; status ainda não confirmado. Atualize a lista para acompanhar.`
-        : `${response.data.name}: ${response.data.status}. Atualize a lista para acompanhar.`);
+      setTemplateSubmission({
+        id: response.data.id,
+        message: response.data.status === "STATUS_NOT_RETURNED"
+          ? `A Meta recebeu o modelo ${response.data.name} com status ainda não confirmado. Atualize a lista para acompanhar.`
+          : `A Meta recebeu o modelo ${response.data.name} com status ${response.data.status}. Atualize a lista para acompanhar.`,
+      });
       // Require an official catalog read before making a new template sendable.
       // The submission receipt alone says nothing about supported parameters.
       setTemplates(current => current.some(item => item.id === response.data.id) ? current : [
@@ -489,6 +492,9 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
       const data = await loadTemplates(client, requestedChannel, controller.signal);
       if (generation === tenantGeneration.current && requestedChannel === activeChannelId.current && !controller.signal.aborted) {
         const observedIds = new Set(data.map(item => item.id));
+        // A submission made while the catalog was loading has its own receipt.
+        setTemplateSubmission(current => current === templateSubmission ? null : current);
+        setTemplateStatusNotes({});
         for (const id of observedIds) locallySubmittedTemplateIds.current.delete(id);
         setTemplates(current => [...data, ...current.filter(item => locallySubmittedTemplateIds.current.has(item.id) && !observedIds.has(item.id))
           .map(item => ({ ...item, status: "STATUS_NOT_RETURNED" }))]);
@@ -517,6 +523,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
       ));
       if (!result.success) throw invalidResponse();
       if (generation !== tenantGeneration.current || requestedChannel !== activeChannelId.current || controller.signal.aborted) return;
+      setTemplateSubmission(current => current === templateSubmission && current?.id === template.id ? null : current);
       if (result.data.observation === "OBSERVED") {
         const observedTemplate = result.data.template;
         locallySubmittedTemplateIds.current.delete(template.id);
@@ -789,7 +796,7 @@ export function MessagingPage({metaChannel=null}:{metaChannel?:string|null}={}) 
                   onClick={() => void refreshTemplates()}>
                   {refreshingTemplates ? "Consultando…" : "Atualizar status dos templates"}
                 </button>
-                {templateSubmission ? <p role="status">{templateSubmission}</p> : null}
+                {templateSubmission ? <p role="status">{templateSubmission.message}</p> : null}
                 {templates.length === 0 ? (
                   <p>Nenhum template sincronizado.</p>
                 ) : (

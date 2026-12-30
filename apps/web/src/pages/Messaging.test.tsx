@@ -428,6 +428,33 @@ describe('MessagingPage', () => {
     expect(screen.queryByLabelText('Texto do botão 1')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Rodapé')).toHaveValue('');
   });
+  it.each(['Consultar status de aviso_entrega', 'Atualizar status dos templates'])(
+    'descarta o recibo PENDING ao confirmar a aprovação com %s', async action => {
+      const submitted = { id: '123456789012346', name: 'aviso_entrega', language: 'pt_BR', category: 'UTILITY', status: 'PENDING' };
+      const approved = { ...submitted, status: 'APPROVED', bodyVariableCount: 0 };
+      const submit = vi.fn(() => submitted);
+      const base = loadedRequest({ onMutation: submit });
+      const catalog = `/v1/messaging/channels/${CHANNEL_ID}/templates`;
+      const request = vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === catalog && init?.method !== 'POST' && submit.mock.calls.length) return { data: [approved] };
+        if (path === `${catalog}/${submitted.id}/status`) return {
+          observation: 'OBSERVED', id: submitted.id, checkedAt: '2026-09-25T12:00:00.000Z', template: approved,
+        };
+        return base(path, init);
+      }) as ApiClient['request'];
+      renderPage(clientFor(request, 'ADMIN'));
+      await screen.findByText('Olá, preciso de ajuda');
+      fireEvent.change(screen.getByLabelText('Nome do novo template'), { target: { value: submitted.name } });
+      fireEvent.change(screen.getByLabelText('Texto do novo template'), { target: { value: 'Seu pedido está pronto.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar para aprovação da Meta' }));
+      expect(await screen.findByText(/aviso_entrega.*PENDING/)).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      const row = screen.getByText(submitted.name).closest('li')!;
+      expect(await within(row).findByText('APPROVED')).toBeVisible();
+      expect(screen.queryByText(/aviso_entrega.*PENDING/)).not.toBeInTheDocument();
+      expect(submit).toHaveBeenCalledTimes(1);
+    },
+  );
   it('consulta a revisão oficial do template e distingue aprovação de ID ainda não observado', async () => {
     const submittedId = '123456789012346';
     const base = loadedRequest({ onMutation() {
@@ -451,6 +478,7 @@ describe('MessagingPage', () => {
     const check = await screen.findByRole('button', { name: 'Consultar status de aviso_entrega' });
     fireEvent.click(check);
     expect(await screen.findByText(/ainda não aparece na WABA/i)).toBeVisible();
+    expect(screen.queryByText(/status ainda não confirmado/i)).not.toBeInTheDocument();
     const pendingRow = screen.getByText('aviso_entrega').closest('li');
     expect(pendingRow).not.toBeNull();
     expect(within(pendingRow!).queryByText('APPROVED')).not.toBeInTheDocument();
