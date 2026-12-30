@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 const MAX_INPUT_BYTES = 65536;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 const COMPONENTS = new Set(['API', 'AUTH', 'PLATFORM', 'MESSAGING', 'MESSAGING_AUTH', 'AUTOMATION', 'AUTOMATION_IO',
+  'LIVE_MIRROR', 'INDIVIDUAL_MIRROR',
   'SCHEDULER', 'LIFECYCLE', 'PARTNER_EVENTS', 'HISTORY_IMPORT', 'HISTORY_SOURCE', 'MIGRATOR', 'EVOLUTION']);
 const RESOURCE_FIELDS = ['cpuCores', 'ramBytes', 'diskBytes'];
 const WORKLOAD_FIELDS = ['organizations', 'connections', 'monthlyConversations', 'messagesPerConversation', 'daysPerMonth', 'peakMultiplier', 'mediaFraction', 'meanMediaBytes', 'retentionDays'];

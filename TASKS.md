@@ -1,6 +1,11 @@
 <!-- jrc-operational-init:v1 -->
 # Backlog operacional — Broker JRC
 
+## Publicação e custo das filas
+
+- [x] Testar o sinal por empresa após commit, a configuração dos dois espelhos e o encerramento do executor isolado. [Critérios](docs/adr/0026-workers-e-sinais.md)
+- [ ] Verificar o digest comum em onze processos, os sinais e a idade da fila no ambiente de destino. Tratar entregas incertas por recibo, sem repetição em lote.
+
 ## Jade nativa e caixa de API
 
 - [x] Aplicar a política da Jade na admissão comum dos vínculos, inclusive pelo atalho da caixa. [Caso e regressão](docs/operations/jade-migracao.md#encaminhamento-por-equipe).

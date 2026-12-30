@@ -7,6 +7,7 @@ import { withOrganizationTransaction } from '../db/tenant-transaction.js';
 import { createExecutionService } from '../modules/automations/service.js';
 import { createPostgresAutomationRepository } from '../modules/automations/repository.js';
 import { workerInstanceId } from '../modules/observability/service.js';
+import { createWorkerHeartbeat } from './worker-heartbeat.js';
 import { scanOperationalOrganizations } from './automation-worker.js';
 import { automationRuntimeEnabled, recordAutomationHeartbeat } from '../modules/automations/availability.js';
 import {readPausedOrganizations} from '../modules/whatsapp-groups/operational-pause.js';
@@ -22,5 +23,11 @@ export async function runSchedulerWorker(environment:NodeJS.ProcessEnv=process.e
   const repository=createPostgresAutomationRepository(groupPolicy);
   const enabled=automationRuntimeEnabled(environment);
   const execution=createExecutionService({repository,transact,enabled}),abort=new AbortController(),stop=()=>abort.abort(),instanceId=workerInstanceId();process.once('SIGINT',stop);process.once('SIGTERM',stop);
-  try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),async org=>{await transact(org,tx=>recordAutomationHeartbeat(tx,org,'SCHEDULER',instanceId,enabled));await execution.releaseDueWaits(org);},abort.signal,(_error,org)=>process.stderr.write(JSON.stringify({event:'SCHEDULER_ORGANIZATION_FAILED',organizationId:org})+'\n'));if(watch&&!abort.signal.aborted)await setTimeout(interval,undefined,{signal:abort.signal}).catch(()=>undefined);}while(watch&&!abort.signal.aborted);}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);await pool.end();}}
+  const heartbeat = createWorkerHeartbeat((org, active) =>
+    transact(org, tx => recordAutomationHeartbeat(tx, org, 'SCHEDULER', instanceId, active)),
+  );
+  try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),async org=>{
+    await heartbeat(org, enabled);
+    await execution.releaseDueWaits(org);
+  },abort.signal,(_error,org)=>process.stderr.write(JSON.stringify({event:'SCHEDULER_ORGANIZATION_FAILED',organizationId:org})+'\n'));if(watch&&!abort.signal.aborted)await setTimeout(interval,undefined,{signal:abort.signal}).catch(()=>undefined);}while(watch&&!abort.signal.aborted);}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);await pool.end();}}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)runSchedulerWorker(process.env,process.argv.includes('--watch')).catch(()=>{process.stderr.write('SCHEDULER_WORKER_FAILED\n');process.exitCode=1;});

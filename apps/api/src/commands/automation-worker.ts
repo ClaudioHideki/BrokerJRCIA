@@ -10,6 +10,7 @@ import { createExecutionService, createOutboxDispatcher, type ExternalEffectDisp
 import { createPostgresAutomationRepository } from '../modules/automations/repository.js';
 import { createPostgresMessagingRepository, type MessagingRepository } from '../modules/messaging/repository.js';
 import { workerInstanceId } from '../modules/observability/service.js';
+import { createWorkerHeartbeat } from './worker-heartbeat.js';
 import { automationRuntimeEnabled, recordAutomationHeartbeat } from '../modules/automations/availability.js';
 import { createIntegrationRuntime } from '../modules/integrations/runtime.js';
 import { createNativeHandoffService } from '../modules/attendance/handoff-service.js';
@@ -98,6 +99,9 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
   const instanceId=workerInstanceId();
   const integrations=createIntegrationRuntime(environment,pool);
   const enabled=automationRuntimeEnabled(environment),repository=createPostgresAutomationRepository(integrations.groupPolicy),transact=<T>(org:string,work:Parameters<typeof withOrganizationTransaction<T>>[2])=>withOrganizationTransaction(pool,org,work);
+  const heartbeat = createWorkerHeartbeat((org, active) =>
+    transact(org, tx => recordAutomationHeartbeat(tx, org, 'AUTOMATION_WORKER', instanceId, active)),
+  );
   const jadeVoice=createJadeVoiceRuntime({environment,transact,media:integrations.media});
   // GROUP delegates to the canonical executor, with its physical authority policy.
   // Claim once per tenant; never run a second engine beside this wrapper.
@@ -121,7 +125,7 @@ export async function runAutomationWorker(environment:NodeJS.ProcessEnv=process.
   }):undefined;
   try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),
     async org=>{
-      await transact(org,tx=>recordAutomationHeartbeat(tx,org,'AUTOMATION_WORKER',instanceId,enabled));
+      await heartbeat(org, enabled);
       turns?.observe(org);
       if(enabled)await integrations.groupAutomation?.refreshCatalogsOnce?.(org);
       if(enabled)await resume.runOnce(org);

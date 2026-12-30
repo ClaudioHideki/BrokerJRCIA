@@ -5,7 +5,7 @@ if(process.argv.length!==2){console.error('POOL_PREFLIGHT_EXAMPLE_USAGE');proces
 else{
  const processes=[
   {name:'WEB',replicas:1,rolloutReplicas:0,pools:{API_APP:10,API_AUTH:10,API_PLATFORM:4}},
-  ...['MESSAGING','AUTOMATION','AUTOMATION_IO','SCHEDULER','LIFECYCLE','PARTNER_EVENTS','HISTORY_IMPORT','HISTORY_SOURCE','MIGRATOR','EVOLUTION']
+  ...['MESSAGING','LIVE_MIRROR','INDIVIDUAL_MIRROR','AUTOMATION','AUTOMATION_IO','SCHEDULER','LIFECYCLE','PARTNER_EVENTS','HISTORY_IMPORT','HISTORY_SOURCE','MIGRATOR','EVOLUTION']
    .map(name=>({name,replicas:0,rolloutReplicas:0,pools:{}})),
  ];
  const workload={organizations:50,connections:50,monthlyConversations:0,messagesPerConversation:1,daysPerMonth:30,peakMultiplier:1,

@@ -31,6 +31,7 @@ import { createEventRouter } from '../modules/automations/service.js';
 import { automationRuntimeEnabled } from '../modules/automations/availability.js';
 import { createPostgresAutomationRepository } from '../modules/automations/repository.js';
 import { recordHeartbeat, workerInstanceId } from '../modules/observability/service.js';
+import { createWorkerHeartbeat } from './worker-heartbeat.js';
 
 export function loadWorkerConfig(environment: NodeJS.ProcessEnv) {
   const databaseUrl = z.string().url().parse(environment.DATABASE_URL);
@@ -160,6 +161,9 @@ export async function runMessagingWorker(
     ...loadDatabasePoolBudget(environment, 'MESSAGING_WORKER'),
     statement_timeout: 30_000,
   });
+  const heartbeat = createWorkerHeartbeat(org =>
+    withOrganizationTransaction(pool, org, tx => recordHeartbeat(tx, org, 'MESSAGING_WORKER', heartbeatInstanceId)),
+  );
   const metaOnboarding = createMetaOnboardingService({
     environment,
     transact: (organizationId, operation) =>
@@ -312,7 +316,7 @@ export async function runMessagingWorker(
           )
             continue;
           try {
-            await withOrganizationTransaction(pool,organizationId,tx=>recordHeartbeat(tx,organizationId,'MESSAGING_WORKER',heartbeatInstanceId));
+            await heartbeat(organizationId, true);
             interactive?.observe(organizationId);
             mirrorTurns?.observe(organizationId);
             await integrations.identity?.runOnce(organizationId);

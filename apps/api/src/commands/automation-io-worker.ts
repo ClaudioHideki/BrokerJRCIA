@@ -21,6 +21,7 @@ import {createAutomationSafeHttp} from '../modules/automation-integrations/safe-
 import {executeReadOnlySql} from '../modules/automation-integrations/sql.js';
 import {createAiExecutor,createOpenAiCompatibleAdapter,type AiOperation} from '../modules/automation-integrations/ai.js';
 import {workerInstanceId} from '../modules/observability/service.js';
+import { createWorkerHeartbeat } from './worker-heartbeat.js';
 import {scanOperationalOrganizations} from './automation-worker.js';
 import {automationRuntimeEnabled,recordAutomationHeartbeat} from '../modules/automations/availability.js';
 
@@ -61,6 +62,11 @@ export async function runAutomationIoWorker(environment:NodeJS.ProcessEnv=proces
    else {if(!credentialId)throw new Error('AUTOMATION_CREDENTIAL_REQUIRED');const operation=text(payload.nodeType).replace('ai-','') as AiOperation,result=await ai({organizationId:item.organizationId,executionId:item.executionId,nodeId:item.nodeId,credentialId,operation,model:text(payload.model),content:text(payload.content),schema:object(payload.schema),requestedTools:Array.isArray(payload.tools)?payload.tools.map(String):[],allowedTools:Array.isArray(payload.allowedTools)?payload.allowedTools.map(String):[]});output=result.output;}
    if(item.kind!=='IO_AI')await audit(item,outcome,started,credentialId,{status:'completed'});return {kind:'SENT' as const,remoteReference:`io:${item.id}`,resumePayload:{outcome,output}};
   }catch(error){const code=error instanceof Error?error.message.slice(0,120):'AUTOMATION_IO_FAILED',outcome=code.includes('TIMEOUT')||code.includes('aborted')?'timeout':'error';if(item.kind!=='IO_AI')await audit(item,outcome,started,credentialId,{error:code});return {kind:'FAILED' as const,error:code,resumePayload:{outcome,output:{error:code}}};}}},[...ioKinds]);
- const abort=new AbortController(),stop=()=>abort.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),async org=>{await transact(org,tx=>recordAutomationHeartbeat(tx,org,'AUTOMATION_IO_WORKER',instanceId,enabled));await outbox.runOnce(org);
+ const heartbeat = createWorkerHeartbeat((org, active) =>
+   transact(org, tx => recordAutomationHeartbeat(tx, org, 'AUTOMATION_IO_WORKER', instanceId, active)),
+ );
+ const abort=new AbortController(),stop=()=>abort.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);try{do{await scanOperationalOrganizations(async(cursor,batchSize)=>(await pool.query<{organization_id:string}>('select * from operational_worker_organizations($1,$2)',[cursor,batchSize])).rows.map(row=>row.organization_id),async org=>{
+   await heartbeat(org, enabled);
+   await outbox.runOnce(org);
    if(enabled&&jade&&org===jade.organizationId&&Date.now()>=nextJadeExpiry){nextJadeExpiry=Date.now()+15000;await jade.expire();}},abort.signal,(_error,org)=>process.stderr.write(JSON.stringify({event:'AUTOMATION_IO_WORKER_ORGANIZATION_FAILED',organizationId:org})+'\n'));if(watch&&!abort.signal.aborted)await wait(config.intervalMs,undefined,{signal:abort.signal}).catch(()=>undefined);}while(watch&&!abort.signal.aborted);}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);if(documentsClient?.isOpen)documentsClient.destroy();await pool.end();}}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)runAutomationIoWorker(process.env,process.argv.includes('--watch')).catch(()=>{process.stderr.write('AUTOMATION_IO_WORKER_FAILED\n');process.exitCode=1;});

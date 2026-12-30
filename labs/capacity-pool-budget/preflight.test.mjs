@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assessPoolInventory} from './preflight.mjs';
-const names=['WEB','MESSAGING','AUTOMATION','AUTOMATION_IO','SCHEDULER','LIFECYCLE','PARTNER_EVENTS','HISTORY_IMPORT','HISTORY_SOURCE','MIGRATOR','EVOLUTION'];
+const names=['WEB','MESSAGING','LIVE_MIRROR','INDIVIDUAL_MIRROR','AUTOMATION','AUTOMATION_IO','SCHEDULER','LIFECYCLE','PARTNER_EVENTS','HISTORY_IMPORT','HISTORY_SOURCE','MIGRATOR','EVOLUTION'];
 function fixture(){return {schemaVersion:1,maxConnections:50,reservedConnections:10,processes:names.map(name=>name==='WEB'
  ? {name,replicas:1,rolloutReplicas:0,pools:{API_APP:10,API_AUTH:10,API_PLATFORM:4}}
  : {name,replicas:0,rolloutReplicas:0,pools:{}})};}
@@ -22,8 +22,23 @@ test('rejects a missing auth or platform profile instead of computing misleading
  }
 });
 test('requires disabled processes to be explicitly declared, including workers and external SQL consumers',()=>{
- const input=fixture();input.processes=input.processes.filter(p=>p.name!=='PARTNER_EVENTS');
- assert.throws(()=>assessPoolInventory(input),{message:'POOL_INVENTORY_INCOMPLETE'});
+ for(const omitted of ['PARTNER_EVENTS','LIVE_MIRROR','INDIVIDUAL_MIRROR']){
+  const input=fixture();input.processes=input.processes.filter(p=>p.name!==omitted);
+  assert.throws(()=>assessPoolInventory(input),{message:'POOL_INVENTORY_INCOMPLETE'});
+ }
+});
+test('accounts for mirror rollout connections independently of messaging and its optional auth pool',()=>{
+ const input=fixture();
+ for(const name of ['LIVE_MIRROR','INDIVIDUAL_MIRROR']){
+  const mirror=input.processes.find(p=>p.name===name);
+  Object.assign(mirror,{replicas:1,rolloutReplicas:1,pools:{MESSAGING_WORKER:2}});
+ }
+ const result=assessPoolInventory(input);
+ assert.equal(result.sqlBudget.configuredConnections,28);
+ assert.equal(result.sqlBudget.worstCaseConnections,32);
+ const live=input.processes.find(p=>p.name==='LIVE_MIRROR');
+ live.pools.MESSAGING_AUTH=1;
+ assert.throws(()=>assessPoolInventory(input),{message:'POOL_INVENTORY_INVALID'});
 });
 test('distinguishes an explicitly disabled optional platform pool from an omitted pool',()=>{
  const input=fixture();input.processes[0].pools.API_PLATFORM=null;
@@ -48,12 +63,13 @@ test('counts every declared worker and source profile alongside the web process'
  const input=fixture();input.maxConnections=100;input.reservedConnections=20;
  const pools={MESSAGING:{MESSAGING_WORKER:4,MESSAGING_AUTH:2},AUTOMATION:{AUTOMATION_WORKER:4},AUTOMATION_IO:{AUTOMATION_IO_WORKER:4},
   SCHEDULER:{SCHEDULER_WORKER:2},LIFECYCLE:{LIFECYCLE_WORKER:2},PARTNER_EVENTS:{PARTNER_EVENTS_WORKER:2},HISTORY_IMPORT:{HISTORY_IMPORT_WORKER:2},
+  LIVE_MIRROR:{MESSAGING_WORKER:2},INDIVIDUAL_MIRROR:{MESSAGING_WORKER:2},
   HISTORY_SOURCE:{HISTORY_SOURCE:1},MIGRATOR:{MIGRATOR:1},EVOLUTION:{EVOLUTION:10}};
  for(const process of input.processes)if(process.name!=='WEB'){process.replicas=1;process.pools=pools[process.name];}
- assert.equal(assessPoolInventory(input).sqlBudget.configuredConnections,58);
+ assert.equal(assessPoolInventory(input).sqlBudget.configuredConnections,62);
  input.processes[0].rolloutReplicas=1;
- assert.equal(assessPoolInventory(input).sqlBudget.worstCaseConnections,82);
- assert.equal(assessPoolInventory(input).sqlBudget.headroomConnections,-2);
+ assert.equal(assessPoolInventory(input).sqlBudget.worstCaseConnections,86);
+ assert.equal(assessPoolInventory(input).sqlBudget.headroomConnections,-6);
 });
 test('rejects unsafe or out-of-bounds integer dimensions before computing a budget',()=>{
  for(const value of [Number.MAX_SAFE_INTEGER+1,Infinity,NaN,-1,1.5,'1'])for(const field of ['maxConnections','reservedConnections']){

@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Roadmap operacional — Broker JRC
 
+- [x] Incluir os dois espelhos no planejamento de capacidade e reduzir as transações de disponibilidade sem mudar o consumo das filas. [Decisão e verificação](docs/adr/0026-workers-e-sinais.md)
+
 O [webhook de segundo aplicativo](docs/operations/meta-partner.md) mantém uma caixa e um número por escopo. O aceite de produção depende de testes de entrada, autorização de resposta e mídia no canal designado.
 
 - [x] Montar a [Jade nativa](docs/adr/0021-jade-nativa.md) com subfluxos, voz, confirmação do cliente e transferência por time.

@@ -17,6 +17,8 @@ Import `assessPoolInventory(input)` from `preflight.mjs`. Root keys are exactly 
 |---|---|
 | WEB | API_APP, API_AUTH, API_PLATFORM |
 | MESSAGING | MESSAGING_WORKER, MESSAGING_AUTH |
+| LIVE_MIRROR | MESSAGING_WORKER |
+| INDIVIDUAL_MIRROR | MESSAGING_WORKER |
 | AUTOMATION | AUTOMATION_WORKER |
 | AUTOMATION_IO | AUTOMATION_IO_WORKER |
 | SCHEDULER | SCHEDULER_WORKER |
@@ -32,6 +34,8 @@ Each entry has exactly `{name, replicas, rolloutReplicas, pools}`. Enabled repli
 For WEB and MESSAGING, conditional pools API_PLATFORM and MESSAGING_AUTH respectively may explicitly be `null`. Missing keys fail; mandatory pools cannot be null. Pool maxima must be supplied as positive safe integers, never inferred from environment. Runtime-profile guards follow the inspected loader: <=100, except history-import <=8. History-source pools and the migrator client are fixed at 1. Evolution's maximum is a supplied declaration bounded at 1,000,000 for arithmetic; this does not assert or change an engine default. Fractions, unsafe integers, duplicates, unknown/free labels and credential fields are rejected with static errors. The function returns a sanitized copy of declarations and never mutates input.
 
 HISTORY_SOURCE is a **pool group**, not another executable worker. Count every source pool opened by all relevant web/history-worker replicas against the selected PostgreSQL server, using replicas to represent that aggregate count (each pool max=1). EVOLUTION likewise represents all engine database consumers on that server. If they use a separate server, explicitly disable them in this server's report and assess that server separately. MIGRATOR accounts for concurrent migration clients. Reserve connections separately for administration, maintenance commands, PostgreSQL reserved slots and consumers outside this model. Operators must reconcile actual process/source inventory before using the declaration; the preflight cannot discover omitted executables or a false disabled assertion.
+
+Mirror profiles run separate processes. Declare both even if disabled. With one replica of each active and the pool limits from the canonical Compose, the two mirrors together reserve a planning allowance of four connections in addition to MESSAGING. Neither uses the optional MESSAGING_AUTH pool. Existing inventories must add both mirror entries before running the updated preflight.
 
 ## Evidence boundary
 

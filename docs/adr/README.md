@@ -1,6 +1,8 @@
 <!-- jrc-operational-init:v1 -->
 # Registro de decisões arquiteturais
 
+- [0026 · Imagem dos workers e gravações de disponibilidade](0026-workers-e-sinais.md)
+
 Use [0000-template.md](0000-template.md) para uma decisão relevante. Numere pela próxima sequência livre, registre contexto, decisão, consequências e evidências. Estados: Proposta, Aceita, Rejeitada ou Depreciada.
 
 Não marcar uma proposta como aceita sem a decisão correspondente. Preserve os documentos anteriores; para alterar uma decisão aceita, escreva uma nova que indique qual decisão substitui.

@@ -154,11 +154,14 @@ services:
 
 
   api:
-    image: ${JRC_API_IMAGE:?required}
+    image: &backend-image ${JRC_API_IMAGE:?required}
     restart: unless-stopped
 
     environment:
       <<: *runtime
+      FLOW_KNOWN_NATIVE_ORIGINS: ${FLOW_KNOWN_NATIVE_ORIGINS:-}
+      CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS: ${CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS:-}
+      CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS: ${CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS:-}
       META_PARTNER_MODE: ${META_PARTNER_MODE:-}
       META_PARTNER_SCOPE: ${META_PARTNER_SCOPE:-}
       META_PARTNER_APP_SECRET: ${META_PARTNER_APP_SECRET:-}
@@ -225,9 +228,10 @@ services:
 
 
   worker:
-    image: ${BRANEF_WORKERS_IMAGE:-${JRC_API_IMAGE:?required}}
+    # Compatibilidade com instalações que ainda fixam a imagem dos workers.
+    image: &worker-image ${BRANEF_WORKERS_IMAGE:-${JRC_API_IMAGE:?required}}
 
-    entrypoint:
+    entrypoint: &messaging-entrypoint
       - node
       - apps/api/dist/commands/messaging-worker.js
       - --watch
@@ -248,6 +252,9 @@ services:
       MEDIA_S3_DEDICATED_BUCKET: ${MEDIA_S3_DEDICATED_BUCKET:-}
       MEDIA_S3_REQUEST_TIMEOUT_MS: ${MEDIA_S3_REQUEST_TIMEOUT_MS:-}
       MESSAGING_WORKER_MODE: automatic
+      CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS: ${CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS:-}
+      CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS: ${CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS:-}
+      BRANEF_REVIEWED_REENTRY_PAIR: ${BRANEF_REVIEWED_REENTRY_PAIR:-}
       BRANEF_PERMANENT_REENTRY_SCOPE: ${BRANEF_PERMANENT_REENTRY_SCOPE:-}
       BRANEF_REALTIME: ${BRANEF_REALTIME:-0}
       CHATWOOT_FIRST_CONTACT_INTEGRATIONS: ${CHATWOOT_FIRST_CONTACT_INTEGRATIONS:-}
@@ -271,7 +278,7 @@ services:
     tmpfs:
       - /tmp:size=1m,uid=1000,gid=1000,mode=0700
 
-    healthcheck:
+    healthcheck: &messaging-healthcheck
       test:
         - CMD
         - node
@@ -299,6 +306,11 @@ services:
     environment:
       MESSAGING_WORKER_LANE: live-mirrors
       BRANEF_REALTIME: "0"
+      BRANEF_PERMANENT_REENTRY_SCOPE: ""
+      BRANEF_REVIEWED_REENTRY_PAIR: ""
+      CHATWOOT_HUMAN_REPLY_RESUME_SCOPES: ""
+      CHATWOOT_PRE_DISPATCH_TIMEOUT_ORGANIZATIONS: ""
+      CHATWOOT_STATUS_RECEIPT_RECOVERY_ORGANIZATIONS: ""
       MESSAGING_WORKER_MODE: allowlist
       MESSAGING_WORKER_ORGANIZATIONS: ${LIVE_MIRROR_ORGANIZATION_ID:-}
       MESSAGING_WORKER_MIRROR_TARGET_JSON: ${LIVE_MIRROR_TARGET_JSON:-}
@@ -306,8 +318,43 @@ services:
       MESSAGING_WORKER_SHARD: "0"
       MESSAGING_WORKER_DB_POOL_MAX: "2"
 
+  individual-mirror-worker:
+    profiles: [individual-mirror-canary]
+    image: *worker-image
+    entrypoint: *messaging-entrypoint
+    restart: unless-stopped
+    # Recepção dedicada. A lista explícita evita herdar chaves de envio e do bot.
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://jrc_app:${JRC_APP_PASSWORD:?required}@postgres:5432/jrc_broker
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?required}
+      CHATWOOT_BASE_URL: ${CHATWOOT_BASE_URL:-}
+      CHATWOOT_EXTERNAL_DESTINATIONS_ENABLED: ${CHATWOOT_EXTERNAL_DESTINATIONS_ENABLED:-false}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?required}
+      CHATWOOT_FIRST_CONTACT_INTEGRATIONS: ${CHATWOOT_FIRST_CONTACT_INTEGRATIONS:-}
+      MEDIA_STORAGE_BYTES_PER_ORGANIZATION: ${MEDIA_STORAGE_BYTES_PER_ORGANIZATION:-1073741824}
+      CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS: ${CHATWOOT_DIRECT_SOURCE_GUARD_INTEGRATIONS:-}
+      CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS: ${CHATWOOT_DIRECT_TRANSPORT_REVIEW_INTEGRATIONS:-}
+      MESSAGING_WORKER_MODE: allowlist
+      MESSAGING_WORKER_LANE: individual-mirrors
+      MESSAGING_WORKER_ORGANIZATIONS: ${INDIVIDUAL_MIRROR_ORGANIZATION_ID:-}
+      MESSAGING_WORKER_MIRROR_TARGETS_JSON: ${INDIVIDUAL_MIRROR_TARGETS_JSON:-}
+      MESSAGING_WORKER_DB_POOL_MAX: "2"
+      WORKER_HEARTBEAT_FILE: /tmp/jrc-worker-heartbeat
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [backend, egress]
+    read_only: true
+    tmpfs: ["/tmp:size=1m,uid=1000,gid=1000,mode=0700"]
+    healthcheck: *messaging-healthcheck
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpus: 0.5
+
   automation-worker:
-    image: ${BRANEF_WORKERS_IMAGE:-${JRC_API_IMAGE:?required}}
+    image: *worker-image
     entrypoint:
       - node
       - apps/api/dist/commands/automation-worker.js
@@ -336,7 +383,7 @@ services:
     cpus: 0.75
 
   automation-io-worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: *backend-image
     entrypoint:
       - node
       - apps/api/dist/commands/automation-io-worker.js
@@ -372,7 +419,7 @@ services:
 
 
   partner-events-worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: *backend-image
     profiles: [partner-api]
     entrypoint: [node, apps/api/dist/commands/partner-events-worker.js, --watch]
     restart: unless-stopped
@@ -396,7 +443,7 @@ services:
     cpus: 0.25
 
   scheduler-worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: *backend-image
     entrypoint:
       - node
       - apps/api/dist/commands/scheduler-worker.js
@@ -421,7 +468,7 @@ services:
     cpus: 0.25
 
   history-import-worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: *backend-image
     entrypoint: [node, apps/api/dist/commands/history-import-worker.js, --watch]
     restart: unless-stopped
     environment:
@@ -449,7 +496,7 @@ services:
     cpus: 0.25
 
   lifecycle-worker:
-    image: ${JRC_API_IMAGE:?required}
+    image: *backend-image
     entrypoint:
       - node
       - apps/api/dist/commands/lifecycle-worker.js
@@ -493,7 +540,7 @@ services:
 
 
   automation-sandbox:
-    image: ${JRC_API_IMAGE:?required}
+    image: *backend-image
     entrypoint:
       - node
       - --max-old-space-size=128
