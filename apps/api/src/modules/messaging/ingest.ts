@@ -141,7 +141,8 @@ export function createMetaIngestor(options: MetaIngestOptions) {
           // A callback retry can reference a different media ID for the same WAMID.
           // Serialize only this dual-app channel. Keep the journal constraint as the final arbiter.
           const known = new Set<string>();
-          const earlyCheck = options.partnerChannel === channel.id && change.value.messages.length > 0;
+          const earlyCheck = Boolean(options.partnerChannel) && options.partnerChannel === binding.channelId &&
+            channel.id === binding.channelId && change.value.messages.length > 0;
           if (earlyCheck) {
             await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['meta-ingress:' + channel.id]);
             const prior = await tx.query<{event_key:string}>(
