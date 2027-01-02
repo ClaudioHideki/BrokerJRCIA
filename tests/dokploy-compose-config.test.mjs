@@ -50,6 +50,40 @@ function renderCompose(overrides = {}, extraFiles = []) {
 }
 
 describe('Dokploy Compose interpolation', () => {
+  it('keeps partner transport and webhook secrets off both dedicated mirrors with every profile enabled', () => {
+    const transport = {
+      META_PARTNER_MODE: 'VERIFY',
+      META_PARTNER_SCOPE: 'synthetic-inbound',
+      META_PARTNER_TRANSPORT_SCOPE: 'synthetic-outbound',
+      META_PARTNER_TRANSPORT_APP_ID: '123456',
+      META_PARTNER_TRANSPORT_TOKEN: 'synthetic-service-only',
+    };
+    const webhook = {
+      META_PARTNER_APP_SECRET: 'synthetic-partner-secret',
+      META_PARTNER_VERIFY_TOKEN: 'synthetic-challenge',
+    };
+    const { services } = renderCompose({
+      COMPOSE_PROFILES: '*', META_OBSERVER_GUARD: 'synthetic-guard', ...transport, ...webhook,
+    });
+    expect(services).toHaveProperty('live-mirror-worker');
+    expect(services).toHaveProperty('individual-mirror-worker');
+    expect(services['live-mirror-worker'].environment.META_OBSERVER_GUARD).toBe('synthetic-guard');
+    expect(Object.keys(services).filter(name =>
+      services[name].environment?.META_PARTNER_TRANSPORT_TOKEN
+    ).sort()).toEqual(['api', 'worker']);
+    for (const [name, service] of Object.entries(services)) {
+      const env = service.environment ?? {};
+      for (const [key, value] of Object.entries(transport)) {
+        if (name === 'api' || name === 'worker') expect(env[key], name + '/' + key).toBe(value);
+        else expect(env[key] || '', name + '/' + key).toBe('');
+      }
+      for (const [key, value] of Object.entries(webhook)) {
+        if (name === 'api') expect(env[key], name + '/' + key).toBe(value);
+        else expect(env[key] || '', name + '/' + key).toBe('');
+      }
+    }
+  });
+
   it('keeps the observer guard independent of the temporary collection window', () => {
     const scope='test-org/test-channel/test-integration/62/2/test-waba/test-number';
     const services=renderCompose({META_OBSERVER_GUARD:scope}).services;

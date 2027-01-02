@@ -12,6 +12,8 @@ O endpoint opcional é `/v1/webhooks/meta/partner`. Use o segredo do aplicativo 
 | META_PARTNER_TRANSPORT_SCOPE | Copiar exatamente o valor de META_PARTNER_SCOPE. A alteração de caixa ou revisão exige nova validação. |
 | META_PARTNER_TRANSPORT_TOKEN | Credencial de serviço do aplicativo responsável, restrita à conta autorizada e disponível somente na API e no worker de mensagens. |
 
+Quando o espelho ao vivo herda `worker` via `extends`, mantenha vazios nele o modo, os dois escopos, o aplicativo e o token do parceiro. Preserve `META_OBSERVER_GUARD`. Na prévia da configuração com todos os perfis, confirme que só `api` e `worker` podem receber a credencial e que os dois segredos de webhook ficam apenas em `api`. A troca da imagem, sozinha, não modifica as regras de herança do Compose.
+
 ## Preparação da saída
 
 1. Confirmar o tipo e a origem da [credencial de serviço](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens/) com o administrador do portfólio. A consulta de permissões, sozinha, não distingue uma sessão pessoal de uma credencial de serviço. Nunca usar o token pessoal do explorador. Manter o vínculo principal do canal ativo.

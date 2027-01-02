@@ -5,6 +5,8 @@
 
 O [webhook de segundo aplicativo](docs/operations/meta-partner.md) mantém uma caixa e um número por escopo. O aceite de produção depende de testes de entrada, autorização de resposta e mídia no canal designado.
 
+- [x] Impedir no Compose de referência que o espelho ao vivo receba o token de envio do aplicativo parceiro por herança. A conferência do Compose efetivo no Dokploy continua pendente.
+
 - [x] Montar a [Jade nativa](docs/adr/0021-jade-nativa.md) com subfluxos, voz, confirmação do cliente e transferência por time.
 - [x] Conferir o escopo da Jade também ao ativar o atendimento pelo canal, aproveitando a leitura de versões dos subfluxos.
 - [ ] Homologar os fornecedores e os recibos das duas pontas antes da [troca controlada de mensagens](docs/operations/jade-migracao.md).

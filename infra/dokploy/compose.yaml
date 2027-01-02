@@ -313,6 +313,12 @@ services:
     profiles: [live-mirror-canary]
     environment:
       MESSAGING_WORKER_LANE: live-mirrors
+      # O espelho herda o worker por extends. A credencial de envio fica na API e no worker geral.
+      META_PARTNER_MODE: ""
+      META_PARTNER_SCOPE: ""
+      META_PARTNER_TRANSPORT_SCOPE: ""
+      META_PARTNER_TRANSPORT_APP_ID: ""
+      META_PARTNER_TRANSPORT_TOKEN: ""
       BRANEF_REALTIME: "0"
       BRANEF_PERMANENT_REENTRY_SCOPE: ""
       BRANEF_REVIEWED_REENTRY_PAIR: ""

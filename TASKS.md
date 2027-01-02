@@ -3,6 +3,9 @@
 
 ## Aplicativo parceiro e retomada
 
+- [x] Isolar o transporte do parceiro no Compose de referência. A regressão com todos os perfis em `tests/dokploy-compose-config.test.mjs` confere os destinatários da credencial fictícia e a preservação do bloqueio de envio.
+- [ ] Conferir a configuração efetiva dos dois espelhos no painel antes de cadastrar a credencial real.
+
 - [x] Separar administração de modelos e transporte da linha. Impedir uso da credencial comum quando o transporte reservado falha. Exigir configuração coerente na ativação do receptor e na execução pelo worker.
 - [x] Verificar localmente as falhas de autorização, isolamento, escopo, versão da API, lote e duplicidade com dados sintéticos. [Procedimento de validação](docs/operations/meta-partner.md)
 - [ ] Validar o usuário de serviço, a resposta do lote na Meta, a aprovação do modelo e a origem do consentimento antes da retomada. Registrar CI, imagem, publicação e recebimento real separadamente.
